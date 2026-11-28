@@ -121,6 +121,8 @@ export interface DdcOptions {
   settleMs?: number;
   /** For tests: the pause before retrying a write the monitor fumbled. */
   retryMs?: number;
+  /** For tests: how many times, and how far apart, an input switch is confirmed. */
+  confirm?: { tries: number; pauseSeconds: number };
 }
 
 /**
@@ -146,6 +148,16 @@ const SETTLE_READS_MS = [3000, 8000, 15000];
  */
 const POLL_ON_MS = 60_000;
 const POLL_IDLE_MS = 10 * 60_000;
+
+/**
+ * After waking, an input switch is repeated until the monitor reads back
+ * the input asked for: this many tries, this many seconds apart (twice per
+ * try: after the switch, and before the next). Woken after hours asleep,
+ * the P4326QEB took longer than the wake pause to come up and ignored the
+ * first switch, and was left on USB-C with the key reporting success.
+ */
+const CONFIRM_TRIES = 8;
+const CONFIRM_PAUSE_SECONDS = 1;
 
 /** Commands are one-liners; a wake sequence adds its own pause. */
 const COMMAND_TIMEOUT_MS = 15_000;
@@ -432,12 +444,42 @@ export class DdcClient {
     await this.refresh();
     const s = this.#state;
     const lit = '/usr/bin/caffeinate -u -t 1';
+    const { command: confirmed, seconds } = this.#confirmedSwitch(name, code);
     if (s.reachable && s.power === true && s.input !== null && s.input !== off) {
-      return this.#write(s.input === name ? `${lit}; ${plain}` : plain);
+      return this.#write(s.input === name ? `${lit}; ${confirmed}` : confirmed, seconds);
     }
 
     const wait = Math.max(0, Math.min(30, Math.round(this.#opts.wakeSeconds ?? WAKE_SECONDS)));
-    return this.#write(`${lit}; ${this.#base} set input ${offCode}; sleep ${wait}; ${plain}`, wait);
+    return this.#write(`${lit}; ${this.#base} set input ${offCode}; sleep ${wait}; ${confirmed}`, wait + seconds);
+  }
+
+  /**
+   * A shell loop, run on the Mac, that switches to `code` and reads back
+   * until the monitor reports it, trying again while it does not. Exits 0
+   * once it does — or if the monitor never reports an input at all, since
+   * then there is nothing to confirm against — and otherwise says so and
+   * exits 1, so a switch that did not happen is reported as one.
+   *
+   * Commands are written out in full rather than held in a variable: the
+   * Mac's login shell is zsh, which does not split a variable into words.
+   */
+  #confirmedSwitch(name: string, code: number): { command: string; seconds: number } {
+    const tries = this.#opts.confirm?.tries ?? CONFIRM_TRIES;
+    const pause = this.#opts.confirm?.pauseSeconds ?? CONFIRM_PAUSE_SECONDS;
+    const body = [
+      `${this.#base} set input ${code} >/dev/null 2>&1`,
+      `sleep ${pause}`,
+      `v=$(${this.#reader} get input 2>/dev/null)`,
+      // Low byte only, as everywhere: this Dell flags the high byte.
+      `case "$v" in ''|*[!0-9]*) ;; *) seen=1; [ $((v & 255)) -eq ${code} ] && exit 0 ;; esac`,
+      `i=$((i+1)); [ $i -ge ${tries} ] && break`,
+      `sleep ${pause}`,
+    ].join('; ');
+    const command =
+      `i=0; seen=0; while :; do ${body}; done; ` +
+      `[ $seen -eq 0 ] && exit 0; echo "did not switch to ${name}"; exit 1`;
+    // Each try: two pauses plus two m1ddc calls of well under a second.
+    return { command, seconds: tries * (2 * pause + 1) };
   }
 
   /**
