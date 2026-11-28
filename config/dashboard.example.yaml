@@ -720,6 +720,21 @@ controls:
   # on USB-C it always goes the long way: showing a laptop and asleep look
   # the same from the Mac, and from USB-C the detour costs only its pause.
   #
+  # An input switch made after a wake is confirmed: the monitor is read back
+  # and switched again until it reports the input asked for (about twenty
+  # seconds at most), because woken after hours asleep the P4326QEB took
+  # longer than `wakeSeconds` to come up and ignored the first switch. One
+  # that never takes is reported as a failure, not passed off as done.
+  #
+  # FOR THE NIGHT, do not switch a Mac's monitors off over DDC at all. Both
+  # monitors on the Mac Studio, sent to sleep over the cable — DDC standby,
+  # or left for hours on an empty input — came back only from their power
+  # buttons. Turn the Mac's screens off instead, and the monitors go into
+  # their own standby and wake by themselves when the screens come back:
+  #
+  #   - { ssh: mac_studio, run: pmset displaysleepnow }   # Shut Down
+  #   - { ssh: mac_studio, run: caffeinate -u -t 1 }      # Office Power
+  #
   # SCREEN. `m1ddc display list` numbers the Mac's screens, and the numbers
   # move: turn off the Mac's other screen (a TV on another of its ports) and
   # the Dell goes from 2 to 1, and every command aimed at "2" misses. Use the

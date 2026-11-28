@@ -1,6 +1,7 @@
 import { describe, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { spawn, spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -218,7 +219,10 @@ describe('DdcClient', () => {
     const mac = fakeMac({ input: 18 });
     const c = dell(mac);
     assert.equal(await c.setInput('HDMI1'), null);
-    assert.equal(mac.commands.at(-1).command, `${M} set input 17 2>&1`);
+    const command = mac.commands.at(-1).command;
+    assert.doesNotMatch(command, /set input 27/, 'no detour by way of USB-C');
+    assert.match(command, /set input 17/);
+    assert.match(command, /get input/, 'and it is read back to confirm');
     assert.equal(mac.mon.input, 17);
     c.stop();
   });
@@ -227,7 +231,9 @@ describe('DdcClient', () => {
     const mac = fakeMac({ input: 17 });
     const c = dell(mac);
     assert.equal(await c.setInput('HDMI1'), null);
-    assert.equal(mac.commands.at(-1).command, `/usr/bin/caffeinate -u -t 1; ${M} set input 17 2>&1`);
+    const command = mac.commands.at(-1).command;
+    assert.match(command, /^\/usr\/bin\/caffeinate -u -t 1; /);
+    assert.doesNotMatch(command, /set input 27/);
     c.stop();
   });
 
@@ -376,6 +382,136 @@ describe('DdcClient', () => {
     c.stop();
   });
 });
+
+/*
+ * The commands as the Mac's shell runs them — zsh is its login shell — with
+ * a stand-in m1ddc that behaves like the P4326QEB: asleep, it wakes only for
+ * USB-C; woken after a long sleep, it ignores the first switches while it
+ * comes up; it reports its input with a flag in the high byte.
+ */
+const FAKE_M1DDC = `#!/bin/sh
+dir=$(dirname "$0")
+. "$dir/state"
+while [ "$1" = "--read-wait" ]; do shift 2; done
+[ "$1" = display ] && shift 2
+op=$1; ctl=$2; val=$3
+case "$op:$ctl" in
+  get:input) [ "$noinput" = 1 ] || echo $((input + 3840)) ;;
+  get:standby) echo 1 ;;
+  get:volume) echo 30 ;;
+  get:mute) echo 2 ;;
+  set:input)
+    if [ "$asleep" = 1 ]; then
+      if [ "$val" = 27 ]; then asleep=0; input=27; fi
+    elif [ "$ignore" -gt 0 ]; then
+      ignore=$((ignore - 1))
+    else
+      input=$val
+    fi
+    echo "Writing $val" ;;
+esac
+printf 'input=%s\nasleep=%s\nignore=%s\nnoinput=%s\n' "$input" "$asleep" "$ignore" "$noinput" > "$dir/state"
+`;
+
+const SHELLS = ['sh', 'zsh'].filter((sh) => spawnSync('which', [sh]).status === 0);
+
+async function fakeDell(state) {
+  const dir = await mkdtemp(join(tmpdir(), 'm1ddc-'));
+  const m1ddc = join(dir, 'm1ddc');
+  await writeFile(m1ddc, FAKE_M1DDC);
+  await chmod(m1ddc, 0o755);
+  const write = (st) =>
+    writeFile(join(dir, 'state'), `input=${st.input}\nasleep=${st.asleep ? 1 : 0}\nignore=${st.ignore ?? 0}\nnoinput=${st.noinput ? 1 : 0}\n`);
+  await write(state);
+  const read = async () => {
+    const text = await readFile(join(dir, 'state'), 'utf8');
+    return Object.fromEntries(text.trim().split('\n').map((l) => l.split('=')).map(([k, v]) => [k, Number(v)]));
+  };
+  return { dir, m1ddc, read };
+}
+
+/** A `run` that executes the command in a real shell, as SSH would on the Mac. */
+function shellRun(shell) {
+  return (host, command) =>
+    new Promise((resolve) => {
+      const child = spawn(shell, ['-c', command]);
+      let out = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (out += d));
+      child.on('close', (code) => {
+        const lines = out.split('\n').map((l) => l.trim()).filter(Boolean);
+        resolve({ problem: code === 0 ? null : `${host}: command exited ${code}`, lines });
+      });
+    });
+}
+
+for (const shell of SHELLS) {
+  describe(`waking the Dell, as ${shell} on the Mac runs it`, () => {
+    const options = (fake) => ({
+      id: 'dell', ssh: 'mac_studio', m1ddc: fake.m1ddc, standby: 4,
+      display: 'DBE1CE47-84A5-4A28-9107-8E73909B5654',
+      offInput: 'USB_C', onInput: 'HDMI1', wakeSeconds: 0,
+      confirm: { tries: 4, pauseSeconds: 0 },
+      settleMs: 0, retryMs: 0, run: shellRun(shell),
+    });
+
+    test('a switch ignored while it wakes is tried again until it takes', async () => {
+      // The bug: woken after hours asleep, the first HDMI switch was ignored
+      // and the Dell was left on USB-C while the key reported success.
+      const fake = await fakeDell({ input: 27, asleep: true, ignore: 2 });
+      const c = new DdcClient(options(fake));
+      try {
+        assert.equal(await c.setInput('HDMI1'), null);
+        assert.equal((await fake.read()).input, 17, 'on HDMI in the end');
+      } finally {
+        c.stop();
+        await rm(fake.dir, { recursive: true, force: true });
+      }
+    });
+
+    test('a switch that never takes is reported, not called a success', async () => {
+      const fake = await fakeDell({ input: 27, asleep: true, ignore: 99 });
+      const c = new DdcClient(options(fake));
+      try {
+        assert.equal(await c.setInput('HDMI1'), 'dell: did not switch to HDMI1');
+        assert.equal((await fake.read()).input, 27);
+      } finally {
+        c.stop();
+        await rm(fake.dir, { recursive: true, force: true });
+      }
+    });
+
+    test('a monitor that never reports its input is not failed for it', async () => {
+      const fake = await fakeDell({ input: 27, asleep: false, noinput: true });
+      const c = new DdcClient(options(fake));
+      try {
+        assert.equal(await c.setInput('HDMI1'), null);
+        assert.equal((await fake.read()).input, 17);
+      } finally {
+        c.stop();
+        await rm(fake.dir, { recursive: true, force: true });
+      }
+    });
+
+    test('On after Off lands on HDMI even when the first switch is ignored', async () => {
+      const fake = await fakeDell({ input: 17, asleep: false });
+      const c = new DdcClient(options(fake));
+      try {
+        await c.refresh();
+        assert.equal(await c.turnOff(), null);
+        assert.equal((await fake.read()).input, 27, 'parked on USB-C');
+        // Hours later: asleep, and slow to come up once woken.
+        const st = await fake.read();
+        await writeFile(join(fake.dir, 'state'), `input=${st.input}\nasleep=1\nignore=1\nnoinput=0\n`);
+        assert.equal(await c.turnOn(), null);
+        assert.equal((await fake.read()).input, 17);
+      } finally {
+        c.stop();
+        await rm(fake.dir, { recursive: true, force: true });
+      }
+    });
+  });
+}
 
 describe('a DDC monitor in dashboard.yaml', () => {
   test('a valid offInput is taken without a warning; wakeSeconds stands on its own', async () => {
