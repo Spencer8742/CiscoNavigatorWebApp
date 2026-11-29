@@ -869,6 +869,59 @@ async function main(): Promise<void> {
       return;
     }
 
+    /*
+     * Press a key from outside the panel — Home Assistant, with a
+     * `rest_command` and the panel token as its bearer, as for /api/notify.
+     *
+     *   POST /api/controls/<key id>/press
+     *
+     * The key is named by its `id:` in dashboard.yaml and runs exactly as a
+     * tap on the panel does: the same steps, in the same order, with the
+     * Settings switches applied. Nothing in the request can add to it.
+     *
+     * Answered at once (202) and run in the background: a key that wakes a
+     * Mac or a television can take most of a minute, and Home Assistant
+     * gives a rest_command ten seconds before calling it a failure. The
+     * outcome is logged. `?wait=1` waits instead and answers with it:
+     * { ok: true }, or { ok: false, error } when a step failed — still a
+     * 200, because the key ran and every step that could run did.
+     */
+    const pressing = /^\/api\/controls\/([^/]+)\/press$/.exec(path);
+    if (req.method === 'POST' && pressing) {
+      const reply = (status: number, body: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+      };
+      if (!auth.check(req)) {
+        reply(401, { error: 'unauthorized' });
+        return;
+      }
+      let id: string;
+      try {
+        id = decodeURIComponent(pressing[1]!);
+      } catch {
+        reply(400, { error: 'Not a key id' });
+        return;
+      }
+      if (!controls.isButton(id)) {
+        reply(404, { error: `No key "${id}" in dashboard.yaml — give the key an id: and use that` });
+        return;
+      }
+      const from = req.socket.remoteAddress ?? 'unknown';
+      log.info(`Key "${id}" pressed over HTTP from ${from}`);
+      const run = controls.press(id).then((problem) => {
+        if (problem) log.warn(`Key "${id}" (pressed over HTTP): ${problem}`);
+        return problem;
+      });
+      if (query.get('wait') === '1') {
+        const problem = await run;
+        reply(200, problem ? { ok: false, error: problem } : { ok: true });
+      } else {
+        reply(202, { ok: true, started: true });
+      }
+      return;
+    }
+
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' });
       res.end();
