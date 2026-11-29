@@ -566,6 +566,30 @@ controls:
   #       - { display: lg_monitor, action: off }
   #       - { entity: script.sleepmac, with: mac_studio }   # after both
   #       - { tv: office_lg, action: off }                  # at once
+  #
+  # PRESSING A KEY FROM HOME ASSISTANT. Any key with an `id:` can be pressed
+  # from outside the panel, and runs exactly as a tap does:
+  #
+  #   POST /api/controls/<id>/press      Authorization: Bearer <PANEL_TOKEN>
+  #
+  # Give the key a fixed `id:` first — without one it is named by its place
+  # on the page, and moving it renames it. Then in Home Assistant's
+  # configuration.yaml (and the token in secrets.yaml, as
+  # `navigator_auth: "Bearer <PANEL_TOKEN>"`):
+  #
+  #   rest_command:
+  #     office_power:
+  #       url: http://<this server>:<port>/api/controls/office_power/press
+  #       method: post
+  #       headers:
+  #         authorization: !secret navigator_auth
+  #
+  # and use `rest_command.office_power` in a script, an automation or a
+  # dashboard button. The answer comes at once (202) and the key runs behind
+  # it, so a key that waits a minute for a Mac or a TV never trips Home
+  # Assistant's ten-second limit; its outcome is in this server's log. Add
+  # `?wait=1` to the URL to wait for it instead — then give the rest_command
+  # a `timeout: 90`.
 
   # ── Cisco devices, spoken to directly ──────────────────────────────────
   #

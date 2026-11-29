@@ -480,6 +480,11 @@ export class Controls {
    * showing a page the backend no longer has, which the person tapping it
    * should be told about rather than left to tap harder.
    */
+  /** Whether this id names a key that can be pressed — for the HTTP route. */
+  isButton(buttonId: string): boolean {
+    return this.#find(buttonId)?.type === 'button';
+  }
+
   async press(buttonId: string): Promise<string | null> {
     const item = this.#find(buttonId);
     if (!item) {
