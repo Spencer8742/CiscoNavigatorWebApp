@@ -2541,6 +2541,17 @@
   border-color: rgba(52, 211, 153, 0.4);
 }
 
+/* Long-press hint on a key that opens a light's sheet. */
+.macro-btn-more {
+  position: absolute;
+  top: var(--s-2);
+  right: var(--s-2);
+  display: flex;
+  color: var(--text-faint);
+  opacity: 0.5;
+  pointer-events: none;
+}
+
 .macro-btn-name {
   max-width: 100%;
   font-size: 0.9375rem;
