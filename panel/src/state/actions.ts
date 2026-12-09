@@ -158,6 +158,32 @@ export function setLightColor(entityId: string, rgb: [number, number, number]): 
   send('light', 'turn_on', entityId, { rgb_color: rgb });
 }
 
+/**
+ * Hue (0–360) and saturation (0–100) together, because Home Assistant takes
+ * them as one `hs_color` pair: dragging hue has to resend the saturation the
+ * light already has, or every hue change would snap it to full colour.
+ */
+export function setHueSat(entityId: string, hue: number, sat: number, final: boolean): void {
+  const hs: [number, number] = [
+    Math.max(0, Math.min(360, Math.round(hue))),
+    Math.max(0, Math.min(100, Math.round(sat))),
+  ];
+  optimistic(entityId, 'on', { hs_color: hs, color_mode: 'hs' });
+
+  const fire = () => send('light', 'turn_on', entityId, { hs_color: hs });
+  if (final) {
+    cancelThrottle(entityId + ':hs');
+    fire();
+  } else {
+    throttle(entityId + ':hs', DRAG_INTERVAL_MS, fire);
+  }
+}
+
+export function setLightEffect(entityId: string, effect: string): void {
+  optimistic(entityId, 'on', { effect });
+  send('light', 'turn_on', entityId, { effect });
+}
+
 /* ── Fan ──────────────────────────────────────────────────────────────────*/
 
 export function setFanSpeed(entityId: string, pct: number, final: boolean): void {

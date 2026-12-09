@@ -77,11 +77,11 @@ export function Slider({
   };
 
   /**
-   * `invertFill` scales from the far end instead, which the colour-temperature
-   * slider uses: its track carries the full warm-to-cool ramp and the "fill"
-   * is a scrim dimming the part you have not selected.
+   * `invertFill` scales from the far end instead, which the colour sliders
+   * use (temperature, hue, saturation): the track carries the full ramp and
+   * the "fill" is a scrim dimming the part you have not selected.
    */
-  const invert = cls.includes('slider-temp');
+  const invert = /\bslider-(temp|hue|sat)\b/.test(cls);
 
   const paint = useCallback(
     (f: number) => {

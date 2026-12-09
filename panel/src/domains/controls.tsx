@@ -100,9 +100,81 @@ function LightControl({ state, id }: ControlProps) {
         </SheetSection>
       ) : null}
 
+      {supportsColor(state) ? <HueSaturation id={id} state={state} /> : null}
+
       {supportsColor(state) ? <ColorSwatches id={id} state={state} /> : null}
 
+      <LightEffects id={id} state={state} />
+
     </>
+  );
+}
+
+/**
+ * Hue and saturation as two sliders, for the colour between the swatches.
+ *
+ * Sliders rather than a wheel for the reason the swatches give below: a
+ * wheel needs a precise two-axis drag, and a slider is one axis a thumb can
+ * hit without looking. The hue track is the spectrum itself, and the
+ * saturation track runs from white to the hue chosen above it.
+ */
+function HueSaturation({ id, state }: { id: string; state: EntityState }) {
+  const hs = state.a['hs_color'];
+  const hue = Array.isArray(hs) && typeof hs[0] === 'number' ? hs[0] : 0;
+  // A light in colour-temperature mode still reports an hs_color, but a pale
+  // one; full saturation is what someone reaching for hue wants.
+  const inColor = attrString(state, 'color_mode') !== 'color_temp';
+  const sat = inColor && Array.isArray(hs) && typeof hs[1] === 'number' ? hs[1] : 100;
+
+  return (
+    <>
+      <SheetSection label="Hue">
+        <Slider
+          class="slider-hue"
+          value={hue}
+          min={0}
+          max={360}
+          ariaLabel="Hue"
+          readout={`${Math.round(hue)}°`}
+          onChange={(v, final) => act.setHueSat(id, v, sat, final)}
+        />
+      </SheetSection>
+      <SheetSection label="Saturation">
+        <div style={{ '--hue': String(Math.round(hue)) }}>
+          <Slider
+            class="slider-sat"
+            value={sat}
+            min={0}
+            max={100}
+            ariaLabel="Saturation"
+            readout={`${Math.round(sat)}%`}
+            onChange={(v, final) => act.setHueSat(id, hue, v, final)}
+          />
+        </div>
+      </SheetSection>
+    </>
+  );
+}
+
+/**
+ * The light's own effects — the scenes a Nanoleaf or a WLED strip carries —
+ * when it reports any. Choosing one is a single call; Home Assistant's
+ * "None" (or "Solid") is in the list the light sends, so there is always a
+ * way back.
+ */
+function LightEffects({ id, state }: { id: string; state: EntityState }) {
+  const effects = attrStringList(state, 'effect_list');
+  if (effects.length === 0) return null;
+
+  return (
+    <SheetSection label="Effect">
+      <OptionRow
+        options={effects.map((e) => ({ value: e, label: e }))}
+        value={attrString(state, 'effect')}
+        onSelect={(v) => act.setLightEffect(id, v)}
+        ariaLabel="Light effect"
+      />
+    </SheetSection>
   );
 }
 

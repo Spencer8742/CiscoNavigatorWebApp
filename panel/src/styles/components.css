@@ -507,6 +507,35 @@
   transform-origin: right center;
 }
 
+/* Hue is a position around the colour circle, so like colour temperature
+   the spectrum is the track and the fill is a translucent marker. Stops
+   every 60° rather than a conic or `in hsl` gradient: Chromium 102 has
+   neither colour interpolation hint. */
+.slider-hue .slider-track {
+  background: linear-gradient(
+    90deg,
+    #ff0000 0%,
+    #ffff00 16.67%,
+    #00ff00 33.33%,
+    #00ffff 50%,
+    #0000ff 66.67%,
+    #ff00ff 83.33%,
+    #ff0000 100%
+  );
+}
+
+.slider-hue .slider-fill,
+.slider-sat .slider-fill {
+  background: rgba(8, 9, 12, 0.34);
+  transform-origin: right center;
+}
+
+/* White to the chosen hue. `--hue` is set inline by the sheet; hsl() with
+   a custom property is fine on Chromium 102. */
+.slider-sat .slider-track {
+  background: linear-gradient(90deg, #ffffff 0%, hsl(var(--hue, 0), 100%, 50%) 100%);
+}
+
 .slider-head {
   display: flex;
   align-items: center;

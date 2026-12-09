@@ -3,7 +3,7 @@ import { Empty } from '~/components/Empty.tsx';
 import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
-import { controlPage, kiosk, markActivity, openSources } from '~/state/ui.ts';
+import { controlPage, kiosk, markActivity, openEntity, openSources } from '~/state/ui.ts';
 import { entity } from '~/state/entities.ts';
 import { displayStateOf, keyLightFor, liveLabelOf, pressed, roomosStateOf } from '~/state/controls.ts';
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
@@ -251,6 +251,9 @@ function MacroButton({ button }: { button: ControlButton }) {
   // second line under the key, and a screen reader that only ever hears
   // "LG Input" is missing the half that changes.
   const ariaLabel = live ? `${button.name}, ${live.text}` : button.name;
+  // A key that only drives one light opens that light's sheet when held —
+  // brightness, colour, hue, effects — the same sheet its Rooms tile opens.
+  const light = lightOf(button);
 
   return (
     <Pressable
@@ -262,6 +265,14 @@ function MacroButton({ button }: { button: ControlButton }) {
         pressControl(button.id);
         markActivity();
       }}
+      onLongPress={
+        light
+          ? () => {
+              openEntity.value = light;
+              markActivity();
+            }
+          : undefined
+      }
       ariaLabel={ariaLabel}
     >
       {/* The tone drives colour and the confirmation is a separate
@@ -275,6 +286,13 @@ function MacroButton({ button }: { button: ControlButton }) {
           class="macro-btn-icon"
         />
         <Icon name="check" size="1.75rem" weight={2.2} class="macro-btn-tick" />
+        {/* The hint that holding does more, as on a Rooms tile: faint, in
+            the face's corner, not a second target. */}
+        {light ? (
+          <span class="macro-btn-more" aria-hidden="true">
+            <Icon name="dots" size="1rem" weight={2} />
+          </span>
+        ) : null}
       </span>
       <span class="macro-btn-name truncate">{button.name}</span>
       {/* What the television is actually on, under the key's own name. Only
@@ -293,6 +311,17 @@ function MacroButton({ button }: { button: ControlButton }) {
       ) : null}
     </Pressable>
   );
+}
+
+/**
+ * The light a key drives, when driving one Home Assistant light is ALL it
+ * does. A key with several steps is an intention ("Office Power"), not a
+ * light, and holding it should not open one of its parts.
+ */
+function lightOf(button: ControlButton): string | null {
+  if (button.actions.length !== 1) return null;
+  const [step] = button.actions;
+  return step && step.kind === 'entity' && step.entity.startsWith('light.') ? step.entity : null;
 }
 
 /**

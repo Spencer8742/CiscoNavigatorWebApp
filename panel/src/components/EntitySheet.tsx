@@ -79,5 +79,13 @@ function configuredName(id: string): string | undefined {
   for (const p of cfg.media.players) {
     if (p.entity === id && p.name) return p.name;
   }
+  // A Controls key held to open its light: the key's own name.
+  for (const page of cfg.controls.pages) {
+    for (const item of page.items) {
+      if (item.type !== 'button' || item.actions.length !== 1) continue;
+      const [step] = item.actions;
+      if (step?.kind === 'entity' && step.entity === id) return item.name;
+    }
+  }
   return undefined;
 }
