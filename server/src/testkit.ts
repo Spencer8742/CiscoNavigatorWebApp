@@ -35,7 +35,7 @@ export { endpointsFor, failureOf, inputOfAppId, inputsOf } from '~/tv/protocol.t
 export { magicPacket, parseMac, wakeTargets } from '~/tv/wol.ts';
 export { ConfigStore } from '~/config/load.ts';
 export { MeetingRefresher } from '~/ha/meetings.ts';
-export { swipeBridgeRequest } from '~/apple-tv/index.ts';
+export { AppleTvBridge, swipeBridgeRequest } from '~/apple-tv/index.ts';
 
 /*
  * Sonos XML, for the same reason again — with one addition that matters more
