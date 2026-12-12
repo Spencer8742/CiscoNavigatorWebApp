@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { WebSocket } from 'ws';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +101,21 @@ controls:
     const failed = await press('broken_key', '?wait=1');
     assert.equal(failed.status, 200);
     assert.deepEqual(await failed.json(), { ok: false, error: 'Webhook returned 500' });
+
+    // A webhook id is the credential for its automation: anyone holding it
+    // can fire it straight at Home Assistant. The panel presses keys by their
+    // own id, so the config it is sent keeps the keys and loses the ids —
+    // over /api/config and in the socket's hello alike.
+    const sent = JSON.stringify(await (await fetch(`${base}/api/config`, { headers: auth })).json());
+    assert.ok(sent.includes('"office_power"'), 'the key itself is still sent');
+    assert.ok(!sent.includes('office_on') && !sent.includes('"broken"'), 'its webhook id is not');
+    const hello = await new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?t=${token}`);
+      ws.once('message', (data) => { ws.close(); resolve(JSON.parse(data.toString())); });
+      ws.once('error', reject);
+    });
+    assert.equal(hello.t, 'hello');
+    assert.ok(!JSON.stringify(hello.config).includes('office_on'), 'nor in the hello');
   } finally {
     child.kill('SIGTERM');
     await new Promise((resolve) => child.once('exit', resolve));

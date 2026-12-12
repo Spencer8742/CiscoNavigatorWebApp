@@ -111,5 +111,25 @@ function safeHaTtsPath(raw: string | null): string | null {
   if (path.includes('..')) return null;
   if (!path.startsWith('/api/tts_proxy/')) return null;
 
-  return path;
+  /*
+   * The checks above read a string; fetch() reads a URL, and the URL parser
+   * resolves `%2e%2e` as `..`. Since `p` is decoded once by URLSearchParams
+   * and again above, `%252e%252e` arrives here as `%2e%2e`, passes the `..`
+   * test, and would then be resolved out of /api/tts_proxy/ by fetch() —
+   * onto any other Home Assistant API, with the admin token attached. So
+   * check the path the request will actually go to, and send exactly that.
+   */
+  let resolved: URL;
+  try {
+    resolved = new URL(path, NORMALISE_BASE);
+  } catch {
+    return null;
+  }
+  if (resolved.origin !== NORMALISE_BASE) return null;
+  if (!resolved.pathname.startsWith('/api/tts_proxy/')) return null;
+
+  return resolved.pathname + resolved.search;
 }
+
+/** Only ever used to resolve a path; nothing is fetched from it. */
+const NORMALISE_BASE = 'http://home-assistant.invalid';

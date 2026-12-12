@@ -5,6 +5,7 @@ import { logger } from '~/lib/log.ts';
 import type { PanelAuth } from '~/http/auth.ts';
 import type { ConfigStore } from '~/config/load.ts';
 import { panelIdOf } from '@shared/protocol.ts';
+import { panelConfig } from '~/config/panel.ts';
 import type {
   BackendHealth,
   AppleTvCommand,
@@ -204,7 +205,7 @@ export class Hub {
     // Push config changes to every panel. No reload — the panel applies the
     // new config to its signals and the affected parts of the UI update.
     deps.config.onChange((cfg) => {
-      this.broadcast({ t: 'config', config: cfg });
+      this.broadcast({ t: 'config', config: panelConfig(cfg) });
     });
 
     this.#startSweep();
@@ -251,7 +252,8 @@ export class Hub {
     const music = this.#deps.getPlayers();
     this.#send(panel, {
       t: 'hello',
-      config: this.#deps.config.current,
+      // Never the raw config: see config/panel.ts for what is held back.
+      config: panelConfig(this.#deps.config.current),
       states: this.#deps.getStates(),
       health: this.#deps.getHealth(),
       now: Date.now(),

@@ -2,6 +2,9 @@ import { logger, setLogLevel } from '~/lib/log.ts';
 
 const log = logger('env');
 
+/** Below this, a shared bearer token is guessable rather than secret. */
+const MIN_TOKEN_LENGTH = 16;
+
 /**
  * Environment parsing, validated once at boot.
  *
@@ -244,6 +247,13 @@ export function loadEnv(): Env {
     log.warn(
       'PANEL_TOKEN is empty — the panel API is UNAUTHENTICATED. Acceptable for ' +
         'bench testing on a trusted LAN; set a token before mounting this on a wall.',
+    );
+  } else if (env.panelToken.length < MIN_TOKEN_LENGTH) {
+    // Nothing rate-limits a wrong token: the comparison is constant-time, but
+    // a short shared secret can simply be enumerated from anywhere on the LAN.
+    log.warn(
+      `PANEL_TOKEN is only ${env.panelToken.length} characters. Anything on the LAN can guess a ` +
+        `short token; use at least ${MIN_TOKEN_LENGTH} (\`openssl rand -hex 32\` gives 64).`,
     );
   }
 
