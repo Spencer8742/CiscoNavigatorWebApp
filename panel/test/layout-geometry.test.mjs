@@ -35,29 +35,28 @@ test('scaling stops at the page edge and at the minimum, keeping its shape', () 
   assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'se', -500, -500), { x: 10, y: 10, w: 3, h: 2 });
 });
 
-test('Shift-scaling keeps the natural size; a side handle scales from its own axis', () => {
+test('Shift-scaling keeps the natural size, so text scales with the box; a side handle scales from its own axis', () => {
   const box = { x: 10, y: 10, w: 30, h: 20, bw: 24, bh: 10 };
   assert.deepEqual(resizeBox(box, 'se', 15, 0), { x: 10, y: 10, w: 45, h: 30, bw: 24, bh: 10 });
   assert.deepEqual(resizeBox(box, 'e', 15, 99), { x: 10, y: 10, w: 45, h: 30, bw: 24, bh: 10 });
   assert.deepEqual(resizeBox(box, 'n', 99, -10), { x: 10, y: 0, w: 45, h: 30, bw: 24, bh: 10 });
 });
 
-test('a free drag takes any shape: height sets the size, width sets the room', () => {
+test('a free drag changes the shape and never the scale: text stays the size it was', () => {
   const box = { x: 10, y: 10, w: 30, h: 20, bw: 24, bh: 10 };
-  // Wider only: same size, more room — the natural width grows with the box.
+  // The natural size follows the box in each direction on its own.
   assert.deepEqual(reshapeBox(box, 'e', 15, 0), { x: 10, y: 10, w: 45, h: 20, bw: 36, bh: 10 });
-  // Taller only: twice the size, so the same width is half the room.
-  assert.deepEqual(reshapeBox(box, 's', 0, 20), { x: 10, y: 10, w: 30, h: 40, bw: 12, bh: 10 });
-  // Both at once from a corner: 1.5x wide, half as tall.
-  assert.deepEqual(reshapeBox(box, 'se', 15, -10), { x: 10, y: 10, w: 45, h: 10, bw: 72, bh: 10 });
+  assert.deepEqual(reshapeBox(box, 's', 0, 20), { x: 10, y: 10, w: 30, h: 40, bw: 24, bh: 20 });
+  assert.deepEqual(reshapeBox(box, 'se', 15, -10), { x: 10, y: 10, w: 45, h: 10, bw: 36, bh: 5 });
   // Side handles move one edge only, and the far edge stays put.
   assert.deepEqual(reshapeBox(box, 'w', -5, 50), { x: 5, y: 10, w: 35, h: 20, bw: 28, bh: 10 });
-  assert.deepEqual(reshapeBox(box, 'n', 50, 10), { x: 10, y: 20, w: 30, h: 10, bw: 48, bh: 10 });
-  // Whatever the shape, the content exactly fills the box: both directions agree.
-  const out = reshapeBox(box, 'se', 7, 13);
-  const sx = out.w / out.bw;
-  const sy = out.h / out.bh;
-  assert.ok(Math.abs(sx / sy - (30 / 24) / (20 / 10)) < 0.01);
+  assert.deepEqual(reshapeBox(box, 'n', 50, 10), { x: 10, y: 20, w: 30, h: 10, bw: 24, bh: 5 });
+  // Whatever the drag, the scale on a 1000 x 500 page at 16px is what it was.
+  const before = contentScale(box, 1000, 500, 16);
+  for (const [corner, dx, dy] of [['se', 7, 13], ['nw', -4, 6], ['e', 21, 0], ['s', 0, -9]]) {
+    const after = contentScale(reshapeBox(box, corner, dx, dy), 1000, 500, 16);
+    assert.ok(Math.abs(after - before) < 0.01, `${corner} changed the scale: ${before} -> ${after}`);
+  }
   assert.deepEqual(reshapeBox({ x: 10, y: 10, w: 30, h: 20 }, 'nw', 100, 100), { x: 38, y: 28, w: 2, h: 2 });
 });
 

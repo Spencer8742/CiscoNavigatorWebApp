@@ -339,3 +339,74 @@ html[data-layout-frame] .shell-nav {
 .free-handle[data-corner='w'] {
   left: -0.25rem;
 }
+
+/* ── Filling the box ──────────────────────────────────────────────────────
+   A resized element changes shape, not size: text and icons stay as they
+   are and the surface around them takes up the box. In the flow these
+   heights are fixed (a key face is 4.75rem or 11rem); on a free-placed page
+   the box decides instead. */
+.macro-grid-free {
+  grid-template-rows: minmax(0, 1fr);
+  height: 100%;
+}
+
+.macro-grid-free > * {
+  min-height: 0;
+}
+
+/* A key: the name keeps its line under the face, the face takes the rest. */
+.macro-grid-free .macro-btn {
+  height: 100%;
+}
+
+.macro-grid-free .macro-btn .macro-btn-face,
+.macro-grid-free[data-size='lg'] .macro-btn .macro-btn-face,
+.macro-grid-free .macro-btn.is-wide .macro-btn-face {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 2rem;
+}
+
+.macro-grid-free .macro-btn-name,
+.macro-grid-free .macro-btn-sub {
+  flex: 0 0 auto;
+}
+
+/* A volume or display card: the whole card is the surface. */
+.macro-grid-free .macro-volume,
+.macro-grid-free[data-size='lg'] .macro-volume {
+  align-self: stretch;
+  height: auto;
+}
+
+.macro-grid-free .macro-volume {
+  overflow: hidden;
+}
+
+/* Centred while there is room, and from the top once there is not — plain
+   `justify-content: center` would push the heading out of the top of a card
+   made shorter than its content. (`safe center` is newer than Chromium 102.) */
+.macro-grid-free[data-size='lg'] .macro-volume {
+  justify-content: flex-start;
+}
+
+.macro-grid-free[data-size='lg'] .macro-volume > :first-child {
+  margin-top: auto;
+}
+
+.macro-grid-free[data-size='lg'] .macro-volume > :last-child {
+  margin-bottom: auto;
+}
+
+/* `.keylight` gives every card a bottom margin for the flow's stacking; in
+   a box of its own that is just a strip the card does not fill. */
+.macro-grid-free > .macro-volume {
+  margin: 0;
+}
+
+/* A scene chip in a box of its own: the box is the chip. */
+.free-fill > .free-item-body > .scene-chip {
+  height: auto;
+  max-width: none;
+  justify-content: center;
+}
