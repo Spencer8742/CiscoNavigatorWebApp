@@ -414,6 +414,8 @@ export class SonosCommands {
       if (!(err instanceof SoapError) || err.code !== 800) throw err;
       const token = /SA_RINCON[^<>"'\s]*-Token/.exec(playable.metadata)?.[0] ?? 'none';
       log.warn(`${lead.name} refused to queue ${uri.slice(0, 160)} (UPnP 800, desc ${token})`);
+      // Whoever built it may know why — Spotify search re-learns the account.
+      this.#uris.noteRefusal(playable);
       return playable.sid !== null
         ? 'Sonos refused that — check the service is linked in the Sonos app'
         : 'The speaker did not accept that';

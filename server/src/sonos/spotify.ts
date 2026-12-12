@@ -1,7 +1,8 @@
 import { logger } from '~/lib/log.ts';
+import { fetchText, FetchTimeoutError, jsonOf, type FetchedText } from '~/lib/fetch.ts';
 import { decodeEntities, escapeXml, textOf } from '~/sonos/xml.ts';
 import type { SonosClient } from '~/sonos/client.ts';
-import type { UriRegistry } from '~/sonos/uris.ts';
+import type { Playable, UriRegistry } from '~/sonos/uris.ts';
 import type { MediaArt } from '~/http/media-art.ts';
 import type { Env } from '~/env.ts';
 import type { MusicServices } from '~/sonos/music.ts';
@@ -41,9 +42,11 @@ const log = logger('sonos-spotify');
  * token in its `<desc>`, which is the third thing a speaker checks and the one
  * a wrong guess at turns into UPnP 800. Failing that, `/status/accounts` gives
  * the serial without a token, and `ListAvailableServices` the service id with
- * `sn` guessed as 1. Only values Sonos wrote are cached for the life of the
- * process; anything weaker is retried a minute later, so playing one Spotify
- * song from the Sonos app is enough to correct it without a restart.
+ * `sn` guessed as 1. Values Sonos wrote are trusted for a quarter of an hour
+ * and anything weaker for a minute, so playing one Spotify song from the
+ * Sonos app is enough to correct it without a restart. A speaker refusing one
+ * of these songs outright (UPnP 800) ends that trust at once: the usual cause
+ * is Spotify being linked again in the Sonos app, under a new `sn`.
  */
 
 const TOKEN_URL = 'https://accounts.spotify.com/api/token';
@@ -105,6 +108,16 @@ interface TrackShape {
 /** How long an account that was not read from a Sonos-written URI is trusted. */
 const GUESS_TTL_MS = 60_000;
 
+/**
+ * How long an account read from a Sonos-written track is trusted.
+ *
+ * Finite, where it used to be for ever: re-linking Spotify in the Sonos app
+ * gives the household a new `sn`, and a backend that never looked again
+ * refused every search result with UPnP 800 until it was restarted. Looking
+ * again is a handful of requests, and only when somebody searches.
+ */
+const SETTLED_TTL_MS = 15 * 60_000;
+
 export class SpotifySearch {
   readonly #env: Env['spotify'];
   readonly #client: SonosClient;
@@ -115,8 +128,16 @@ export class SpotifySearch {
   #token: string | null = null;
   #tokenExpires = 0;
   #account: Account | null = null;
-  /** When `#account` expires. Infinity once it came from a URI Sonos wrote. */
+  /** When `#account` expires: `SETTLED_TTL_MS` once it came from a track Sonos wrote. */
   #accountUntil = 0;
+  /**
+   * The account a speaker last refused an item for, if any.
+   *
+   * A household can still hold favourites written under an old link, so the
+   * next lookup could find the refused account first and learn it all over
+   * again. This is what it prefers to pass over.
+   */
+  #refusedAccount: { sid: number; sn: number } | null = null;
   /** The lookup in progress, so a page of concurrent opens shares one. */
   #accountLookup: Promise<Account | null> | null = null;
   /**
@@ -139,6 +160,26 @@ export class SpotifySearch {
     this.#uris = uris;
     this.#art = art;
     this.#services = services;
+    uris.onRefusal((playable) => this.#refused(playable));
+  }
+
+  /**
+   * A speaker refused something outright. If it was built here, for the
+   * account currently believed in, stop believing in it.
+   */
+  #refused(playable: Playable): void {
+    const account = this.#account;
+    if (!account || playable.sid !== account.sid || !playable.uri) return;
+    const sn = Number(/[?&]sn=(\d+)/.exec(playable.uri)?.[1]);
+    if (sn !== account.sn) return;
+
+    log.warn(
+      `Sonos refused a Spotify item for sid=${account.sid}, sn=${account.sn}. ` +
+        'Looking the account up again — if Spotify was linked again in the Sonos app, search again ' +
+        'and play the new results.',
+    );
+    this.#refusedAccount = { sid: account.sid, sn: account.sn };
+    this.#accountUntil = 0;
   }
 
   get enabled(): boolean {
@@ -289,7 +330,7 @@ export class SpotifySearch {
       headers: { 'user-agent': 'Mozilla/5.0', accept: 'text/html' },
     });
     if (!response.ok) return null;
-    const parsed = parseEmbed(await response.text());
+    const parsed = parseEmbed(response.text);
     if (!parsed || parsed.tracks.length === 0) return null;
 
     const rows = parsed.tracks.slice(offset, offset + BROWSE_PAGE);
@@ -390,7 +431,7 @@ export class SpotifySearch {
       );
     }
 
-    const body = (await response.json()) as { access_token?: string; expires_in?: number };
+    const body = jsonOf<{ access_token?: string; expires_in?: number }>(response) ?? {};
     if (typeof body.access_token !== 'string') {
       throw new Error('Spotify returned no access token');
     }
@@ -409,27 +450,30 @@ export class SpotifySearch {
       this.#token = null;
       const fresh = await this.#accessToken();
       const retry = await this.#fetch(url, { headers: { authorization: `Bearer ${fresh}` } });
-      if (!retry.ok) throw new Error(await spotifyFailure(retry, what));
-      return (await retry.json()) as Record<string, unknown>;
+      if (!retry.ok) throw new Error(spotifyFailure(retry, what));
+      return objectOf(retry, what);
     }
 
-    if (!response.ok) throw new Error(await spotifyFailure(response, what));
-    return (await response.json()) as Record<string, unknown>;
+    if (!response.ok) throw new Error(spotifyFailure(response, what));
+    return objectOf(response, what);
   }
 
-  async #fetch(url: string, init: RequestInit): Promise<Response> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  /**
+   * One request to Spotify, body included, inside `TIMEOUT_MS`.
+   *
+   * The body is part of the deadline (see `~/lib/fetch.ts`): a search that
+   * sends its headers and then stalls is a search that did not answer, not
+   * one the panel should be left waiting five minutes on.
+   */
+  async #fetch(url: string, init: RequestInit): Promise<FetchedText> {
     try {
-      return await fetch(url, { ...init, signal: controller.signal });
+      return await fetchText(url, init, TIMEOUT_MS);
     } catch (err) {
       throw new Error(
-        controller.signal.aborted
+        err instanceof FetchTimeoutError
           ? 'Spotify did not answer in time'
           : `Could not reach Spotify (${err instanceof Error ? err.message : 'unknown'})`,
       );
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -533,8 +577,16 @@ export class SpotifySearch {
       .list()
       .find((service) => service.name.toLowerCase() === 'spotify' && service.sn !== null);
     const written = await this.#learnFromHousehold();
+    // The linked-account list still decides when it names one. Without it, an
+    // account a speaker has just refused is the last choice, not the first:
+    // favourites written under an old link would otherwise win again.
+    const refused = this.#refusedAccount;
+    const unrefused = (a: Account): boolean => !refused || a.sid !== refused.sid || a.sn !== refused.sn;
     const seen =
-      written.find((a) => linked && a.sid === linked.sid && a.sn === linked.sn) ?? written[0] ?? null;
+      written.find((a) => linked && a.sid === linked.sid && a.sn === linked.sn) ??
+      written.find(unrefused) ??
+      written[0] ??
+      null;
 
     let learned: Account | null;
     let source: string;
@@ -574,9 +626,9 @@ export class SpotifySearch {
         );
       }
       this.#account = learned;
-      // Settled once a Sonos-written TRACK has been seen; until then a
-      // favourite added later still gets picked up.
-      this.#accountUntil = seen?.track ? Number.POSITIVE_INFINITY : Date.now() + GUESS_TTL_MS;
+      // Trusted longer once a Sonos-written TRACK has been seen; until then a
+      // favourite added later still gets picked up within a minute.
+      this.#accountUntil = Date.now() + (seen?.track ? SETTLED_TTL_MS : GUESS_TTL_MS);
     }
     return learned;
   }
@@ -657,17 +709,15 @@ export class SpotifySearch {
 }
 
 /** Keep Spotify's useful explanation instead of reducing every refusal to a status code. */
-async function spotifyFailure(response: Response, prefix: string): Promise<string> {
+function spotifyFailure(response: FetchedText, prefix: string): string {
   let detail = '';
-  try {
-    const body: unknown = await response.json();
-    if (isObject(body)) {
-      const error = body['error'];
-      if (typeof error === 'string') detail = error;
-      else if (isObject(error) && typeof error['message'] === 'string') detail = error['message'];
-    }
-  } catch {
-    // Some proxy and outage responses are HTML. The status remains actionable.
+  // Some proxy and outage responses are HTML, which reads as null here. The
+  // status remains actionable.
+  const body = jsonOf(response);
+  if (isObject(body)) {
+    const error = body['error'];
+    if (typeof error === 'string') detail = error;
+    else if (isObject(error) && typeof error['message'] === 'string') detail = error['message'];
   }
   return detail
     ? `${prefix} (HTTP ${response.status}): ${detail}`
@@ -854,6 +904,13 @@ function trackShapeIn(uri: string, chunk: string): TrackShape | undefined {
 }
 
 /* ── Helpers ─────────────────────────────────────────────────────────────*/
+
+/** A successful answer's JSON object, or a failure that says which call it was. */
+function objectOf(response: FetchedText, what: string): Record<string, unknown> {
+  const body = jsonOf(response);
+  if (!isObject(body)) throw new Error(`${what} (Spotify sent something unreadable)`);
+  return body;
+}
 
 function isObject(raw: unknown): raw is Record<string, unknown> {
   return typeof raw === 'object' && raw !== null;

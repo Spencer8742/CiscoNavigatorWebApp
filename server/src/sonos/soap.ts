@@ -1,4 +1,5 @@
 import { logger } from '~/lib/log.ts';
+import { fetchText, FetchTimeoutError, type FetchedText } from '~/lib/fetch.ts';
 import { escapeXml, find, parseXml, textOf, type XmlNode } from '~/sonos/xml.ts';
 
 const log = logger('sonos-soap');
@@ -143,28 +144,31 @@ export async function soapCall(
   const def = SERVICES[service];
   const body = envelope(def.urn, action, args);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-
-  let response: Response;
+  /*
+   * The deadline covers the body as well as the headers. A speaker that
+   * answers and then stalls mid-document is a speaker that did not answer,
+   * and without that a refresh waits on it for undici's five minutes.
+   */
+  let response: FetchedText;
   try {
-    response = await fetch(`http://${authority(host)}${def.path}`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'text/xml; charset="utf-8"',
-        soapaction: `"${def.urn}#${action}"`,
+    response = await fetchText(
+      `http://${authority(host)}${def.path}`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'text/xml; charset="utf-8"',
+          soapaction: `"${def.urn}#${action}"`,
+        },
+        body,
       },
-      body,
-      signal: controller.signal,
-    });
+      timeoutMs,
+    );
   } catch (err) {
-    const reason = controller.signal.aborted ? 'did not answer in time' : describe(err);
+    const reason = err instanceof FetchTimeoutError ? 'did not answer in time' : describe(err);
     throw new SoapError(`${host} ${reason}`);
-  } finally {
-    clearTimeout(timer);
   }
 
-  const text = await response.text();
+  const text = response.text;
 
   /*
    * A SOAP fault arrives as HTTP 500 with a body worth reading — the UPnP

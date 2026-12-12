@@ -5,6 +5,8 @@ import { WebSocket } from 'ws';
 import { fileURLToPath, URL } from 'node:url';
 import { MockHomeAssistant } from './mock-ha.mjs';
 
+const { HaClient } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
+
 /**
  * End-to-end tests for the Home Assistant bridge.
  *
@@ -772,6 +774,51 @@ describe('authentication', () => {
     // It must not leak anything about the house.
     assert.ok(!('states' in body));
     assert.ok(!('config' in body));
+  });
+});
+
+/*
+ * A token Home Assistant refuses, against the client directly rather than a
+ * whole backend: what matters is the spacing of login attempts, and that is a
+ * property of the client's own reconnect timer.
+ *
+ * Home Assistant counts every refused login, and with `ip_ban_enabled` it
+ * bans the address after a few — the backend, locked out by its own retries.
+ */
+describe('a rejected token', () => {
+  test('is retried after the long delay, not the reconnect curve; a later drop is not', async () => {
+    const mock = new MockHomeAssistant(0);
+    mock.rejectAuth = true;
+    await mock.start();
+    const client = new HaClient(
+      { url: `http://127.0.0.1:${mock.port}`, token: 'revoked', insecureTls: false, enabled: true, unavailableGraceMs: 0 },
+      { onEntityEvent() {}, onStateChange() {}, onResubscribe() {} },
+      { authRetryMs: 2500 },
+    );
+    try {
+      client.start();
+      await waitFor(() => mock.authAttempts === 1, 'the first login');
+
+      // The ordinary curve would have tried again within half a second, and
+      // again within a second after that.
+      await sleep(1500);
+      assert.equal(mock.authAttempts, 1, 'a refused token is not retried on the reconnect curve');
+
+      // The token is fixed; the next attempt, on the long delay, gets in.
+      mock.rejectAuth = false;
+      await waitFor(() => client.state === 'connected', 'the retry after the long delay', 4000);
+      assert.equal(mock.authAttempts, 2);
+
+      // Accepted once, the rejection is forgotten: an ordinary drop is
+      // retried on the ordinary curve, well inside the long delay.
+      const dropped = Date.now();
+      mock.dropConnections();
+      await waitFor(() => mock.authAttempts === 3 && client.state === 'connected', 'a quick reconnect', 2000);
+      assert.ok(Date.now() - dropped < 2000, 'back on the reconnect curve');
+    } finally {
+      client.stop();
+      await mock.stop();
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { logger } from '~/lib/log.ts';
+import { fetchText, FetchTimeoutError, jsonOf } from '~/lib/fetch.ts';
 import type { MediaArt } from '~/http/media-art.ts';
 import type { AppleTvConfig, SshHostConfig } from '@shared/config.ts';
 import type { IinaListener, IinaStatus } from '~/iina/index.ts';
@@ -28,6 +29,18 @@ const log = logger('plex');
  * is the "Plex Companion" remote-control protocol every Plex app uses to cast
  * to another, and it is why playback lands in the real Plex app — with
  * resume, subtitles and watched state — rather than in an AirPlay window.
+ *
+ * ## What a player is trusted with
+ *
+ * Never PLEX_TOKEN. That token is the account: it outlives everything and
+ * opens every library. A player is just an address — one the server heard in
+ * an unauthenticated GDM broadcast that any host on the LAN can send, or one
+ * plex.tv lists — and it is spoken to in plain HTTP. So everything sent to a
+ * player, the `X-Plex-Token` header and playMedia's `token` alike, carries a
+ * transient token from the server's `/security/token`, which expires on its
+ * own. A server too old to issue one gets no token sent to the player at all:
+ * a player signed in to the account reaches the server with its own. The
+ * permanent token goes to the server and to plex.tv, and nowhere else.
  *
  * The catch on an Apple TV is that tvOS apps do not run in the background, so
  * the Plex app is only a player while it is open. Sending to an Apple TV
@@ -401,9 +414,13 @@ export class PlexClient {
   async play(id: string, target: string, resume: boolean): Promise<void> {
     if (target.startsWith('mac:')) return this.#playOnMac(id, target.slice(4), resume);
     if (target.startsWith('infuse:')) return this.#playInInfuse(id, target.slice(7), resume);
-    const [meta, player] = await Promise.all([
+    // One transient token for the whole conversation with the player: the
+    // probe that finds it, and the command that tells it what to play.
+    const transient = this.#delegationToken();
+    const [meta, player, playerToken] = await Promise.all([
       this.#metadata(id),
-      this.#resolveTarget(target),
+      transient.then((token) => this.#resolveTarget(target, token)),
+      transient,
     ]);
     const kind = kindOf(meta.type);
     if (!PLAYABLE.has(kind)) throw new Error(`${meta.title ?? 'That'} cannot be played directly`);
@@ -434,12 +451,14 @@ export class PlexClient {
       address: server.hostname,
       port: server.port || (server.protocol === 'https:' ? '443' : '80'),
       protocol: server.protocol.replace(':', ''),
-      token: this.#env.token,
+      // What the player fetches the media with. Transient, or absent — see
+      // "What a player is trusted with" above.
+      ...(playerToken ? { token: playerToken } : {}),
       type,
       containerKey: `/playQueues/${queue.playQueueID}?window=100&own=1`,
       providerIdentifier: 'com.plexapp.plugins.library',
     };
-    await this.#command(player, target, params);
+    await this.#command(player, target, params, playerToken);
     log.info(`Playing "${meta.title ?? id}" on ${player.name}`);
   }
 
@@ -702,7 +721,7 @@ export class PlexClient {
     const url = new URL(path, this.#env.url);
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
     try {
-      const res = await fetchWithTimeout(url.href, { headers: { ...this.#headers(), ...as } }, TIMEOUT_MS);
+      const res = await fetchText(url.href, plexInit({ headers: { ...this.#headers(this.#env.token), ...as } }), TIMEOUT_MS);
       if (!res.ok) log.debug(`Plex answered ${path} with HTTP ${res.status}`);
     } catch (error) {
       log.debug(`Could not report ${path} to Plex: ${messageOf(error)}`);
@@ -711,16 +730,29 @@ export class PlexClient {
 
   /**
    * A token that stops working on its own, for links that leave this backend
-   * as plain text. Older servers without `/security/token` get the real one.
+   * as plain text. Older servers without `/security/token` get the real one:
+   * these links go to a Mac in `controls.ssh`, a host somebody configured by
+   * name, not one that announced itself.
    */
   async #transientToken(): Promise<string> {
+    return (await this.#delegationToken()) ?? this.#env.token;
+  }
+
+  /**
+   * A transient token from the server, or null when it will not issue one.
+   *
+   * Null rather than PLEX_TOKEN: this is what players get, and a player must
+   * never be handed the permanent token. A server that answers with the
+   * permanent token itself is treated as not issuing one.
+   */
+  async #delegationToken(): Promise<string | null> {
     try {
       const body = await this.#get('/security/token', { type: 'delegation', scope: 'all' });
-      if (body.token) return body.token;
+      if (body.token && body.token !== this.#env.token) return body.token;
     } catch (error) {
       log.debug(`No transient token from Plex: ${messageOf(error)}`);
     }
-    return this.#env.token;
+    return null;
   }
 
   #macs(): SshHostConfig[] {
@@ -738,12 +770,12 @@ export class PlexClient {
    * a moment before it is ready to take commands; one refused command there
    * is timing, not an answer.
    */
-  async #command(player: Player, target: string, params: Record<string, string>): Promise<void> {
+  async #command(player: Player, target: string, params: Record<string, string>, token: string | null): Promise<void> {
     const deadline = Date.now() + (target.startsWith('atv:') ? this.#readyMs() / 2 : 0);
     let last: unknown = null;
     for (;;) {
       try {
-        await this.#sendDirect(player, params);
+        await this.#sendDirect(player, params, token);
         return;
       } catch (error) {
         last = error;
@@ -762,28 +794,30 @@ export class PlexClient {
     throw new Error(`${player.name} did not accept the command (${messageOf(last)})`);
   }
 
-  async #sendDirect(player: Player, params: Record<string, string>): Promise<void> {
+  /** Straight to the player, which is only ever given the transient token. */
+  async #sendDirect(player: Player, params: Record<string, string>, token: string | null): Promise<void> {
     const url = new URL(`${player.scheme}://${hostPart(player.host)}:${player.port}/player/playback/playMedia`);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     url.searchParams.set('commandID', String(++this.#commandId));
-    const res = await fetchWithTimeout(url.href, { headers: this.#headers(player.id) }, PROBE_TIMEOUT_MS * 2);
+    const res = await fetchText(url.href, plexInit({ headers: this.#headers(token, player.id) }), PROBE_TIMEOUT_MS * 2);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   }
 
+  /** Through the server, which is entitled to PLEX_TOKEN; the params still carry the transient one. */
   async #sendViaServer(player: Player, params: Record<string, string>): Promise<void> {
     const url = new URL('/player/playback/playMedia', this.#env.url);
     for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
     url.searchParams.set('commandID', String(++this.#commandId));
-    const res = await fetchWithTimeout(url.href, { headers: this.#headers(player.id) }, TIMEOUT_MS);
+    const res = await fetchText(url.href, plexInit({ headers: this.#headers(this.#env.token, player.id) }), TIMEOUT_MS);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
   }
 
-  async #resolveTarget(target: string): Promise<Player> {
+  async #resolveTarget(target: string, token: string | null): Promise<Player> {
     if (target.startsWith('atv:')) {
       const id = target.slice(4);
       const tv = this.#deps.appleTvs().find((item) => item.id === id);
       if (!tv) throw new Error('That Apple TV is not configured');
-      return this.#readyAppleTv(tv);
+      return this.#readyAppleTv(tv, token);
     }
     if (target.startsWith('plex:')) {
       const id = target.slice(5);
@@ -802,7 +836,7 @@ export class PlexClient {
    * harmless when it is, and on tvOS "open" is the only state in which the app
    * listens at all.
    */
-  async #readyAppleTv(tv: AppleTvConfig): Promise<Player> {
+  async #readyAppleTv(tv: AppleTvConfig, token: string | null): Promise<Player> {
     const state = this.#deps.appleTvStates().find((item) => item.id === tv.id);
     if (state?.power === 'off') {
       const problem = await this.#deps.appleTvCommand(tv.id, 'power_on');
@@ -816,7 +850,7 @@ export class PlexClient {
     for (;;) {
       // The direct probe is cheap and exact; the lists are slower and are
       // only worth asking every other round.
-      const direct = await this.#probe(tv.host, tv.name);
+      const direct = await this.#probe(tv.host, tv.name, token);
       if (direct) return direct;
       if (round % 2 === 0) {
         const found = (await this.#players()).find((player) => player.host === tv.host);
@@ -835,17 +869,17 @@ export class PlexClient {
     );
   }
 
-  /** Ask the Companion port at an address who is there. */
-  async #probe(host: string, name: string): Promise<Player | null> {
+  /** Ask the Companion port at an address who is there. A player: transient token only. */
+  async #probe(host: string, name: string, token: string | null): Promise<Player | null> {
     const port = this.#deps.playerPort ?? PLAYER_PORT;
     try {
-      const res = await fetchWithTimeout(
+      const res = await fetchText(
         `http://${hostPart(host)}:${port}/resources`,
-        { headers: this.#headers() },
+        plexInit({ headers: this.#headers(token) }),
         PROBE_TIMEOUT_MS,
       );
       if (!res.ok) return null;
-      const text = await res.text();
+      const text = res.text;
       const id = /machineIdentifier="([^"]+)"/.exec(text)?.[1] ?? /"machineIdentifier"\s*:\s*"([^"]+)"/.exec(text)?.[1];
       if (!id || !MACHINE_RE.test(id)) return null;
       const product = /product="([^"]+)"/.exec(text)?.[1] ?? 'Plex';
@@ -855,7 +889,16 @@ export class PlexClient {
     }
   }
 
-  /** Every running player the server or plex.tv knows about, one entry each. */
+  /**
+   * Every running player the server or plex.tv knows about, one entry each.
+   *
+   * When both name the same machine identifier, plex.tv's entry wins. The
+   * server's list is what it heard over GDM, which is unauthenticated: any
+   * host on the LAN can announce itself under a real player's identifier,
+   * and taking the first one heard would send that player's commands to it.
+   * plex.tv only lists players signed in to the account. The server's entry
+   * still decides the order, so the list does not reshuffle.
+   */
   async #players(): Promise<Player[]> {
     const [clients, resources] = await Promise.allSettled([this.#serverClients(), this.#plexTvPlayers()]);
     const byId = new Map<string, Player>();
@@ -864,7 +907,8 @@ export class PlexClient {
         log.debug('Plex player lookup failed:', list.reason);
         continue;
       }
-      for (const player of list.value) if (!byId.has(player.id)) byId.set(player.id, player);
+      const trusted = list === resources;
+      for (const player of list.value) if (trusted || !byId.has(player.id)) byId.set(player.id, player);
     }
     byId.delete(this.#clientId);
     return [...byId.values()];
@@ -889,9 +933,9 @@ export class PlexClient {
   async #plexTvPlayers(): Promise<Player[]> {
     const url = new URL('/api/v2/resources', this.#deps.plexTv ?? PLEX_TV);
     url.searchParams.set('includeHttps', '1');
-    const res = await fetchWithTimeout(url.href, { headers: this.#headers() }, TIMEOUT_MS);
+    const res = await fetchText(url.href, plexInit({ headers: this.#headers(this.#env.token) }), TIMEOUT_MS);
     if (!res.ok) throw new Error(`plex.tv answered HTTP ${res.status}`);
-    const list = (await res.json()) as PlexTvResource[];
+    const list = jsonOf<PlexTvResource[]>(res);
     const out: Player[] = [];
     for (const item of Array.isArray(list) ? list : []) {
       const provides = (item.provides ?? '').split(',');
@@ -936,24 +980,31 @@ export class PlexClient {
   async #request(method: string, path: string, query: Record<string, string>): Promise<MediaContainer> {
     const url = new URL(path, this.#env.url);
     for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-    let res: Response;
+    let res: Awaited<ReturnType<typeof fetchText>>;
     try {
-      res = await fetchWithTimeout(url.href, { method, headers: this.#headers() }, TIMEOUT_MS);
+      res = await fetchText(url.href, plexInit({ method, headers: this.#headers(this.#env.token) }), TIMEOUT_MS);
     } catch (error) {
       throw new Error(`Plex is not answering at ${this.#env.url} (${messageOf(error)})`);
     }
     if (res.status === 401) throw new Error('Plex refused the token. Check PLEX_TOKEN.');
     if (res.status === 404) throw new Error('That is no longer in Plex');
     if (!res.ok) throw new Error(`Plex answered HTTP ${res.status}`);
-    const body = (await res.json().catch(() => null)) as { MediaContainer?: MediaContainer } | null;
+    const body = jsonOf<{ MediaContainer?: MediaContainer }>(res);
     if (!body?.MediaContainer) throw new Error('Plex sent something unreadable');
     return body.MediaContainer;
   }
 
-  #headers(target?: string): Record<string, string> {
+  /**
+   * The headers every Plex request carries.
+   *
+   * The token is an argument, not a default, so that each call site has to
+   * say which one it sends: `this.#env.token` for the server and plex.tv, and
+   * a transient token (or null, for none) for anything that is a player.
+   */
+  #headers(token: string | null, target?: string): Record<string, string> {
     return {
       accept: 'application/json',
-      'X-Plex-Token': this.#env.token,
+      ...(token ? { 'X-Plex-Token': token } : {}),
       'X-Plex-Client-Identifier': this.#clientId,
       'X-Plex-Product': 'Navigator Panel',
       'X-Plex-Device-Name': 'Navigator Panel',
@@ -1078,17 +1129,16 @@ function hostPart(host: string): string {
   return host.includes(':') && !host.startsWith('[') ? `[${host}]` : host;
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit, ms: number): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), ms);
-  try {
-    return await fetch(url, { ...init, signal: controller.signal, redirect: 'error' });
-  } finally {
-    clearTimeout(timer);
-  }
+/**
+ * Every Plex request refuses redirects: a token in a header must not be
+ * carried to wherever a server, plex.tv or a player points next.
+ */
+function plexInit(init: RequestInit): RequestInit {
+  return { ...init, redirect: 'error' };
 }
 
 function messageOf(error: unknown): string {
+  if (error instanceof FetchTimeoutError) return 'timed out';
   if (error instanceof Error) return error.name === 'AbortError' ? 'timed out' : error.message;
   return 'unknown error';
 }

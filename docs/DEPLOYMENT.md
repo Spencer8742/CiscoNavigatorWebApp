@@ -389,8 +389,9 @@ it should play. A film with a saved position offers *Resume* or *Start over*.
 - `PLEX_URL` must be an address the **players** can reach, such as
   `http://192.168.1.20:32400`. Playback works the way casting between Plex
   apps does: the backend creates a play queue on your server and tells the
-  player to fetch it, with the token. A Docker service name or `localhost`
-  will browse fine and then fail to play.
+  player to fetch it, with a short-lived token from your server — never
+  `PLEX_TOKEN` itself. A Docker service name or `localhost` will browse fine
+  and then fail to play.
 - **Apple TVs** in `controls.appleTvs` are always listed. Choosing one wakes
   it, opens Plex on it (this uses the same Companion connection as the app
   shortcuts, so the Apple TV must be paired), waits for the app to announce

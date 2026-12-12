@@ -35,6 +35,7 @@ export { endpointsFor, failureOf, inputOfAppId, inputsOf } from '~/tv/protocol.t
 export { magicPacket, parseMac, wakeTargets } from '~/tv/wol.ts';
 export { ConfigStore } from '~/config/load.ts';
 export { MeetingRefresher } from '~/ha/meetings.ts';
+export { HaClient } from '~/ha/client.ts';
 export { swipeBridgeRequest } from '~/apple-tv/index.ts';
 
 /*
@@ -51,6 +52,17 @@ export { parseZoneGroupState } from '~/sonos/topology.ts';
 export type { Household, SonosZone } from '~/sonos/topology.ts';
 export { parseTrackMetadata, artUrl } from '~/sonos/didl.ts';
 export { seconds, flag, integer } from '~/sonos/soap.ts';
+
+/*
+ * The Sonos pieces with a lifecycle — the client that finds the household,
+ * the store that keeps it current, and the event subscriptions — for the
+ * cases that are about timing and order rather than the wire: a regroup that
+ * lands while a refresh is running, a subscription that comes back after
+ * shutdown began, speakers that all moved address at once.
+ */
+export { SonosClient } from '~/sonos/client.ts';
+export { SonosStore } from '~/sonos/store.ts';
+export { SonosEvents } from '~/sonos/events.ts';
 
 export { SmapiClient, SmapiError } from '~/sonos/smapi.ts';
 export { accountsFromUris } from '~/sonos/services.ts';
@@ -92,6 +104,7 @@ export { NotificationRules, inQuietHours, isAway, isInsecure } from '~/push/rule
  * these are exercised directly rather than through a whole backend.
  */
 export { streamUpstream } from '~/http/stream.ts';
+export { fetchText, FetchTimeoutError } from '~/lib/fetch.ts';
 export { StaticFiles, preferredEncoding } from '~/http/static.ts';
 export { Hub } from '~/hub/index.ts';
 
