@@ -29,10 +29,19 @@ export function durationLabel(ms: number): string {
     .filter(([n]) => n !== 0).map(([n, unit]) => `${n} ${unit}${n === 1 ? '' : 's'}`).join(' ');
 }
 
+/**
+ * 128 random bits as hex. Not crypto.randomUUID: that exists only in a secure
+ * context, and a panel provisioned over plain http:// would throw on the
+ * first timer.
+ */
+function randomId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** Absolute deadlines survive navigation, reloads, and delayed browser ticks. */
 export class TimerStore {
   items: PanelTimer[] = [];
-  constructor(private now: () => number = Date.now, private newId: () => string = () => crypto.randomUUID()) {}
+  constructor(private now: () => number = Date.now, private newId: () => string = randomId) {}
 
   start(durationMs: number, label?: string): PanelTimer {
     if (!Number.isFinite(durationMs) || durationMs < 1000 || durationMs > MAX_DURATION_MS) throw new Error('Choose a timer from 1 second to 24 hours.');
