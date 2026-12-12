@@ -118,9 +118,61 @@ export function withBase(box: LayoutBox, pageWidth: number, pageHeight: number, 
   if ((box.bw && box.bh) || pageWidth <= 0 || pageHeight <= 0 || rem <= 0) return box;
   return {
     ...box,
-    bw: round(((box.w / 100) * pageWidth) / rem),
-    bh: round(((box.h / 100) * pageHeight) / rem),
+    bw: roomy(((box.w / 100) * pageWidth) / rem),
+    bh: roomy(((box.h / 100) * pageHeight) / rem),
   };
+}
+
+/**
+ * A natural size, rounded UP with a sliver to spare (under a pixel).
+ *
+ * Text that exactly fits its line when measured wraps onto a second line if
+ * it is then given a hundredth of a rem less — which is what plain rounding
+ * does half the time.
+ */
+function roomy(value: number): number {
+  return Math.ceil(value * 100) / 100 + 0.05;
+}
+
+/**
+ * The id a layout keeps its own page under.
+ *
+ * A layout is a picture of a page of one particular shape. That shape — the
+ * arranged area's size in rem when the layout was made — is stored as a box
+ * like any other (`bw` x `bh`), under an id no element can have, so it
+ * travels and validates with the rest.
+ */
+export const PAGE_BOX_ID = '_page';
+
+/** The page box for an area `width` x `height` pixels. */
+export function pageBox(width: number, height: number, rem: number): LayoutBox {
+  const box: LayoutBox = { x: 0, y: 0, w: 100, h: 100 };
+  if (width > 0 && height > 0 && rem > 0) {
+    box.bw = round(width / rem);
+    box.bh = round(height / rem);
+  }
+  return box;
+}
+
+/**
+ * Where the layout's page sits inside the area it is shown in.
+ *
+ * The largest rectangle of the layout's own shape that fits, centred. Every
+ * box is a percentage of THIS, not of the area — so on a screen of another
+ * shape the whole arrangement is one picture, smaller and with a margin,
+ * rather than each element drifting by a different amount. With no stored
+ * shape the page is the whole area.
+ */
+export function fitPage(
+  page: LayoutBox | undefined,
+  width: number,
+  height: number,
+): { left: number; top: number; width: number; height: number } {
+  if (!page?.bw || !page.bh || width <= 0 || height <= 0) return { left: 0, top: 0, width, height };
+  const ratio = page.bw / page.bh;
+  const w = Math.min(width, height * ratio);
+  const h = w / ratio;
+  return { left: (width - w) / 2, top: (height - h) / 2, width: w, height: h };
 }
 
 /** A rectangle the way the DOM reports one. */

@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { controlPages, controlsConfig } from '~/config/index.ts';
 import { Empty } from '~/components/Empty.tsx';
 import { Icon, hasIcon } from '~/components/Icon.tsx';
@@ -114,6 +115,18 @@ function pageElements(page: ControlPage): LayoutElement[] {
   const compact = keys.length > 0 || lights.length > 0;
   const large = page.size === 'lg';
 
+  /*
+   * Each key keeps the parent it has in the flow: a one-cell `.macro-grid`
+   * with the page's size on it. The key face's height, the icon size and the
+   * volume card's whole layout are written against that parent in
+   * screens.css, so a key lifted out of it is a different, smaller key.
+   */
+  const inGrid = (node: ComponentChildren) => (
+    <div class="macro-grid macro-grid-free" data-size={large ? 'lg' : undefined}>
+      {node}
+    </div>
+  );
+
   return page.items.map((item): LayoutElement => {
     const id = layoutIdOf(item.id);
     const label = item.name || item.id;
@@ -123,13 +136,13 @@ function pageElements(page: ControlPage): LayoutElement[] {
       case 'light':
         return { id, label, fill: true, render: () => <KeyLightCard item={item} /> };
       case 'sources':
-        return { id, label, fill: true, render: () => <SourcesButton item={item} /> };
+        return { id, label, fill: true, render: () => inGrid(<SourcesButton item={item} />) };
       case 'display':
-        return { id, label, fill: true, render: () => <DisplayCard item={item} span={0} large={large} /> };
+        return { id, label, fill: true, render: () => inGrid(<DisplayCard item={item} span={0} large={large} />) };
       case 'volume':
-        return { id, label, fill: true, render: () => <VolumeCard item={item} span={0} large={large} /> };
+        return { id, label, fill: true, render: () => inGrid(<VolumeCard item={item} span={0} large={large} />) };
       default:
-        return { id, label, fill: true, render: () => <MacroButton button={item} /> };
+        return { id, label, fill: true, render: () => inGrid(<MacroButton button={item} />) };
     }
   });
 }
@@ -155,7 +168,17 @@ function tagPage(container: HTMLElement, page: ControlPage): void {
   for (const item of devices) tag(children[at++], item.id);
   if (keys.length > 0) {
     const grid = children[at++];
-    keys.forEach((item, i) => tag(grid?.children[i], item.id));
+    keys.forEach((item, i) => {
+      const cell = grid?.children[i];
+      // A key is stretched to its row's height, so the key element itself
+      // can be taller than anything drawn in it. Its face and its name are
+      // the key; measure those. A card is exactly its own size.
+      if (cell?.classList.contains('macro-btn')) {
+        for (const part of Array.from(cell.children)) tag(part, item.id);
+      } else {
+        tag(cell, item.id);
+      }
+    });
   }
   for (const item of lights) tag(children[at++], item.id);
 }

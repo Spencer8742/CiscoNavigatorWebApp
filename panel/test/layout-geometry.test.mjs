@@ -9,7 +9,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { boxesFromRects, clampBox, contentScale, moveBox, reshapeBox, resizeBox, withBase } = await import(
+const { boxesFromRects, clampBox, contentScale, fitPage, moveBox, pageBox, reshapeBox, resizeBox, withBase } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -52,7 +52,7 @@ test('content scales by the tighter direction, and not at all without a natural 
 });
 
 test('a box with no natural size takes the size it is drawn at', () => {
-  assert.deepEqual(withBase({ x: 0, y: 0, w: 32, h: 20 }, 1000, 500, 16), { x: 0, y: 0, w: 32, h: 20, bw: 20, bh: 6.25 });
+  assert.deepEqual(withBase({ x: 0, y: 0, w: 32, h: 20 }, 1000, 500, 16), { x: 0, y: 0, w: 32, h: 20, bw: 20.05, bh: 6.3 });
   const kept = { x: 0, y: 0, w: 32, h: 20, bw: 7, bh: 7 };
   assert.equal(withBase(kept, 1000, 500, 16), kept);
 });
@@ -79,5 +79,18 @@ test('measured nodes become boxes in percent, joined per element', () => {
 
   // With the rem known, each box also records its natural size.
   const sized = boxesFromRects(container, { clock: [{ left: 100, top: 50, right: 600, bottom: 150 }] }, 20);
-  assert.deepEqual(sized, { clock: { x: 0, y: 0, w: 50, h: 20, bw: 25, bh: 5 } });
+  assert.deepEqual(sized, { clock: { x: 0, y: 0, w: 50, h: 20, bw: 25.05, bh: 5.05 } });
+});
+
+test('a layout is shown as one picture: its page fitted inside the area, centred', () => {
+  const page = pageBox(1600, 1000, 20); // made on a 16:10 area
+  assert.deepEqual(page, { x: 0, y: 0, w: 100, h: 100, bw: 80, bh: 50 });
+  // Same shape, any size: the page is the whole area.
+  assert.deepEqual(fitPage(page, 1280, 800), { left: 0, top: 0, width: 1280, height: 800 });
+  // A wider area: full height, margins left and right.
+  assert.deepEqual(fitPage(page, 2000, 1000), { left: 200, top: 0, width: 1600, height: 1000 });
+  // A taller area: full width, margins above and below.
+  assert.deepEqual(fitPage(page, 800, 1000), { left: 0, top: 250, width: 800, height: 500 });
+  // A layout from before pages were recorded uses the whole area.
+  assert.deepEqual(fitPage(undefined, 2000, 1000), { left: 0, top: 0, width: 2000, height: 1000 });
 });
