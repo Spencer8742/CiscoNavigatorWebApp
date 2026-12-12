@@ -1385,6 +1385,16 @@ export interface LayoutBox {
   w: number;
   h: number;
   hidden?: boolean;
+  /**
+   * The size the element's content is laid out at, in rem — its natural
+   * size when the box was made. The content is drawn at exactly this size
+   * and then scaled to fit the box, so resizing a box makes the whole
+   * element bigger or smaller, text and icons included, rather than
+   * reflowing it. Absent on a box saved before scaling existed, which draws
+   * unscaled as it always did.
+   */
+  bw?: number;
+  bh?: number;
 }
 
 /** Element id → its box. An element with no box is not on the page. */
@@ -1399,7 +1409,16 @@ export type PageLayout = Record<string, LayoutBox>;
 export type PageLayouts = Record<string, PageLayout>;
 
 /** Caps, so a client cannot write unbounded layout data to disk. */
-export const PAGE_LAYOUT_LIMITS = { pages: 64, elements: 200, keyMax: 96, idMax: 96, minSize: 2 } as const;
+export const PAGE_LAYOUT_LIMITS = {
+  pages: 64,
+  elements: 200,
+  keyMax: 96,
+  idMax: 96,
+  minSize: 2,
+  /** Bounds on a box's natural content size, in rem. */
+  baseMin: 0.5,
+  baseMax: 400,
+} as const;
 
 /**
  * Cap on a remembered id from dashboard.yaml — a room, a control page.

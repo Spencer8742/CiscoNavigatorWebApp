@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { useEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import type { ComponentChildren, JSX } from 'preact';
 import type { LayoutBox, PageLayout } from '@shared/protocol.ts';
 import { PAGE_LAYOUT_LIMITS } from '@shared/protocol.ts';
@@ -7,7 +7,17 @@ import { Icon } from '~/components/Icon.tsx';
 import { markActivity, narrow, prefs, showToast } from '~/state/ui.ts';
 import { setPageLayout } from '~/net/socket.ts';
 import { deviceInfo } from '~/lib/device.ts';
-import { clampBox, measureBoxes, moveBox, resizeBox, type Corner } from '~/layout/geometry.ts';
+import {
+  clampBox,
+  contentScale,
+  measureBoxes,
+  moveBox,
+  reshapeBox,
+  resizeBox,
+  rootRem,
+  withBase,
+  type Corner,
+} from '~/layout/geometry.ts';
 
 /**
  * Free placement of a page's elements, and the editor that arranges them.
@@ -17,7 +27,9 @@ import { clampBox, measureBoxes, moveBox, resizeBox, type Corner } from '~/layou
  * switch has to be on for this panel, and somebody has to press Edit.
  *
  * Once a page has a saved layout, its elements are placed absolutely, each in
- * a box given as percentages of this container. Percentages, not pixels, so a
+ * a box given as percentages of this container, with its content drawn at
+ * its natural size and scaled to fit — so a resized box is a bigger or
+ * smaller version of the same element, not the same element with more room. Percentages, not pixels, so a
  * layout made in a desktop Chrome window lands in the same place on the
  * Navigator's own screen. The editor frames the page at the Navigator's
  * 16:10 shape while it is open (see `data-layout-frame` in screens.css), so
@@ -80,6 +92,23 @@ interface EditState {
 /** The page being edited, if any. Only one at a time, on purpose. */
 export const layoutEdit = signal<EditState | null>(null);
 
+/**
+ * The arranged page's size in pixels, and what one rem is, right now.
+ *
+ * Boxes are percentages and natural sizes are rem, so turning one into a
+ * scale needs both. Kept in a signal so every box re-scales together when
+ * the window, or the panel's own viewport, changes size. Only one page is
+ * ever mounted, so one signal is enough.
+ */
+const page = signal({ width: 0, height: 0, rem: 16 });
+
+function readPage(node: HTMLElement): void {
+  const rect = node.getBoundingClientRect();
+  const next = { width: rect.width, height: rect.height, rem: rootRem() };
+  const now = page.peek();
+  if (now.width !== next.width || now.height !== next.height || now.rem !== next.rem) page.value = next;
+}
+
 /** Where an element goes when it is added back from the tray with no box of its own. */
 const NEW_BOX: LayoutBox = { x: 5, y: 5, w: 30, h: 20 };
 
@@ -95,6 +124,35 @@ function nextFrame(): Promise<void> {
 
 function boxStyle(box: LayoutBox): JSX.CSSProperties {
   return { left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` };
+}
+
+/**
+ * The content's own box: its natural size, scaled to fit.
+ *
+ * `zoom` rather than `transform: scale()`. Both make text, icons, padding
+ * and radii grow as one picture, but tiles and keys sit on their own
+ * compositor layers for their press animations, and a scaled layer is a
+ * bitmap stretched — soft at 2x on a panel read from across a room. Zoom
+ * scales the layout itself, so everything is drawn sharp at its final size.
+ * It only changes when a layout is saved or the screen is resized, never
+ * during an animation, so nothing is laid out per frame. Supported by every
+ * Chromium (the Navigator's 102 included) and by Safari.
+ *
+ * Width and height are written in rem and so are scaled by the zoom along
+ * with the content, which is exactly what makes the body fill its box.
+ */
+function bodyStyle(box: LayoutBox): JSX.CSSProperties | undefined {
+  if (!box.bw || !box.bh) return undefined;
+  const { width, height, rem } = page.value;
+  const scale = contentScale(box, width, height, rem);
+  return {
+    right: 'auto',
+    bottom: 'auto',
+    width: `${box.bw}rem`,
+    height: `${box.bh}rem`,
+    overflow: 'hidden',
+    zoom: Math.round(scale * 10000) / 10000,
+  };
 }
 
 /** Whether this panel should offer the Edit button at all. */
@@ -126,6 +184,17 @@ export function Arrange({
   const saved = narrow.value ? undefined : prefs.value.pageLayouts[layoutKey];
   const layout = edit?.draft ?? saved;
 
+  // Before paint, so a scaled page never shows one frame at the wrong size.
+  const free = !!layout;
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node || !free) return;
+    readPage(node);
+    const observer = new ResizeObserver(() => readPage(node));
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [free, layoutKey]);
+
   // Leaving the page, or switching Controls pages, abandons an edit rather
   // than leaving the frame and a draft behind for a page that is gone.
   useEffect(
@@ -154,8 +223,13 @@ export function Arrange({
     // box, and the boxes have to describe that, not the window it was in.
     await nextFrame();
     let draft: PageLayout = {};
-    if (saved) draft = structuredCloneLayout(saved);
-    else if (ref.current) {
+    if (saved) {
+      // A box saved before scaling existed has no natural size. Give it the
+      // size it is drawn at now, so from here on it scales like the rest.
+      if (ref.current) readPage(ref.current);
+      const { width, height, rem } = page.peek();
+      for (const [id, box] of Object.entries(saved)) draft[id] = withBase({ ...box }, width, height, rem);
+    } else if (ref.current) {
       beforeMeasure?.(ref.current);
       draft = measureBoxes(ref.current, elements.map((e) => e.id));
     }
@@ -208,12 +282,6 @@ export function Arrange({
       {edit ? <Toolbar label={label} elements={elements} edit={edit} /> : null}
     </div>
   );
-}
-
-function structuredCloneLayout(layout: PageLayout): PageLayout {
-  const out: PageLayout = {};
-  for (const [id, box] of Object.entries(layout)) out[id] = { ...box };
-  return out;
 }
 
 function select(id: string | null): void {
@@ -281,7 +349,12 @@ function FreeItem({
     const dy = ((e.clientY - d.startY) / d.height) * 100;
     updateBox(
       element.id,
-      d.corner ? resizeBox(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize) : moveBox(d.box, dx, dy),
+      !d.corner
+        ? moveBox(d.box, dx, dy)
+        : // Corners scale the element as a whole. Shift lets go of the shape
+          // instead, for the few elements worth reflowing — a row of tiles
+          // into a column.
+          (e.shiftKey ? reshapeBox : resizeBox)(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize),
     );
   }
 
@@ -301,7 +374,9 @@ function FreeItem({
       data-selected={selected ? '' : undefined}
       style={boxStyle(box)}
     >
-      <div class="free-item-body">{element.render()}</div>
+      <div class="free-item-body" style={bodyStyle(box)}>
+        {element.render()}
+      </div>
       {editing ? (
         <div
           class="free-grab"
@@ -403,7 +478,11 @@ function Toolbar({
               class="layout-chip"
               onClick={() => {
                 const box = edit.draft[el.id];
-                updateBox(el.id, box ? { ...box, hidden: undefined } : clampBox(NEW_BOX));
+                const { width, height, rem } = page.peek();
+                updateBox(
+                  el.id,
+                  box ? { ...box, hidden: undefined } : withBase(clampBox(NEW_BOX), width, height, rem),
+                );
                 select(el.id);
               }}
             >

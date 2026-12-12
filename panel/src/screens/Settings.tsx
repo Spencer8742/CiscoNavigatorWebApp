@@ -279,7 +279,8 @@ export function Settings() {
           Rearrange any page by hand. With this on, open this panel's own
           address{getPanelId() ? <> (the one ending <code>?panel={getPanelId()}</code>)</> : null}{' '}
           in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag
-          an element to move it, drag a corner to resize it, and Save. This panel
+          an element to move it, drag a corner to make it bigger or smaller (hold Shift to
+          change its shape instead), and Save. This panel
           picks the new layout up straight away. The button never appears on the
           Navigator itself.
           {Object.keys(prefs.value.pageLayouts).length > 0 ? (

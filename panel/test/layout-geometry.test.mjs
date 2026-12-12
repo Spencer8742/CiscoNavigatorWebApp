@@ -9,7 +9,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { boxesFromRects, clampBox, moveBox, resizeBox } = await import(
+const { boxesFromRects, clampBox, contentScale, moveBox, reshapeBox, resizeBox, withBase } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -19,17 +19,42 @@ test('moving stops at the page edge without changing size', () => {
   assert.deepEqual(moveBox({ x: 5, y: 5, w: 30, h: 20 }, -50, -50), { x: 0, y: 0, w: 30, h: 20 });
 });
 
-test('resizing keeps the opposite corner fixed', () => {
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'se', 5, 5), { x: 10, y: 10, w: 35, h: 25 });
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'nw', 5, 5), { x: 15, y: 15, w: 25, h: 15 });
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'ne', 5, -5), { x: 10, y: 5, w: 35, h: 25 });
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'sw', -5, 5), { x: 5, y: 10, w: 35, h: 25 });
+test('a corner scales the box as a whole, opposite corner fixed', () => {
+  const box = { x: 10, y: 10, w: 30, h: 20 };
+  assert.deepEqual(resizeBox(box, 'se', 15, 0), { x: 10, y: 10, w: 45, h: 30 });
+  assert.deepEqual(resizeBox(box, 'se', 0, 10), { x: 10, y: 10, w: 45, h: 30 });
+  assert.deepEqual(resizeBox(box, 'nw', 15, 10), { x: 25, y: 20, w: 15, h: 10 });
+  assert.deepEqual(resizeBox(box, 'ne', 15, 0), { x: 10, y: 0, w: 45, h: 30 });
+  assert.deepEqual(resizeBox(box, 'sw', -3, 0), { x: 7, y: 10, w: 33, h: 22 });
 });
 
-test('resizing cannot invert a box or leave the page', () => {
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'se', -100, -100), { x: 10, y: 10, w: 2, h: 2 });
-  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'nw', 100, 100), { x: 38, y: 28, w: 2, h: 2 });
-  assert.deepEqual(resizeBox({ x: 80, y: 80, w: 10, h: 10 }, 'se', 50, 50), { x: 80, y: 80, w: 20, h: 20 });
+test('scaling stops at the page edge and at the minimum, keeping its shape', () => {
+  // Room to the right is 60, below is 70: width runs out first, at x2.
+  assert.deepEqual(resizeBox({ x: 40, y: 30, w: 30, h: 20 }, 'se', 500, 500), { x: 40, y: 30, w: 60, h: 40 });
+  // The shorter side is what hits the minimum.
+  assert.deepEqual(resizeBox({ x: 10, y: 10, w: 30, h: 20 }, 'se', -500, -500), { x: 10, y: 10, w: 3, h: 2 });
+});
+
+test('the natural size rides along when scaling, and follows the box when reshaping', () => {
+  const box = { x: 10, y: 10, w: 30, h: 20, bw: 24, bh: 10 };
+  assert.deepEqual(resizeBox(box, 'se', 15, 0), { x: 10, y: 10, w: 45, h: 30, bw: 24, bh: 10 });
+  assert.deepEqual(reshapeBox(box, 'se', 15, -10), { x: 10, y: 10, w: 45, h: 10, bw: 36, bh: 5 });
+  assert.deepEqual(reshapeBox({ x: 10, y: 10, w: 30, h: 20 }, 'nw', 100, 100), { x: 38, y: 28, w: 2, h: 2 });
+});
+
+test('content scales by the tighter direction, and not at all without a natural size', () => {
+  // 1000 x 500 page, 16px rem. Box is 320 x 100 px; content is 160 x 50 px.
+  assert.equal(contentScale({ x: 0, y: 0, w: 32, h: 20, bw: 10, bh: 3.125 }, 1000, 500, 16), 2);
+  // A slightly taller page must not stretch it: width still decides.
+  assert.equal(contentScale({ x: 0, y: 0, w: 32, h: 20, bw: 10, bh: 3.125 }, 1000, 600, 16), 2);
+  assert.equal(contentScale({ x: 0, y: 0, w: 32, h: 20 }, 1000, 500, 16), 1);
+  assert.equal(contentScale({ x: 0, y: 0, w: 32, h: 20, bw: 10, bh: 3 }, 0, 0, 16), 1);
+});
+
+test('a box with no natural size takes the size it is drawn at', () => {
+  assert.deepEqual(withBase({ x: 0, y: 0, w: 32, h: 20 }, 1000, 500, 16), { x: 0, y: 0, w: 32, h: 20, bw: 20, bh: 6.25 });
+  const kept = { x: 0, y: 0, w: 32, h: 20, bw: 7, bh: 7 };
+  assert.equal(withBase(kept, 1000, 500, 16), kept);
 });
 
 test('hidden survives clamping', () => {
@@ -51,4 +76,8 @@ test('measured nodes become boxes in percent, joined per element', () => {
     clock: { x: 0, y: 0, w: 50, h: 20 },
     favorites: { x: 0, y: 30, w: 60, h: 50 },
   });
+
+  // With the rem known, each box also records its natural size.
+  const sized = boxesFromRects(container, { clock: [{ left: 100, top: 50, right: 600, bottom: 150 }] }, 20);
+  assert.deepEqual(sized, { clock: { x: 0, y: 0, w: 50, h: 20, bw: 25, bh: 5 } });
 });
