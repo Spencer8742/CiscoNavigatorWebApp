@@ -45,6 +45,18 @@ const POLL_SECONDS = 5;
 const MISSES_TO_QUIT = 24;
 /** Idle reports (nothing loaded) before this side hangs up. */
 const IDLE_TO_QUIT = 24;
+/**
+ * How long the loop may go without printing anything before this side gives
+ * up on the connection.
+ *
+ * It prints the Mac's volume every POLL_SECONDS whether or not IINA answers,
+ * so silence this long is not a quiet Mac, it is a connection that has gone:
+ * a Mac that rebooted or dropped off the network mid-film leaves it half-open,
+ * and nothing else would ever end the watch. Ending it here is what lets the
+ * next `watch` start a fresh loop, and what tells a Plex listener that the
+ * stream has stopped.
+ */
+const QUIET_MS = 30_000;
 const SEEK_BACK = 10;
 const SEEK_FORWARD = 30;
 const VOLUME_STEP = 5;
@@ -101,12 +113,20 @@ export interface IinaDeps {
   run: (host: string, command: string) => Promise<string | null>;
   stream: (host: string, command: string, onLine: (line: string) => void, signal: AbortSignal) => Promise<string | null>;
   onChange: (players: IinaState[]) => void;
+  /** See QUIET_MS. Tests shorten it. */
+  quietMs?: number;
 }
 
 interface Watch {
   abort: AbortController;
   listener: IinaListener | null;
   idle: number;
+  /** When the loop last printed anything at all. */
+  heard: number;
+  /** Checks `heard`; see QUIET_MS. */
+  quiet: ReturnType<typeof setInterval>;
+  /** Set once `#ended` has run, so the stream finishing later is not a second end. */
+  done: boolean;
 }
 
 /** One line from the loop, sorted by what answered it. */
@@ -185,7 +205,24 @@ export class Iina {
       }
       return;
     }
-    const watch: Watch = { abort: new AbortController(), listener: listener ?? null, idle: 0 };
+    const quietMs = this.#deps.quietMs ?? QUIET_MS;
+    const watch: Watch = {
+      abort: new AbortController(),
+      listener: listener ?? null,
+      idle: 0,
+      heard: Date.now(),
+      done: false,
+      quiet: setInterval(() => {
+        if (Date.now() - watch.heard < quietMs) return;
+        log.info(`${mac.id}: the status loop has said nothing for ${Math.round(quietMs / 1000)}s; hanging up`);
+        // Ended here rather than when the stream returns: on a half-open
+        // connection that can take as long again, and the watch has to be
+        // gone before anything can start a new one.
+        this.#ended(mac, watch, `${mac.name} stopped answering`);
+        watch.abort.abort();
+      }, Math.min(quietMs, 5000)),
+    };
+    watch.quiet.unref();
     this.#watches.set(mac.id, watch);
     this.#deps
       .stream(mac.id, STATUS_LOOP, (line) => this.#onLine(mac, watch, line), watch.abort.signal)
@@ -304,6 +341,9 @@ export class Iina {
   }
 
   #onLine(mac: SshHostConfig, watch: Watch, line: string): void {
+    if (watch.done) return;
+    // Anything at all counts as the connection being alive, junk included.
+    watch.heard = Date.now();
     const parsed = parseLine(line);
     if (!parsed) return;
     if (parsed.kind === 'system') {
@@ -351,6 +391,9 @@ export class Iina {
   }
 
   #ended(mac: SshHostConfig, watch: Watch, problem: string | null): void {
+    if (watch.done) return;
+    watch.done = true;
+    clearInterval(watch.quiet);
     if (this.#watches.get(mac.id) === watch) this.#watches.delete(mac.id);
     watch.listener?.end();
     watch.listener = null;

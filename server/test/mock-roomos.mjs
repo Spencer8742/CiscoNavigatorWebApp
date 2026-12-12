@@ -29,6 +29,17 @@ export class MockRoomos {
   commands = [];
   /** Set to refuse Presentation/Start calls that carry an Instance. */
   rejectInstance = false;
+  /**
+   * Set to stop answering while keeping every socket open — a device that
+   * rebooted or dropped off the network without closing anything.
+   */
+  silent = false;
+  /** TCP connections accepted, whatever followed them. */
+  tcpConnections = 0;
+  /** WebSocket upgrade requests received: each one carries the password. */
+  upgrades = 0;
+  /** WebSocket connections accepted. */
+  connections = 0;
 
   connectors = [
     { id: 1, Type: 'Camera', Connected: 'True' },
@@ -49,16 +60,21 @@ export class MockRoomos {
 
   async start() {
     this.#http = createServer({ cert: readFileSync(this.#cert), key: readFileSync(this.#key) });
+    this.#http.on('connection', () => {
+      this.tcpConnections += 1;
+    });
     this.#server = new WebSocketServer({
       server: this.#http,
       path: '/ws',
       verifyClient: (info, done) => {
+        this.upgrades += 1;
         const want = 'Basic ' + Buffer.from(`${this.username}:${this.password}`).toString('base64');
         if (info.req.headers.authorization === want) done(true);
         else done(false, 401, 'Unauthorized');
       },
     });
     this.#server.on('connection', (ws) => {
+      this.connections += 1;
       this.#sockets.add(ws);
       ws.subscribed = false;
       ws.on('close', () => this.#sockets.delete(ws));
@@ -126,6 +142,7 @@ export class MockRoomos {
   }
 
   #onMessage(ws, msg) {
+    if (this.silent) return;
     const reply = (body) => ws.send(JSON.stringify({ jsonrpc: '2.0', id: msg.id, ...body }));
 
     if (msg.method === 'xFeedback/Subscribe') {

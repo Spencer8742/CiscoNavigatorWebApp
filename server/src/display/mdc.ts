@@ -225,6 +225,8 @@ export class MdcClient {
   #queue: Promise<unknown> = Promise.resolve();
   /** Commands waiting their turn. While any are, reads stand aside. */
   #commandsWaiting = 0;
+  /** Reads in flight, whoever started them; the poll waits for none. */
+  #reads = 0;
   #idle: ReturnType<typeof setTimeout> | undefined;
   #onChange: (() => void) | undefined;
   #stopped = false;
@@ -299,8 +301,15 @@ export class MdcClient {
 
   /* ── Reading ───────────────────────────────────────────────────────────*/
 
-  /** The background poll's read. MDC is a local TCP socket: every tick. */
-  poll(): Promise<boolean> {
+  /**
+   * The background poll's read. MDC is a local TCP socket: every tick — but
+   * never stacked on a read already in flight, the same rule as DDC. With
+   * `pollSeconds` as low as 1 and a display that takes two and a half
+   * seconds to fail each read, the reads otherwise queued faster than they
+   * drained, and the queue grew for as long as the display was away.
+   */
+  async poll(): Promise<boolean> {
+    if (this.#stopped || this.#reads > 0) return false;
     return this.refresh();
   }
 
@@ -310,6 +319,7 @@ export class MdcClient {
    * an error.
    */
   async refresh(): Promise<boolean> {
+    this.#reads += 1;
     try {
       const next = await this.#readStatus();
       this.#problem('');
@@ -327,6 +337,8 @@ export class MdcClient {
       if (this.#activeTransition()) return false;
       this.#problem(err instanceof Error ? err.message : String(err));
       return this.#apply({ reachable: false });
+    } finally {
+      this.#reads -= 1;
     }
   }
 

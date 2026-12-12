@@ -34,7 +34,7 @@ const TRACKS = JSON.stringify({
   error: 'success',
 });
 
-function rig({ runAnswer = null } = {}) {
+function rig({ runAnswer = null, quietMs } = {}) {
   const runs = [];
   const streams = [];
   const changes = [];
@@ -47,6 +47,7 @@ function rig({ runAnswer = null } = {}) {
       streams.push(s);
     }),
     onChange: (players) => changes.push(players),
+    ...(quietMs ? { quietMs } : {}),
   });
   return { iina, runs, streams, changes };
 }
@@ -160,6 +161,34 @@ describe('the status loop', () => {
     await tick();
     iina.watch('mac_studio');
     assert.equal(streams.length, 2);
+  });
+
+  test('a loop that goes silent is hung up, and a later watch starts a fresh loop', async () => {
+    // A Mac that drops off the network mid-film leaves the SSH stream
+    // half-open: no line, no end, and the watch would stand for good.
+    const { iina, streams } = rig({ quietMs: 150 });
+    const ended = [];
+    iina.watch('mac_studio', { status: () => {}, end: () => ended.push('listener') });
+
+    // Talking keeps it up...
+    for (let i = 0; i < 6; i += 1) {
+      streams[0].onLine(reply());
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.deepEqual(ended, []);
+    assert.equal(streams[0].signal.aborted, false);
+
+    // ...and silence does not.
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.deepEqual(ended, ['listener']);
+    assert.equal(streams[0].signal.aborted, true);
+    assert.equal(iina.snapshot()[0].active, false);
+
+    iina.watch('mac_studio');
+    assert.equal(streams.length, 2);
+    // A late line from the old loop is not mistaken for the new one.
+    streams[0].onLine(reply());
+    assert.equal(iina.snapshot()[0].active, false);
   });
 });
 

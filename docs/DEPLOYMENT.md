@@ -191,7 +191,10 @@ each row:
 `IMMICH_URL` and `IMMICH_API_KEY` are optional, as are `PLEX_URL` and
 `PLEX_TOKEN` (see [Plex](#plex--browse-on-the-panel-play-on-an-apple-tv)),
 and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
-or another Cisco device (`controls.roomos` in `dashboard.yaml`). A key that
+or another Cisco device (`controls.roomos` in `dashboard.yaml`). The device's
+certificate is pinned on first contact in `roomos-certs.json` in the config
+directory, and a different one later is refused before the password is sent;
+after resetting the device, delete its line from that file. A key that
 runs a command over SSH needs `SSH_KEY_FILE_<ID>` too, pointing at a private
 key you have put under the config directory. `SONOS_HOST` is optional too;
 see [Sonos](#sonos) below. Key lights are configured in `dashboard.yaml`, not

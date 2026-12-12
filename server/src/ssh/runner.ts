@@ -1,8 +1,7 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
 import { Client } from 'ssh2';
 import { logger } from '~/lib/log.ts';
+import { PinFileError, PinStore } from '~/lib/pins.ts';
 import { splitHost } from '~/cast/keeper.ts';
 
 const log = logger('ssh');
@@ -13,6 +12,24 @@ const CONNECT_TIMEOUT_MS = 8000;
 const RUN_TIMEOUT_MS = 15_000;
 /** Between connection attempts while waiting for a host to wake. */
 const RETRY_MS = 2000;
+/**
+ * SSH keepalives: how often, and how many unanswered in a row mean the
+ * connection is gone.
+ *
+ * ssh2 sends none unless asked. A one-shot command does not need them, but
+ * `stream` holds a connection for the length of a film, and a Mac that
+ * reboots or drops off the network mid-film leaves it half-open: no close
+ * ever arrives, the stream never ends, and whatever is reading it waits for
+ * ever. With these, a dead connection is noticed in well under a minute.
+ */
+const KEEPALIVE_MS = 10_000;
+const KEEPALIVE_MISSES = 3;
+/**
+ * After a stream is aborted, how long the far end gets to acknowledge the
+ * channel closing before the connection is torn down instead. A half-open
+ * connection never acknowledges anything.
+ */
+const ABORT_GRACE_MS = 2000;
 
 export interface SshTarget {
   id: string;
@@ -69,9 +86,14 @@ export interface SshCapture {
  */
 export class SshRunner {
   readonly #knownHostsFile: string;
+  readonly #pins: PinStore;
+  readonly #keepaliveMs: number;
 
-  constructor(knownHostsFile: string) {
+  /** `keepaliveMs` is KEEPALIVE_MS unless a test needs a dead link noticed sooner. */
+  constructor(knownHostsFile: string, opts: { keepaliveMs?: number } = {}) {
     this.#knownHostsFile = knownHostsFile;
+    this.#pins = new PinStore(knownHostsFile);
+    this.#keepaliveMs = opts.keepaliveMs ?? KEEPALIVE_MS;
   }
 
   /** Resolves to an error for the panel, or null when the command exited 0. */
@@ -99,7 +121,9 @@ export class SshRunner {
    *
    * For a loop on the far side that reports as it goes — one connection for
    * as long as it runs, rather than one per question. No timeout: it ends
-   * when the command does, or when `signal` aborts.
+   * when the command does, when `signal` aborts, or when the keepalives go
+   * unanswered (see KEEPALIVE_MS) — which is reported as a failure, not as
+   * the command finishing.
    */
   stream(
     target: SshTarget,
@@ -157,15 +181,41 @@ export class SshRunner {
   > {
     const { host, port } = splitHost(target.host, 22);
     const pinKey = `${host}:${port}`;
-    const pinned = (await this.#load())[pinKey];
+    let pinned: string | undefined;
+    try {
+      pinned = await this.#pins.get(pinKey);
+    } catch (err) {
+      // Not "nothing pinned": see PinStore. Connecting now would trust
+      // whatever answers, which is exactly what the file is there to stop.
+      if (!(err instanceof PinFileError)) throw err;
+      return {
+        kind: 'failed',
+        message: 'its pinned host keys could not be read',
+        log: `${target.id}: ${err.message}. Refusing to connect until it can be.`,
+      };
+    }
     let seen: string | undefined;
     let connected = false;
+    /** A connection that failed after it was up — a keepalive timeout, a reset. */
+    let lost: Error | undefined;
 
     const client = new Client();
     try {
       await new Promise<void>((resolve, reject) => {
-        client.once('ready', () => resolve());
-        client.once('error', reject);
+        let ready = false;
+        client.once('ready', () => {
+          ready = true;
+          resolve();
+        });
+        // `on`, not `once`, and for the client's whole life. This used to be
+        // the only error listener and it went after the first error, so a
+        // second one — easily had once keepalives can time out — was an
+        // unhandled 'error' event. After the handshake an error is the
+        // connection being lost, which is what `body` is told about below.
+        client.on('error', (err) => {
+          if (ready) lost ??= err;
+          else reject(err);
+        });
         client.connect({
           host,
           port,
@@ -173,6 +223,8 @@ export class SshRunner {
           ...(target.privateKey ? { privateKey: target.privateKey } : {}),
           ...(target.password ? { password: target.password } : {}),
           readyTimeout: CONNECT_TIMEOUT_MS,
+          keepaliveInterval: this.#keepaliveMs,
+          keepaliveCountMax: KEEPALIVE_MISSES,
           hostVerifier: (key: Buffer) => {
             seen = fingerprint(key);
             return pinned === undefined || pinned === seen;
@@ -181,12 +233,24 @@ export class SshRunner {
       });
       connected = true;
 
-      if (pinned === undefined && seen) {
-        await this.#pin(pinKey, seen);
-        log.info(`${target.id}: pinned host key ${seen}`);
+      if (pinned === undefined && seen && !(await this.#pin(target, pinKey, seen))) {
+        return {
+          kind: 'failed',
+          message: 'host key changed',
+          log: `${target.id}: another connection pinned a different host key for ${pinKey} — refusing.`,
+        };
       }
 
       const code = await body(client);
+      if (lost) {
+        // The channel closed because the connection did, not because the
+        // command finished: its exit code means nothing.
+        return {
+          kind: 'failed',
+          message: `connection lost (${lost.message})`,
+          log: `${target.id}: connection lost while running \`${command}\`: ${lost.message}`,
+        };
+      }
       if (code !== 0) {
         return {
           kind: 'failed',
@@ -218,25 +282,21 @@ export class SshRunner {
     }
   }
 
-  async #load(): Promise<Record<string, string>> {
+  /**
+   * Record a first host key. False when another connection pinned a
+   * different one first — the first pin wins, and this is the mismatch.
+   */
+  async #pin(target: SshTarget, pinKey: string, fp: string): Promise<boolean> {
     try {
-      return JSON.parse(await readFile(this.#knownHostsFile, 'utf8')) as Record<string, string>;
-    } catch {
-      return {};
-    }
-  }
-
-  async #pin(hostKey: string, fp: string): Promise<void> {
-    const all = await this.#load();
-    all[hostKey] = fp;
-    try {
-      await mkdir(dirname(this.#knownHostsFile), { recursive: true });
-      await writeFile(this.#knownHostsFile, JSON.stringify(all, null, 2));
+      const inForce = await this.#pins.pin(pinKey, fp);
+      if (inForce !== fp) return false;
+      log.info(`${target.id}: pinned host key ${fp}`);
     } catch (err) {
       // Not fatal: the command still runs. The cost is that the next
       // connection pins again rather than checking — so say so.
       log.warn(`Could not write ${this.#knownHostsFile}:`, err);
     }
+    return true;
   }
 }
 
@@ -246,6 +306,36 @@ function fingerprint(key: Buffer): string {
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Split a byte stream into trimmed, non-empty lines.
+ *
+ * One per stream, so stdout and stderr never splice into one line. A line
+ * that never ends is not a report: past 64 KiB it is dropped rather than
+ * allowed to grow for ever.
+ */
+function lineReader(onLine: (line: string) => void): { data: (chunk: Buffer) => void; flush: () => void } {
+  let pending = '';
+  return {
+    data: (chunk) => {
+      pending += chunk.toString('utf8');
+      let newline = pending.indexOf('\n');
+      while (newline >= 0) {
+        const line = pending.slice(0, newline).trim();
+        pending = pending.slice(newline + 1);
+        if (line) onLine(line);
+        newline = pending.indexOf('\n');
+      }
+      if (pending.length > 64 * 1024) pending = '';
+    },
+    // A last line printed without a newline is still a line.
+    flush: () => {
+      const line = pending.trim();
+      pending = '';
+      if (line) onLine(line);
+    },
+  };
 }
 
 function execLines(client: Client, command: string, onLine: (line: string) => void, signal: AbortSignal): Promise<number> {
@@ -259,28 +349,30 @@ function execLines(client: Client, command: string, onLine: (line: string) => vo
         reject(err);
         return;
       }
-      let pending = '';
+      const out = lineReader(onLine);
+      let grace: ReturnType<typeof setTimeout> | undefined;
       const stop = (): void => {
         stream.close();
+        // A healthy far end answers the close at once. One that has gone
+        // half-open never will, and waiting for it is how a dead stream
+        // outlived its abort: hang up the whole connection instead.
+        grace = setTimeout(() => {
+          client.destroy();
+          resolve(0);
+        }, ABORT_GRACE_MS);
+        grace.unref();
       };
       signal.addEventListener('abort', stop, { once: true });
-      stream.on('data', (chunk: Buffer) => {
-        pending += chunk.toString('utf8');
-        let newline = pending.indexOf('\n');
-        while (newline >= 0) {
-          const line = pending.slice(0, newline).trim();
-          pending = pending.slice(newline + 1);
-          if (line) onLine(line);
-          newline = pending.indexOf('\n');
-        }
-        // A line that never ends is not a report; do not let it grow forever.
-        if (pending.length > 64 * 1024) pending = '';
-      });
+      stream.on('data', out.data);
       stream.stderr.on('data', () => {});
       stream.on('close', (code: number | null) => {
+        clearTimeout(grace);
         signal.removeEventListener('abort', stop);
+        out.flush();
         resolve(signal.aborted ? 0 : code ?? 0);
       });
+      // Aborted while the channel was opening: the listener above came too late.
+      if (signal.aborted) stop();
     });
   });
 }
@@ -300,31 +392,8 @@ function exec(client: Client, command: string, timeoutMs: number, onLine: (line:
         reject(err);
         return;
       }
-      // One per stream, so stdout and stderr never splice into one line.
-      const reader = (): { data: (chunk: Buffer) => void; flush: () => void } => {
-        let pending = '';
-        return {
-          data: (chunk) => {
-            pending += chunk.toString('utf8');
-            let newline = pending.indexOf('\n');
-            while (newline >= 0) {
-              const line = pending.slice(0, newline).trim();
-              pending = pending.slice(newline + 1);
-              if (line) onLine(line);
-              newline = pending.indexOf('\n');
-            }
-            if (pending.length > 64 * 1024) pending = '';
-          },
-          // A last line printed without a newline is still a line.
-          flush: () => {
-            const line = pending.trim();
-            pending = '';
-            if (line) onLine(line);
-          },
-        };
-      };
-      const out = reader();
-      const errors = reader();
+      const out = lineReader(onLine);
+      const errors = lineReader(onLine);
       stream.on('data', out.data);
       stream.stderr.on('data', errors.data);
       stream.on('close', (code: number | null) => {
