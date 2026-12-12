@@ -53,6 +53,17 @@ export type { Household, SonosZone } from '~/sonos/topology.ts';
 export { parseTrackMetadata, artUrl } from '~/sonos/didl.ts';
 export { seconds, flag, integer } from '~/sonos/soap.ts';
 
+/*
+ * The Sonos pieces with a lifecycle — the client that finds the household,
+ * the store that keeps it current, and the event subscriptions — for the
+ * cases that are about timing and order rather than the wire: a regroup that
+ * lands while a refresh is running, a subscription that comes back after
+ * shutdown began, speakers that all moved address at once.
+ */
+export { SonosClient } from '~/sonos/client.ts';
+export { SonosStore } from '~/sonos/store.ts';
+export { SonosEvents } from '~/sonos/events.ts';
+
 export { SmapiClient, SmapiError } from '~/sonos/smapi.ts';
 export { accountsFromUris } from '~/sonos/services.ts';
 export { sonosUri, spotifyRef, imageOf, parseEmbed, SpotifySearch, spotifyAccountsIn } from '~/sonos/spotify.ts';

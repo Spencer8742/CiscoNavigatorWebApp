@@ -56,12 +56,43 @@ const RENEW_FRACTION = 0.5;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /**
+ * How long working out our own address may take once we already have one.
+ *
+ * It is asked again on every sync (see `sync`), so a seed speaker that is
+ * unplugged must not add the full request timeout to every refresh.
+ */
+const RECHECK_ADDRESS_MS = 2_000;
+
+/**
+ * The most `stop()` may take, whatever the speakers do.
+ *
+ * Docker allows ten seconds between SIGTERM and SIGKILL, and the rest of
+ * shutdown needs some of them. Unsubscribing is a courtesy to the speakers;
+ * a speaker that does not answer in time ages the subscription out by itself.
+ */
+const STOP_TIMEOUT_MS = 2_500;
+
+/**
  * How long to wait for the first event before declaring the callback unusable.
  *
  * Generous: this is measuring a LAN round trip plus whatever the speaker feels
  * like, and calling it broken early would be worse than calling it late.
  */
 const FIRST_EVENT_GRACE_MS = 20_000;
+
+/**
+ * How long the house may be silent before the callback path is tested again.
+ *
+ * A subscription that once delivered says nothing about now. If this backend's
+ * address changes — a new DHCP lease, a container moved to another host —
+ * the speakers keep POSTing to the old one, renewals still succeed (they do
+ * not carry the callback), and from in here that is indistinguishable from a
+ * quiet house. Only a FRESH subscription proves the path, because a speaker
+ * answers one with an event unprompted. So after this long without hearing
+ * anything, one subscription is made again from scratch, and its silence is
+ * treated exactly like silence at startup.
+ */
+const QUIET_PROBE_MS = 30 * 60_000;
 
 /** The services worth listening to, and where their event endpoints live. */
 export const EVENT_PATHS = {
@@ -111,6 +142,12 @@ export interface SonosEventsDeps {
   callbackHost: string;
   /** The port this backend is listening on. */
   port: number;
+  /** Overridable for tests: how long fresh subscriptions get to deliver an event. */
+  firstEventGraceMs?: number;
+  /** Overridable for tests: how long without an event before the path is tested again. */
+  quietProbeMs?: number;
+  /** Overridable for tests: the most `stop()` may take. */
+  stopTimeoutMs?: number;
 }
 
 export class SonosEvents {
@@ -135,8 +172,27 @@ export class SonosEvents {
   #callbackUrl: string | null = null;
   #closed = false;
   #silenceTimer: ReturnType<typeof setTimeout> | undefined;
-  #reportedSilence = false;
+  /** When the pending silence check started counting; any event since then passes it. */
+  #silenceSince: number | null = null;
+  /**
+   * Fresh subscriptions were made and nothing arrived in the grace period.
+   *
+   * Cleared by the next event of any kind. This is what makes silence
+   * detection re-arm: it used to be a one-shot flag, set once and never
+   * cleared, and a subscription that had heard anything once counted as
+   * healthy forever — so events that stopped later never sent the store
+   * back to polling.
+   */
+  #deaf = false;
   #lastEventAt: number | null = null;
+  /** When a fresh subscription last succeeded: the clock `QUIET_PROBE_MS` runs from. */
+  #freshAt = 0;
+  /**
+   * SUBSCRIBEs and renewals still out, so `stop()` can wait for them: one that
+   * comes back after shutdown began cancels its own subscription, and that
+   * cancellation is worth the wait.
+   */
+  readonly #inflight = new Set<Promise<unknown>>();
 
   constructor(deps: SonosEventsDeps) {
     this.#deps = deps;
@@ -165,11 +221,14 @@ export class SonosEvents {
    * Whether pushed events are actually reaching us.
    *
    * A speaker sends its current state the moment you subscribe, without being
-   * asked — so having heard nothing from ANY subscription is a reliable
+   * asked — so having heard nothing from a fresh subscription is a reliable
    * verdict on the callback path rather than a guess about how quiet the
-   * house is. That is what makes it safe to switch to polling on.
+   * house is. That is what makes it safe to switch to polling on. The most
+   * recent fresh subscriptions decide it (`#deaf`), not the oldest, so a path
+   * that worked at startup and broke later is noticed too.
    */
   get healthy(): boolean {
+    if (this.#deaf) return false;
     for (const sub of this.#subs.values()) {
       if (sub.heard) return true;
     }
@@ -191,17 +250,35 @@ export class SonosEvents {
 
     this.#allowedHosts = new Set(zones.map((z) => hostOnly(z.host)));
 
-    if (!this.#callbackUrl) {
-      const host = await this.#resolveCallbackHost(seedHost);
-      if (!host) {
-        this.#deps.onSilence(
-          'Could not work out an address for Sonos speakers to send events to. ' +
-            'Set SONOS_CALLBACK_HOST to this machine’s LAN address.',
+    /*
+     * Our own address is worked out again on every sync, not once.
+     *
+     * Every subscription carries the callback it was made with, and a renewal
+     * cannot change it. If this backend's address moves, the speakers go on
+     * POSTing to the old one for as long as we keep renewing — so a changed
+     * address means every subscription is made again. A failure to work it
+     * out keeps the address we had: the seed speaker may simply be unplugged.
+     */
+    const host = await this.#resolveCallbackHost(seedHost);
+    if (this.#closed) return;
+    let moved = false;
+    if (host) {
+      const url = `http://${host}:${this.#deps.port}${this.path}`;
+      if (url !== this.#callbackUrl) {
+        moved = this.#callbackUrl !== null;
+        log.info(
+          moved
+            ? `This backend's address changed: Sonos events will now be delivered to ${url}`
+            : `Sonos events will be delivered to ${url}`,
         );
-        return;
+        this.#callbackUrl = url;
       }
-      this.#callbackUrl = `http://${host}:${this.#deps.port}${this.path}`;
-      log.info(`Sonos events will be delivered to ${this.#callbackUrl}`);
+    } else if (!this.#callbackUrl) {
+      this.#deps.onSilence(
+        'Could not work out an address for Sonos speakers to send events to. ' +
+          'Set SONOS_CALLBACK_HOST to this machine’s LAN address.',
+      );
+      return;
     }
 
     const wanted = new Map<string, { uuid: string; host: string; service: EventService }>();
@@ -239,33 +316,58 @@ export class SonosEvents {
     }
 
     for (const [k, sub] of [...this.#subs]) {
-      if (!wanted.has(k)) await this.#unsubscribe(k, sub);
+      if (moved || !wanted.has(k)) await this.#unsubscribe(k, sub);
     }
 
+    // Quiet for long enough that the path deserves proving again: make one
+    // subscription afresh, preferably the household-wide topology one.
+    const probe = this.#probeKey(wanted);
+    if (probe) log.debug('No Sonos event for a while; re-subscribing to check they still arrive');
+
+    const started = Date.now();
+    let fresh = 0;
     for (const [k, want] of wanted) {
       const existing = this.#subs.get(k);
       if (existing) {
         // The speaker may have moved. Re-subscribing at the new address is
         // cheaper than reasoning about whether the old SID still routes.
-        if (existing.host === want.host) continue;
+        if (existing.host === want.host && k !== probe) continue;
         await this.#unsubscribe(k, existing);
       }
-      await this.#subscribe(k, want.uuid, want.host, want.service);
+      if (await this.#track(this.#subscribe(k, want.uuid, want.host, want.service))) fresh += 1;
     }
 
-    this.#armSilenceCheck();
+    if (fresh > 0) this.#expectEvent(started);
   }
 
-  /** Drop every subscription. Speakers stop sending immediately. */
+  /**
+   * Drop every subscription. Speakers stop sending immediately.
+   *
+   * Resolves within `STOP_TIMEOUT_MS` whatever the speakers do, so shutdown
+   * can await it: in parallel and best-effort, because this runs inside
+   * SIGTERM's ten-second window and a speaker that is itself offline must not
+   * hold up shutdown.
+   */
   async stop(): Promise<void> {
     this.#closed = true;
     clearTimeout(this.#silenceTimer);
     this.#silenceTimer = undefined;
 
+    const limit = this.#deps.stopTimeoutMs ?? STOP_TIMEOUT_MS;
     const all = [...this.#subs];
-    // In parallel and best-effort: this runs inside SIGTERM's ten-second
-    // window, and a speaker that is itself offline must not hold up shutdown.
-    await Promise.all(all.map(([k, sub]) => this.#unsubscribe(k, sub)));
+    const work = Promise.allSettled([
+      ...all.map(([k, sub]) => this.#unsubscribe(k, sub, limit)),
+      // A SUBSCRIBE still out comes back with a SID only this process knows;
+      // `#subscribe` cancels it itself, and that is waited for too.
+      ...this.#inflight,
+    ]);
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, limit);
+    });
+    await Promise.race([work, deadline]);
+    clearTimeout(timer);
   }
 
   /* ── Inbound ───────────────────────────────────────────────────────────*/
@@ -316,6 +418,10 @@ export class SonosEvents {
       res.end('OK');
 
       this.#lastEventAt = Date.now();
+      if (this.#deaf) {
+        this.#deaf = false;
+        log.info(`Sonos events are arriving again (${sub.service} from ${sub.uuid})`);
+      }
 
       if (!sub.heard) {
         sub.heard = true;
@@ -362,8 +468,9 @@ export class SonosEvents {
 
   /* ── Outbound ──────────────────────────────────────────────────────────*/
 
-  async #subscribe(k: string, uuid: string, host: string, service: EventService): Promise<void> {
-    if (this.#closed || !this.#callbackUrl) return;
+  /** Subscribe one service on one speaker. True when a subscription now exists. */
+  async #subscribe(k: string, uuid: string, host: string, service: EventService): Promise<boolean> {
+    if (this.#closed || !this.#callbackUrl) return false;
 
     const sub: Subscription = { uuid, host, service, sid: null, timer: undefined, heard: false };
     this.#subs.set(k, sub);
@@ -376,40 +483,71 @@ export class SonosEvents {
       });
 
       const sid = reply.headers['sid'];
+
+      /*
+       * The world may have moved on during that round trip: `stop()` ran, or
+       * a sync dropped or replaced this entry. Adopting the SID now would
+       * leave a subscription nothing routes — renewing itself forever under a
+       * key that belongs to its replacement, or, after shutdown, live on the
+       * speaker and POSTing at nobody. So it is cancelled instead.
+       */
+      if (this.#closed || this.#subs.get(k) !== sub) {
+        if (sid) await cancel(host, service, sid, this.#deps.stopTimeoutMs ?? STOP_TIMEOUT_MS);
+        return false;
+      }
+
       if (!sid) {
         log.warn(`${host} accepted a ${service} subscription but sent no SID`);
         this.#subs.delete(k);
-        return;
+        return false;
       }
 
       sub.sid = sid;
       this.#bySid.set(sid, k);
       this.#scheduleRenew(k, sub, secondsOf(reply.headers['timeout']));
+      this.#freshAt = Date.now();
+      return true;
     } catch (err) {
+      if (this.#subs.get(k) === sub) this.#subs.delete(k);
+      if (this.#closed) return false;
       // Warn, not debug: a subscription that never happened is the difference
       // between a live panel and one that quietly stops keeping up, and the
       // reason is worth having in the log without raising the level.
       const detail = err instanceof Error ? err.message : String(err);
       log.warn(`Could not subscribe to ${service} on ${host}: ${detail}`);
-      this.#subs.delete(k);
+      return false;
     }
+  }
+
+  /** Keep hold of an outbound request until it settles, for `stop()`. */
+  #track<T>(work: Promise<T>): Promise<T> {
+    this.#inflight.add(work);
+    void work.finally(() => this.#inflight.delete(work)).catch(() => undefined);
+    return work;
   }
 
   #scheduleRenew(k: string, sub: Subscription, granted: number): void {
     clearTimeout(sub.timer);
     const delay = Math.max(60, Math.floor(granted * RENEW_FRACTION)) * 1000;
 
-    sub.timer = setTimeout(() => void this.#renew(k, sub), delay);
+    sub.timer = setTimeout(() => void this.#track(this.#renew(k, sub)), delay);
     sub.timer.unref();
   }
 
   async #renew(k: string, sub: Subscription): Promise<void> {
-    if (this.#closed || !sub.sid) return;
+    const sid = sub.sid;
+    if (this.#closed || !sid || this.#subs.get(k) !== sub) return;
 
     try {
-      const reply = await request(sub.host, EVENT_PATHS[sub.service], { SID: sub.sid });
+      const reply = await request(sub.host, EVENT_PATHS[sub.service], { SID: sid });
+      // Dropped or replaced while the renewal was out: the key belongs to
+      // whoever did that now, and this entry must not schedule itself again.
+      if (this.#closed || this.#subs.get(k) !== sub) return;
       this.#scheduleRenew(k, sub, secondsOf(reply.headers['timeout']));
     } catch (err) {
+      // The same, on failure: resubscribing here would overwrite the entry a
+      // sync just put in its place.
+      if (this.#closed || this.#subs.get(k) !== sub) return;
       /*
        * A renewal fails when the subscription has already lapsed — the speaker
        * answers 412 — or when it rebooted and forgot. Both are fixed the same
@@ -422,45 +560,75 @@ export class SonosEvents {
     }
   }
 
-  async #unsubscribe(k: string, sub: Subscription): Promise<void> {
+  async #unsubscribe(k: string, sub: Subscription, timeoutMs = REQUEST_TIMEOUT_MS): Promise<void> {
     const sid = sub.sid;
     this.#forget(k, sub);
     if (!sid) return;
-
-    try {
-      await request(sub.host, EVENT_PATHS[sub.service], { SID: sid }, 'UNSUBSCRIBE');
-    } catch {
-      // Best effort. A speaker that is already gone has already forgotten us,
-      // and one that is merely slow will age the subscription out by itself.
-    }
+    await cancel(sub.host, sub.service, sid, timeoutMs);
   }
 
+  /**
+   * Stop tracking one subscription.
+   *
+   * Only removes the map entry if it is still this one: a renewal or a
+   * subscribe that finishes late must not delete the entry that replaced it.
+   */
   #forget(k: string, sub: Subscription): void {
     clearTimeout(sub.timer);
     sub.timer = undefined;
     if (sub.sid) this.#bySid.delete(sub.sid);
     sub.sid = null;
-    this.#subs.delete(k);
+    if (this.#subs.get(k) === sub) this.#subs.delete(k);
   }
 
   /* ── Is anything actually arriving? ────────────────────────────────────*/
 
-  #armSilenceCheck(): void {
-    if (this.#reportedSilence || this.#subs.size === 0) return;
+  /**
+   * The subscription to make afresh as a probe, if the house has been quiet
+   * for `QUIET_PROBE_MS` since the path was last proven. Null otherwise.
+   */
+  #probeKey(wanted: Map<string, { service: EventService }>): string | null {
+    if (this.#subs.size === 0) return null;
+    const proven = Math.max(this.#lastEventAt ?? 0, this.#freshAt);
+    if (Date.now() - proven < (this.#deps.quietProbeMs ?? QUIET_PROBE_MS)) return null;
+
+    let fallback: string | null = null;
+    for (const [k, want] of wanted) {
+      if (!this.#subs.has(k)) continue;
+      if (want.service === 'ZoneGroupTopology') return k;
+      fallback ??= k;
+    }
+    return fallback;
+  }
+
+  /**
+   * Fresh subscriptions were just made: expect an event within the grace.
+   *
+   * Any event at all since `since` passes — it proves the speakers can reach
+   * us. A check already waiting keeps its earlier start and is pushed back to
+   * give the newest subscriptions their full grace. Silence makes the store
+   * poll (`healthy` goes false) and says why, once per spell of deafness.
+   */
+  #expectEvent(since: number): void {
+    if (this.#closed || this.#subs.size === 0) return;
+    this.#silenceSince = Math.min(this.#silenceSince ?? since, since);
     clearTimeout(this.#silenceTimer);
 
     this.#silenceTimer = setTimeout(() => {
       this.#silenceTimer = undefined;
-      if (this.healthy || this.#subs.size === 0) return;
+      const start = this.#silenceSince ?? 0;
+      this.#silenceSince = null;
+      if (this.#closed || this.#subs.size === 0) return;
+      if ((this.#lastEventAt ?? -1) >= start || this.#deaf) return;
 
-      this.#reportedSilence = true;
+      this.#deaf = true;
       this.#deps.onSilence(
         `The speakers cannot reach ${this.#callbackUrl ?? 'this backend'}, so live updates ` +
           'are off and the panel is polling instead. On Docker this means bridge ' +
           'networking: use host networking, or set SONOS_CALLBACK_HOST to an address the ' +
           'speakers can reach (your Docker host’s LAN IP) and publish the port.',
       );
-    }, FIRST_EVENT_GRACE_MS);
+    }, this.#deps.firstEventGraceMs ?? FIRST_EVENT_GRACE_MS);
     this.#silenceTimer.unref();
   }
 
@@ -475,7 +643,18 @@ export class SonosEvents {
    */
   async #resolveCallbackHost(seedHost: string): Promise<string | null> {
     if (this.#deps.callbackHost) return this.#deps.callbackHost;
-    return localAddressFor(seedHost);
+    if (!seedHost) return null;
+    return localAddressFor(seedHost, this.#callbackUrl ? RECHECK_ADDRESS_MS : REQUEST_TIMEOUT_MS);
+  }
+}
+
+/** UNSUBSCRIBE one SID, best effort. */
+async function cancel(host: string, service: EventService, sid: string, timeoutMs: number): Promise<void> {
+  try {
+    await request(host, EVENT_PATHS[service], { SID: sid }, 'UNSUBSCRIBE', timeoutMs);
+  } catch {
+    // Best effort. A speaker that is already gone has already forgotten us,
+    // and one that is merely slow will age the subscription out by itself.
   }
 }
 
@@ -560,6 +739,7 @@ function request(
   path: string,
   headers: Record<string, string>,
   method: 'SUBSCRIBE' | 'UNSUBSCRIBE' = 'SUBSCRIBE',
+  timeoutMs: number = REQUEST_TIMEOUT_MS,
 ): Promise<SubscribeReply> {
   const target = authority(host);
   const [hostname, port] = splitAuthority(target);
@@ -578,7 +758,7 @@ function request(
       else resolve(reply as SubscribeReply);
     };
 
-    const timer = setTimeout(() => done(new Error('timed out')), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => done(new Error('timed out')), timeoutMs);
 
     socket.on('connect', () => {
       const lines = [
@@ -630,7 +810,7 @@ function secondsOf(raw: string | undefined): number {
 }
 
 /** Ask the kernel which of our addresses reaches this speaker. */
-export function localAddressFor(host: string): Promise<string | null> {
+export function localAddressFor(host: string, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<string | null> {
   const [hostname, port] = splitAuthority(authority(host));
 
   return new Promise((resolve) => {
@@ -645,7 +825,7 @@ export function localAddressFor(host: string): Promise<string | null> {
       resolve(address);
     };
 
-    const timer = setTimeout(() => finish(null), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => finish(null), timeoutMs);
     socket.on('connect', () => finish(normaliseIp(socket.localAddress ?? '') || null));
     socket.on('error', () => finish(null));
   });
