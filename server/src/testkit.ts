@@ -92,6 +92,7 @@ export { NotificationRules, inQuietHours, isAway, isInsecure } from '~/push/rule
  * these are exercised directly rather than through a whole backend.
  */
 export { streamUpstream } from '~/http/stream.ts';
+export { fetchText, FetchTimeoutError } from '~/lib/fetch.ts';
 export { StaticFiles, preferredEncoding } from '~/http/static.ts';
 export { Hub } from '~/hub/index.ts';
 
