@@ -21,7 +21,7 @@
     "@types/node": "^22.10.5",
     "@types/ssh2": "^1.15.6",
     "@types/ws": "^8.5.13",
-    "esbuild": "^0.24.2",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.2"
   }
 }
