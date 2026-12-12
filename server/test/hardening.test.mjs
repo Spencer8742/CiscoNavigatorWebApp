@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { brotliDecompressSync, gunzipSync } from 'node:zlib';
 import { WebSocket } from 'ws';
-import { Hub, StaticFiles, preferredEncoding, streamUpstream } from '../dist/testkit.js';
+import { Hub, MediaArt, StaticFiles, preferredEncoding, streamUpstream } from '../dist/testkit.js';
 
 /**
  * What a misbehaving panel does to the backend.
@@ -323,5 +323,66 @@ describe('the panel hub', async () => {
     assert.equal(hub.panelCount, 0, 'the stalled panel was let go');
     panel.ws._socket.resume();
     await closed;
+  });
+});
+
+describe('artwork redirects', () => {
+  /*
+   * A registered artwork key pins the URL an upstream produced, but not where
+   * that URL redirects. Followed blindly, any allowed CDN, or anything that can
+   * hand a speaker a track, could steer this backend onto the LAN.
+   */
+
+  /** A MediaArt behind a real HTTP front, and an upstream that records what it was asked for. */
+  async function artThrough(answer) {
+    const asked = [];
+    const upstream = await serve((req, res) => {
+      asked.push(req.url);
+      answer(req, res, upstream.port);
+    });
+    const art = new MediaArt();
+    const front = await serve((req, res) => art.serve(res, new URL(req.url, 'http://x').searchParams.get('k')));
+    after(() => {
+      upstream.server.close();
+      front.server.close();
+    });
+    const get = (path) => fetchRaw(front.port, art.register(`http://127.0.0.1:${upstream.port}${path}`));
+    return { asked, get };
+  }
+
+  test('an image the upstream answers itself is served', async () => {
+    const { get } = await artThrough((_req, res) => {
+      res.writeHead(200, { 'content-type': 'image/png' });
+      res.end('PNG');
+    });
+    const reply = await get('/cover.png');
+    assert.equal(reply.status, 200);
+    assert.equal(reply.body.toString(), 'PNG');
+  });
+
+  test('a redirect into the LAN, or off HTTPS, is not followed', async () => {
+    let location = '';
+    const { asked, get } = await artThrough((req, res, port) => {
+      if (req.url === '/inside.png') {
+        res.writeHead(200, { 'content-type': 'image/png' });
+        res.end('LAN');
+        return;
+      }
+      res.writeHead(302, { location: location.replace('PORT', String(port)) });
+      res.end();
+    });
+
+    for (const to of [
+      'http://127.0.0.1:PORT/inside.png',
+      'https://192.168.1.10/inside.png',
+      'https://nas.local/inside.png',
+      'https://nas/inside.png',
+      'http://cdn.example.com/inside.png',
+    ]) {
+      location = to;
+      const reply = await get(`/cover.png?to=${encodeURIComponent(to)}`);
+      assert.equal(reply.status, 502, `${to} was refused`);
+    }
+    assert.ok(!asked.includes('/inside.png'), 'the LAN path was never requested');
   });
 });

@@ -1,3 +1,4 @@
+import { isPublicName } from '~/lib/hosts.ts';
 import { authority } from '~/sonos/soap.ts';
 import { find, parseXml, textOf } from '~/sonos/xml.ts';
 
@@ -251,19 +252,4 @@ export function artUrl(artUri: string | null, host: string): string | null {
   // path on the same name over TLS.
   if (url.protocol === 'http:') url.protocol = 'https:';
   return url.href;
-}
-
-/** Suffixes that only ever name something on the local network. */
-const LOCAL_SUFFIXES = ['.local', '.lan', '.home', '.internal', '.localdomain', '.localhost', '.home.arpa'];
-
-/**
- * A DNS name that could be on the internet: not an IP literal (`URL` has
- * already normalised the decimal and hex IPv4 spellings to dotted quads), not
- * a single label, not a LAN-only suffix.
- */
-function isPublicName(hostname: string): boolean {
-  const name = hostname.toLowerCase().replace(/\.$/, '');
-  if (name.startsWith('[') || /^\d{1,3}(\.\d{1,3}){3}$/.test(name)) return false;
-  if (!name.includes('.')) return false;
-  return !LOCAL_SUFFIXES.some((suffix) => name.endsWith(suffix));
 }
