@@ -1,6 +1,6 @@
 import { batch } from '@preact/signals';
 import { Backoff } from '@shared/backoff.ts';
-import { authHeaders, socketUrl } from '~/net/auth.ts';
+import { authHeaders, reloadPanel, socketUrl } from '~/net/auth.ts';
 import { applyPatch, applySnapshot } from '~/state/entities.ts';
 import { setPlayers, sources } from '~/state/players.ts';
 import {
@@ -351,7 +351,7 @@ function handle(msg: ServerMessage): void {
       // No confirmation and no delay. This only arrives because somebody
       // stood at a panel and asked for it, and a dashboard has no unsaved
       // work to lose.
-      window.location.reload();
+      reloadPanel();
       break;
 
     case 'error': {
