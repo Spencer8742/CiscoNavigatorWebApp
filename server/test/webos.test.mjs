@@ -171,6 +171,63 @@ describe('pairing', () => {
     tv.requirePrompt = false;
     await c.stop();
   });
+
+  /*
+   * A registration that fails must leave nothing behind. The socket used to
+   * be adopted the moment it opened, so a prompt nobody accepted left an
+   * open, unregistered connection in place: the next press went out on it,
+   * came back `401`, and the stored key was thrown away for it.
+   */
+  test('a prompt nobody accepts leaves no connection behind, and keeps the key', async () => {
+    const set = new MockWebosTv(19864);
+    set.requirePrompt = true;
+    set.promptAnswer = 'ignore';
+    await set.start();
+    const keyFile = join(keyDir, 'ignored.json');
+    await writeFile(keyFile, JSON.stringify({ '127.0.0.1:19864': 'forgotten-key' }));
+    const c = client({ host: '127.0.0.1:19864', keyFile, pairTimeoutMs: 300 });
+    try {
+      assert.match((await c.turnOff()) ?? '', /Nobody accepted/);
+      await waitFor(() => set.rawClients().length === 0, 'the unregistered socket to be closed');
+      const stored = JSON.parse(await readFile(keyFile, 'utf8'));
+      assert.equal(stored['127.0.0.1:19864'], 'forgotten-key', 'an unanswered prompt says nothing about the key');
+
+      // Somebody presses Yes this time.
+      set.promptAnswer = 'accept';
+      assert.equal(await c.turnOff(), null);
+      assert.equal(set.unregisteredRequests, 0, 'nothing was sent before the set accepted us');
+      assert.ok(
+        set.registrations.every((r) => r.clientKey === 'forgotten-key'),
+        'the stored key was offered every time',
+      );
+    } finally {
+      await c.stop();
+      await set.stop();
+    }
+  });
+
+  test('a declined prompt is reported, not answered with another prompt', async () => {
+    // "denied" reads as an auth failure, which used to mean "the key is bad":
+    // it was deleted and the prompt put straight back on screen.
+    const set = new MockWebosTv(19865);
+    set.requirePrompt = true;
+    set.promptAnswer = 'decline';
+    await set.start();
+    const keyFile = join(keyDir, 'declined.json');
+    await writeFile(keyFile, JSON.stringify({ '127.0.0.1:19865': 'forgotten-key' }));
+    const c = client({ host: '127.0.0.1:19865', keyFile });
+    try {
+      assert.match((await c.turnOff()) ?? '', /denied/);
+      assert.equal(set.registrations.length, 1, 'asked once, not again straight after a No');
+      const stored = JSON.parse(await readFile(keyFile, 'utf8'));
+      assert.equal(stored['127.0.0.1:19865'], 'forgotten-key');
+      await waitFor(() => set.rawClients().length === 0, 'the unregistered socket to be closed');
+      assert.equal(set.unregisteredRequests, 0);
+    } finally {
+      await c.stop();
+      await set.stop();
+    }
+  });
 });
 
 describe('commands', () => {
@@ -599,6 +656,35 @@ describe('power', () => {
     await old.stop();
   });
 
+  test('a set that will not say whether it is on is not taken as on', async () => {
+    // `401` to getPowerState is the set declining to answer. Read as "on",
+    // turning on reported success without waking anything.
+    const set = new MockWebosTv(19866);
+    set.clientKey = 'refused-key';
+    set.rejectKeys.add('refused-key');
+    await set.start();
+    const keyFile = join(keyDir, 'refused-power.json');
+    await writeFile(keyFile, JSON.stringify({ '127.0.0.1:19866': 'refused-key' }));
+    const wol = await wolListener();
+    const c = client({
+      host: '127.0.0.1:19866',
+      keyFile,
+      mac: 'a8:23:fe:00:11:22',
+      broadcast: '127.0.0.1',
+      wolPort: wol.port,
+      wakeTimeoutMs: 1000,
+    });
+    try {
+      assert.equal(await c.isOn(), false);
+      assert.match((await c.turnOn()) ?? '', /would not say whether it is on/);
+      assert.equal(wol.packets.length, 0, 'and nothing was woken on the strength of it');
+    } finally {
+      await c.stop();
+      wol.close();
+      await set.stop();
+    }
+  });
+
   test('a dark screen is lit with turnOnScreen, not a magic packet', async () => {
     const dark = new MockWebosTv(19852);
     await dark.start();
@@ -950,5 +1036,81 @@ describe('finding the TV', () => {
     assert.ok(plain.commands.some((cmd) => cmd.uri === 'ssap://tv/switchInput'));
     await c.stop();
     await plain.stop();
+  });
+});
+
+describe('a config change', () => {
+  test('a client matches only the options it was built with', () => {
+    const base = { host: '10.0.0.5', mac: 'a8:23:fe:00:11:22', broadcast: '10.0.0.255', keyFile: '/keys.json' };
+    const c = new WebosClient(base);
+    assert.equal(c.matches({ ...base }), true);
+    assert.equal(c.matches({ ...base, mac: 'a8:23:fe:00:11:33' }), false);
+    assert.equal(c.matches({ ...base, broadcast: undefined }), false);
+    assert.equal(c.matches({ ...base, host: '10.0.0.6' }), false);
+    assert.equal(c.matches({ ...base, wakeRelay: async () => {} }), false);
+  });
+
+  test('a corrected MAC is used without a restart', async () => {
+    // The wake failure tells people to check the MAC. Comparing the address
+    // alone kept the old client, so fixing it appeared to change nothing.
+    const { Controls, ConfigStore } = await import('../dist/testkit.js');
+    const set = new MockWebosTv(19867);
+    await set.start();
+    const path = join(keyDir, 'controls-tv.yaml');
+    const yaml = (mac) => `
+version: 1
+controls:
+  pollSeconds: 0
+  tvs:
+    - id: room_tv
+      name: Room TV
+      host: 127.0.0.1:19867
+      mac: ${mac}
+      broadcast: 127.0.0.1
+  pages:
+    - id: room
+      name: Room
+      items:
+        - { id: tv_on, name: TV on, tv: room_tv, action: on }
+`;
+    await writeFile(path, yaml('a8:23:fe:00:00:01'));
+    const config = new ConfigStore(path);
+    assert.equal(await config.load(), true);
+    const relayed = [];
+    const controls = new Controls({
+      getConfig: () => config.current,
+      haUrl: '',
+      callService: async () => null,
+      getEntity: () => null,
+      onLights: () => {},
+      onTvs: () => {},
+      onRoomos: () => {},
+      roomosPassword: () => '',
+      appleTvCommand: async () => null,
+      sshCredential: async () => ({}),
+      sshKnownHostsFile: join(keyDir, 'controls-known-hosts.json'),
+      hasPanels: () => false,
+      tvKeyFile: join(keyDir, 'controls-tv-keys.json'),
+      wakeOnLan: async (mac) => {
+        relayed.push(mac);
+        set.powerState = 'Active';
+      },
+    });
+    try {
+      set.powerState = 'Active Standby';
+      assert.equal(await controls.press('tv_on'), null);
+
+      await writeFile(path, yaml('a8:23:fe:00:00:02'));
+      assert.equal(await config.load(), true);
+      controls.reload();
+      set.powerState = 'Active Standby';
+      assert.equal(await controls.press('tv_on'), null);
+
+      assert.deepEqual(relayed.slice(0, 1), ['a8:23:fe:00:00:01']);
+      assert.equal(relayed.at(-1), 'a8:23:fe:00:00:02');
+    } finally {
+      controls.stop();
+      await set.stop();
+    }
   });
 });

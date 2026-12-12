@@ -223,28 +223,34 @@ export class Controls {
     this.#lights = next;
 
     /*
-     * Televisions are rebuilt only when their address changes.
+     * Televisions are rebuilt only when how they are reached changes.
      *
      * A WebosClient holds the pairing key it loaded and, usually, an open
      * socket. Replacing one on an unrelated config edit would drop that
      * socket and re-read the key file for no reason — and on a set that has
      * never been paired, reconnecting is what puts a prompt back on screen.
+     *
+     * But "how they are reached" is every option, not only the address: the
+     * client reads them once, when it is built. A corrected `mac:` or
+     * `broadcast:` used to be ignored until a restart, so the fix the wake
+     * failure itself suggests ("check its MAC address") appeared not to work.
      */
     const nextTvs = new Map<string, WebosClient>();
     for (const tv of cfg.tvs) {
-      const existing = this.#tvs.get(tv.id);
-      if (existing && existing.host === tv.host) {
-        nextTvs.set(tv.id, existing);
-        continue;
-      }
-      void existing?.stop();
-      const client = new WebosClient({
+      const opts = {
         host: tv.host,
         ...(tv.mac ? { mac: tv.mac } : {}),
         ...(tv.broadcast ? { broadcast: tv.broadcast } : {}),
         ...(this.#deps.wakeOnLan ? { wakeRelay: this.#deps.wakeOnLan } : {}),
         keyFile: this.#deps.tvKeyFile,
-      });
+      };
+      const existing = this.#tvs.get(tv.id);
+      if (existing?.matches(opts)) {
+        nextTvs.set(tv.id, existing);
+        continue;
+      }
+      void existing?.stop();
+      const client = new WebosClient(opts);
       // Pushed rather than polled: the TV tells us when the input changes,
       // including when somebody uses its own remote.
       client.onInputChange(() => this.#deps.onTvs(this.tvSnapshot()));
@@ -419,6 +425,7 @@ export class Controls {
     this.#poll = undefined;
     for (const d of this.#roomos.values()) d.stop();
     for (const d of this.#displays.values()) d.stop();
+    for (const tv of this.#tvs.values()) void tv.stop();
   }
 
   /* ── Ordering a key's steps ─────────────────────────────────────────────*/
