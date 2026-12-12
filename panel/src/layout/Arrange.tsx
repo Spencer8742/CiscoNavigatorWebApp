@@ -394,10 +394,8 @@ function FreeItem({
       element.id,
       !d.corner
         ? moveBox(d.box, dx, dy)
-        : // Corners scale the element as a whole. Shift lets go of the shape
-          // instead, for the few elements worth reflowing — a row of tiles
-          // into a column.
-          (e.shiftKey ? reshapeBox : resizeBox)(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize),
+        : // Any shape by default; Shift keeps the proportions it has.
+          (e.shiftKey ? resizeBox : reshapeBox)(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize),
     );
   }
 
@@ -446,7 +444,7 @@ function FreeItem({
               <Icon name="minus" size="0.75rem" weight={2.6} />
             </button>
           </span>
-          {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+          {(['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se'] as const).map((corner) => (
             <span
               key={corner}
               class="free-handle"
