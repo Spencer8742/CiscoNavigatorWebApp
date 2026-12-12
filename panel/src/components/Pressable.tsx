@@ -1,4 +1,4 @@
-import { useRef, useCallback } from 'preact/hooks';
+import { useCallback, useEffect, useRef } from 'preact/hooks';
 import type { ComponentChildren, JSX } from 'preact';
 
 /**
@@ -83,6 +83,16 @@ export function Pressable({
   const longFired = useRef(false);
   const pressedAt = useRef(0);
   const releaseTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  // A long press still timing when the tile goes away (a page change, a sheet
+  // closing under the finger) must not fire on something no longer shown.
+  useEffect(
+    () => () => {
+      clearTimeout(longTimer.current);
+      clearTimeout(releaseTimer.current);
+    },
+    [],
+  );
 
   const setPressed = useCallback((on: boolean) => {
     // Direct DOM write, deliberately bypassing the render cycle. See (1).

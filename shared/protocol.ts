@@ -984,8 +984,11 @@ export type ServerMessage =
   | { t: 'health'; health: BackendHealth }
   /** A preference changed — on this panel or another one. */
   | { t: 'prefs'; prefs: PanelPrefs }
-  /** A batch of photos for the slideshow to preload. */
-  | { t: 'photos'; photos: PhotoRef[] }
+  /**
+   * A batch of photos for the slideshow to preload. `ref` matches the
+   * request's id; optional only so a panel still accepts an older backend.
+   */
+  | { t: 'photos'; ref?: number; photos: PhotoRef[] }
   /** Answer to a `browse` request. `ref` matches the request's id. */
   | { t: 'browse'; ref: number; result: BrowseResult }
   /** Answer to a `plex` request. `ref` matches the request's id. */

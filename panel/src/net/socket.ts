@@ -1,8 +1,8 @@
 import { batch } from '@preact/signals';
 import { Backoff } from '@shared/backoff.ts';
-import { authHeaders, socketUrl } from '~/net/auth.ts';
-import { applyPatch, applySnapshot } from '~/state/entities.ts';
-import { setPlayers, sources } from '~/state/players.ts';
+import { authHeaders, reloadPanel, socketUrl } from '~/net/auth.ts';
+import { applyPatch, applySnapshot, failCall } from '~/state/entities.ts';
+import { failMusic, setPlayers, sources } from '~/state/players.ts';
 import {
   appleTvs,
   clearPressed,
@@ -54,14 +54,28 @@ let ws: WebSocket | null = null;
 let heartbeatTimer: ReturnType<typeof setInterval> | undefined;
 let pongTimer: ReturnType<typeof setTimeout> | undefined;
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+let connectTimer: ReturnType<typeof setTimeout> | undefined;
 let closed = false;
+
+/**
+ * How long a socket may sit in CONNECTING. The heartbeat only starts once a
+ * socket opens, so without this a SYN lost to a Wi-Fi roam, or a proxy that
+ * accepts the TCP connection and never answers the upgrade, holds the panel
+ * on "connecting" for as long as the engine cares to wait, which can be
+ * minutes, with the backoff never consulted.
+ */
+const CONNECT_TIMEOUT_MS = 10_000;
 
 const backoff = new Backoff({ baseMs: 500, maxMs: 30_000 });
 
 let seq = 0;
 const nextId = (): number => (seq += 1);
 
-/** Resolvers for in-flight photo requests, keyed by message id. */
+/**
+ * Resolvers for in-flight photo requests, keyed by message id, in the order
+ * they were sent. A reply is matched on its `ref`; one without (an older
+ * backend) goes to the oldest.
+ */
 const photoWaiters = new Map<number, (photos: PhotoRef[]) => void>();
 
 interface Waiter<T> {
@@ -73,10 +87,9 @@ interface Waiter<T> {
 /**
  * In-flight browse requests, keyed by message id.
  *
- * Keyed rather than FIFO like the photo waiters, because these are user-driven
- * and overlap: tapping through Albums → Artists → Search fast enough sends
- * three requests before the first replies, and the answers can arrive in any
- * order.
+ * Keyed, like the photo waiters, because these are user-driven and overlap:
+ * tapping through Albums → Artists → Search fast enough sends three requests
+ * before the first replies, and the answers can arrive in any order.
  */
 const browseWaiters = new Map<number, Waiter<BrowseResult>>();
 
@@ -120,7 +133,24 @@ function open(): void {
 
   ws = sock;
 
+  clearTimeout(connectTimer);
+  connectTimer = setTimeout(() => {
+    connectTimer = undefined;
+    if (sock !== ws || sock.readyState !== WebSocket.CONNECTING) return;
+    // The same let-go as a missed pong: reconnect on the normal backoff now,
+    // and let the abandoned socket's eventual onclose find it replaced.
+    lost();
+    try {
+      sock.close();
+    } catch {
+      /* already closing */
+    }
+  }, CONNECT_TIMEOUT_MS);
+
   sock.onopen = () => {
+    if (sock !== ws) return; // abandoned by the timeout above; its timer is not ours
+    clearTimeout(connectTimer);
+    connectTimer = undefined;
     // Not "connected" yet — that requires a `hello`. An open socket that
     // never authenticates would otherwise show a green dot forever.
     startHeartbeat();
@@ -289,15 +319,18 @@ function handle(msg: ServerMessage): void {
       break;
 
     case 'photos': {
-      // Resolve whichever request is outstanding. Photos are also pushed
-      // unsolicited by the backend when it refills the playlist.
-      const waiter = photoWaiters.values().next();
-      if (!waiter.done) {
-        for (const [id, resolve] of photoWaiters) {
-          photoWaiters.delete(id);
-          resolve(msg.photos);
-          break;
-        }
+      // By `ref`, not first-come: a reply arriving after its request timed out
+      // would otherwise answer the NEXT request, whose own reply then had
+      // nobody to go to. A late reply with a ref is simply dropped.
+      let id = msg.ref;
+      if (id === undefined) {
+        const oldest = photoWaiters.keys().next();
+        if (!oldest.done) id = oldest.value;
+      }
+      const resolve = id === undefined ? undefined : photoWaiters.get(id);
+      if (id !== undefined && resolve) {
+        photoWaiters.delete(id);
+        resolve(msg.photos);
       }
       break;
     }
@@ -351,7 +384,7 @@ function handle(msg: ServerMessage): void {
       // No confirmation and no delay. This only arrives because somebody
       // stood at a panel and asked for it, and a dashboard has no unsaved
       // work to lose.
-      window.location.reload();
+      reloadPanel();
       break;
 
     case 'error': {
@@ -388,6 +421,9 @@ function handle(msg: ServerMessage): void {
       if (msg.ref !== undefined) {
         const button = pendingControls.get(msg.ref);
         if (button !== undefined) clearPressed(button);
+        // A refused call or music command: no state will follow to correct
+        // the optimistic write, so undo it here.
+        if (!failCall(msg.ref)) failMusic(msg.ref);
       }
       // Everything else: a transient toast, never a blocking dialog.
       showToast(msg.message, 'error');
@@ -466,8 +502,10 @@ function failBrowseWaiters(): void {
 function clearTimers(): void {
   clearInterval(heartbeatTimer);
   clearTimeout(pongTimer);
+  clearTimeout(connectTimer);
   heartbeatTimer = undefined;
   pongTimer = undefined;
+  connectTimer = undefined;
 }
 
 /* ── Sending ─────────────────────────────────────────────────────────────*/
@@ -489,16 +527,18 @@ function send(msg: ClientMessage): boolean {
  * the authoritative result arrives as a normal state push. Waiting for an ack
  * would add latency to every tap for no user-visible benefit.
  *
- * Returns false if the socket is down, so the caller can show a hint rather
- * than pretending the command landed.
+ * Returns the request id, which a refusal quotes back as `ref` so the
+ * optimistic write can be undone, or 0 if the socket is down, so the caller
+ * can show a hint rather than pretending the command landed.
  */
 export function callService(
   domain: string,
   service: string,
   entity: string,
   data?: Record<string, unknown>,
-): boolean {
-  return send({ t: 'call', id: nextId(), domain, service, entity, data });
+): number {
+  const id = nextId();
+  return send({ t: 'call', id, domain, service, entity, data }) ? id : 0;
 }
 
 /**
@@ -506,10 +546,12 @@ export function callService(
  *
  * Fire-and-forget for the same reason `callService` is: the UI has already
  * moved, and the speakers push the authoritative state a moment later.
- * Waiting for the ack would add a round trip to every tap.
+ * Waiting for the ack would add a round trip to every tap. Returns the
+ * request id, or 0 when not sent, as `callService` does.
  */
-export function musicCommand(cmd: MusicCommand): boolean {
-  return send({ t: 'music', id: nextId(), cmd });
+export function musicCommand(cmd: MusicCommand): number {
+  const id = nextId();
+  return send({ t: 'music', id, cmd }) ? id : 0;
 }
 
 /* ── Macro pages ──────────────────────────────────────────────────────────
@@ -850,27 +892,50 @@ export type AssistWakeAudioResponse =
   | { matched: false; text: string }
   | { matched: true; text: string; command: string; result: AssistResult };
 
-export async function askAssistWakeAudio(audio: ArrayBuffer): Promise<AssistWakeAudioResponse> {
-  const res = await fetch('/api/assist/wake-audio?panelCommands=1', {
-    method: 'POST',
-    headers: {
-      ...authHeaders(),
-      'content-type': 'application/octet-stream',
-    },
-    body: audio,
-  });
-  const body = (await res.json().catch(() => null)) as
-    | { error?: unknown }
-    | AssistWakeAudioResponse
-    | null;
-  if (!res.ok) {
-    const message =
-      body && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : 'Assist did not respond';
-    throw new Error(message);
+/**
+ * How long a wake clip may take to be answered. Transcribing a few seconds of
+ * speech takes a second or two; this is for the request that never settles.
+ */
+const WAKE_AUDIO_TIMEOUT_MS = 30_000;
+
+export async function askAssistWakeAudio(
+  audio: ArrayBuffer,
+  timeoutMs = WAKE_AUDIO_TIMEOUT_MS,
+): Promise<AssistWakeAudioResponse> {
+  // The always-listening loop sends one clip at a time and drops audio while
+  // one is out. A request that never settles (a backend wedged mid-transcribe,
+  // a half-open connection) would leave it waiting forever: the wake word
+  // silently stops working on a panel nobody can reload.
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
+  try {
+    const res = await fetch('/api/assist/wake-audio?panelCommands=1', {
+      method: 'POST',
+      headers: {
+        ...authHeaders(),
+        'content-type': 'application/octet-stream',
+      },
+      body: audio,
+      signal: abort.signal,
+    });
+    const body = (await res.json().catch(() => null)) as
+      | { error?: unknown }
+      | AssistWakeAudioResponse
+      | null;
+    if (!res.ok || !body || abort.signal.aborted) {
+      const message =
+        body && 'error' in body && typeof body.error === 'string'
+          ? body.error
+          : 'Assist did not respond';
+      throw new Error(message);
+    }
+    return body as AssistWakeAudioResponse;
+  } catch (err) {
+    // An abort surfaces as "The user aborted a request", which no user did.
+    throw abort.signal.aborted ? new Error('Assist did not respond') : err;
+  } finally {
+    clearTimeout(timer);
   }
-  return body as AssistWakeAudioResponse;
 }
 
 /** Request the next batch of slideshow photos. Resolves empty on timeout. */

@@ -529,12 +529,15 @@ export class Hub {
       }
 
       case 'photos': {
+        // Echo the id: the panel times a request out after ten seconds, and a
+        // reply matched first-come would then answer the request after it.
         if (!this.#deps.onPhotos) {
-          this.#send(panel, { t: 'photos', photos: [] });
+          this.#send(panel, { t: 'photos', ref: msg.id, photos: [] });
           return;
         }
         const reply = await this.#deps.onPhotos(msg.count);
-        if (reply) this.#send(panel, reply);
+        if (reply?.t === 'photos') this.#send(panel, { ...reply, ref: msg.id });
+        else if (reply) this.#send(panel, reply);
         break;
       }
 

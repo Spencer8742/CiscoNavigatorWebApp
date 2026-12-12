@@ -33,6 +33,7 @@ let moduleId = 0;
 let live = null;
 
 class FakeSocket {
+  static CONNECTING = 0;
   static OPEN = 1;
   static CLOSED = 3;
 
@@ -63,7 +64,7 @@ class FakeSocket {
   }
 }
 
-async function setup(t) {
+async function setup(t, { open = true } = {}) {
   const saved = {
     window: globalThis.window,
     WebSocket: globalThis.WebSocket,
@@ -95,7 +96,7 @@ async function setup(t) {
 
   socket.connect();
   assert.ok(live, 'the module should have opened a socket');
-  live.onopen?.();
+  if (open) live.onopen?.();
   return socket;
 }
 
@@ -184,4 +185,72 @@ test('a frame the panel cannot apply does not stop the frames after it', async (
   live.onmessage?.({ data: JSON.stringify({ t: 'photos', ref: request.id, photos: [{ id: 'b', w: 1, h: 1 }] }) });
 
   assert.deepEqual((await pending).map((p) => p.id), ['b']);
+});
+
+test('a socket stuck connecting is given up on and retried on the backoff', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  await setup(t, { open: false });
+
+  // A SYN lost to a roam: the engine says CONNECTING and nothing else happens.
+  const stuck = live;
+  stuck.readyState = FakeSocket.CONNECTING;
+  let closeCalled = false;
+  stuck.close = () => {
+    closeCalled = true;
+  };
+
+  t.mock.timers.tick(9_900);
+  assert.equal(closeCalled, false, 'not before its time');
+  t.mock.timers.tick(200);
+  assert.ok(closeCalled, 'the stuck socket is closed');
+
+  t.mock.timers.tick(30_000);
+  assert.notEqual(live, stuck, 'a fresh socket has been opened');
+});
+
+test('a photo reply that arrives after its request timed out does not answer the next one', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const socket = await setup(t);
+  const photosSent = () => live.sent.filter((msg) => msg.t === 'photos');
+
+  const first = socket.requestPhotos(3);
+  t.mock.timers.tick(10_000);
+  assert.deepEqual(await first, [], 'the first request gave up');
+
+  const second = socket.requestPhotos(3);
+  const [late, current] = photosSent();
+  live.onmessage?.({ data: JSON.stringify({ t: 'photos', ref: late.id, photos: [{ id: 'late', w: 1, h: 1 }] }) });
+  live.onmessage?.({ data: JSON.stringify({ t: 'photos', ref: current.id, photos: [{ id: 'mine', w: 1, h: 1 }] }) });
+
+  assert.deepEqual((await second).map((p) => p.id), ['mine']);
+});
+
+test('a photo reply without a ref still answers the oldest request', async (t) => {
+  const socket = await setup(t);
+  const first = socket.requestPhotos(3);
+  const second = socket.requestPhotos(3);
+  live.onmessage?.({ data: JSON.stringify({ t: 'photos', photos: [{ id: 'a', w: 1, h: 1 }] }) });
+  live.onmessage?.({ data: JSON.stringify({ t: 'photos', photos: [{ id: 'b', w: 1, h: 1 }] }) });
+  assert.deepEqual((await first).map((p) => p.id), ['a']);
+  assert.deepEqual((await second).map((p) => p.id), ['b']);
+});
+
+test('a wake clip the backend never answers fails after thirty seconds instead of hanging', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const socket = await setup(t);
+  // A fetch that never settles on its own, only on abort, as a wedged
+  // backend behaves.
+  t.mock.method(globalThis, 'fetch', (_url, init) => new Promise((_resolve, reject) => {
+    init.signal.addEventListener('abort', () => reject(new DOMException('The user aborted a request.', 'AbortError')));
+  }));
+
+  const pending = socket.askAssistWakeAudio(new ArrayBuffer(8));
+  let settled = false;
+  pending.catch(() => {}).finally(() => (settled = true));
+  t.mock.timers.tick(29_000);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settled, false);
+
+  t.mock.timers.tick(1_000);
+  await assert.rejects(pending, { message: 'Assist did not respond' });
 });

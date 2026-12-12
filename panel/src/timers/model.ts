@@ -29,19 +29,32 @@ export function durationLabel(ms: number): string {
     .filter(([n]) => n !== 0).map(([n, unit]) => `${n} ${unit}${n === 1 ? '' : 's'}`).join(' ');
 }
 
+let idSeq = 0;
+
 /**
- * 128 random bits as hex. Not crypto.randomUUID: that exists only in a secure
- * context, and a panel provisioned over plain http:// would throw on the
- * first timer.
+ * A fresh timer id. Not `crypto.randomUUID()` alone: that exists only in
+ * secure contexts, and the Unraid quick start serves the panel over plain
+ * http://, where it is missing and no timer could ever be started.
+ * getRandomValues is available either way; the counter is the last resort.
  */
-function randomId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
+export function newTimerId(c: Partial<Crypto> | undefined = globalThis.crypto): string {
+  try {
+    if (typeof c?.randomUUID === 'function') return c.randomUUID();
+    if (typeof c?.getRandomValues === 'function') {
+      const bytes = c.getRandomValues(new Uint8Array(16));
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch {
+    // Fall through to the counter.
+  }
+  idSeq += 1;
+  return `t${Date.now().toString(36)}-${idSeq}`;
 }
 
 /** Absolute deadlines survive navigation, reloads, and delayed browser ticks. */
 export class TimerStore {
   items: PanelTimer[] = [];
-  constructor(private now: () => number = Date.now, private newId: () => string = randomId) {}
+  constructor(private now: () => number = Date.now, private newId: () => string = () => newTimerId()) {}
 
   start(durationMs: number, label?: string): PanelTimer {
     if (!Number.isFinite(durationMs) || durationMs < 1000 || durationMs > MAX_DURATION_MS) throw new Error('Choose a timer from 1 second to 24 hours.');
