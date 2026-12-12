@@ -88,9 +88,9 @@ export interface Env {
   /**
    * A Plex Media Server, for the Apple TV screen's Plex tab.
    *
-   * The token never reaches the panel. It is also handed to whichever player
-   * is told to play something, because that is how Plex works: the player
-   * fetches the media from the server itself, with the token it was given.
+   * The token never reaches the panel, nor any player: a player told to play
+   * something is given a transient token from the server instead (see
+   * plex/client.ts), and fetches the media from the server itself with it.
    * So the URL has to be one the PLAYERS can reach — a LAN address, not a
    * Docker service name.
    */
