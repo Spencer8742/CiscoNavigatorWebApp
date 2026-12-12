@@ -9,6 +9,7 @@ import { openEntity, markActivity, prefs } from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { activate } from '~/state/actions.ts';
 import { HomeSide } from '~/components/HomeSide.tsx';
+import { Arrange, type LayoutElement } from '~/layout/Arrange.tsx';
 
 /**
  * Home — the panel's resting face.
@@ -37,113 +38,158 @@ export function Home() {
     cfg.status.length > 0 ||
     cfg.alerts.length > 0;
 
+  const timeEl = prefs.value.homeTime ? (
+    <div class="home-time tnum" data-layout-id="home.time">
+      {formatTime(d, t)}
+      {ui.value.clock === '12h' ? <span class="home-meridiem">{formatMeridiem(d, t)}</span> : null}
+    </div>
+  ) : null;
+
+  const dateEl = prefs.value.homeDate ? (
+    <div class="home-date" data-layout-id="home.date">
+      {formatDate(d, t)}
+    </div>
+  ) : null;
+
+  const weatherEl =
+    prefs.value.homeWeather && wx && !wx.unavailable ? (
+      <div class="home-weather" data-layout-id="home.weather">
+        <Icon name={wx.icon} size="2rem" weight={1.5} />
+        <div class="home-weather-temp tnum">{wx.value}</div>
+      </div>
+    ) : null;
+
+  /* Alerts come first and only exist when something is wrong, so the
+     screen is calm by default and impossible to ignore when it isn't. */
+  const alertsEl =
+    alerts.length > 0 ? (
+      <div class="alerts" data-layout-id="home.alerts">
+        {alerts.map((alert) => (
+          <div class="alert" key={alert.entity}>
+            <Icon name="alert" size="1.125rem" />
+            <span class="truncate">{alert.label}</span>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  const statusEl =
+    status.length > 0 ? (
+      <div class="status-strip" data-layout-id="home.status">
+        {status.map((item) => (
+          <div class="status-item" key={item.id} data-unavailable={item.unavailable ? '' : undefined}>
+            <div class="status-label truncate">{item.label}</div>
+            <div class="status-value tnum truncate" data-tone={item.tone}>
+              {item.value}
+            </div>
+          </div>
+        ))}
+      </div>
+    ) : null;
+
+  const favoritesEl =
+    favs.length > 0 ? (
+      <>
+        <div class="section-head" data-layout-id="home.favorites">
+          <h2 class="section-title">Favorites</h2>
+        </div>
+        <div class={favs.length <= 4 ? 'tile-grid tile-grid-roomy' : 'tile-grid'} data-layout-id="home.favorites">
+          {favs.map((item) => (
+            <EntityTile key={item.id} item={item} size="lg" />
+          ))}
+        </div>
+      </>
+    ) : null;
+
+  const scenesEl =
+    scenes.length > 0 ? (
+      <>
+        <div class="section-head" data-layout-id="home.scenes">
+          <h2 class="section-title">Scenes</h2>
+        </div>
+        <div class="scene-row" data-layout-id="home.scenes">
+          {scenes.map((item) => (
+            <Pressable
+              key={item.id}
+              class="scene-chip"
+              onPress={() => activate(item.id)}
+              onLongPress={() => {
+                openEntity.value = item.id;
+                markActivity();
+              }}
+              ariaLabel={item.name}
+              disabled={item.unavailable}
+            >
+              <Icon name={item.icon} size="1.25rem" weight={1.7} />
+              <span class="truncate">{item.name}</span>
+            </Pressable>
+          ))}
+        </div>
+      </>
+    ) : null;
+
+  /*
+   * The same pieces, as elements the layout editor can place. Only what
+   * this panel would show at all is offered: a clock switched off in
+   * Settings is not a box on the page.
+   */
+  const elements: LayoutElement[] = [
+    ...(prefs.value.homeTime ? [{ id: 'home.time', label: 'Clock', render: () => timeEl }] : []),
+    ...(prefs.value.homeDate ? [{ id: 'home.date', label: 'Date', render: () => dateEl }] : []),
+    ...(prefs.value.homeWeather ? [{ id: 'home.weather', label: 'Weather', render: () => weatherEl }] : []),
+    ...(cfg.alerts.length > 0 ? [{ id: 'home.alerts', label: 'Alerts', render: () => alertsEl }] : []),
+    ...(cfg.status.length > 0 ? [{ id: 'home.status', label: 'Status', render: () => statusEl }] : []),
+    ...(cfg.favorites.length > 0
+      ? [{ id: 'home.favorites', label: 'Favorites', render: () => favoritesEl }]
+      : []),
+    ...(cfg.scenes.length > 0 ? [{ id: 'home.scenes', label: 'Scenes', render: () => scenesEl }] : []),
+    { id: 'home.side', label: 'Side card', render: () => <HomeSide />, fill: true },
+  ];
+
   return (
     <div class="screen screen-enter">
-      <div class="home-hero">
-        <div class="home-hero-main">
-          {prefs.value.homeTime ? (
-            <div class="home-time tnum">
-              {formatTime(d, t)}
-              {ui.value.clock === '12h' ? (
-                <span class="home-meridiem">{formatMeridiem(d, t)}</span>
-              ) : null}
+      <Arrange
+        layoutKey="home"
+        label="Home"
+        elements={elements}
+        flow={
+          <>
+            <div class="home-hero">
+              <div class="home-hero-main">
+                {timeEl}
+                {dateEl}
+              </div>
+              {weatherEl}
             </div>
-          ) : null}
-          {prefs.value.homeDate ? <div class="home-date">{formatDate(d, t)}</div> : null}
-        </div>
 
-        {prefs.value.homeWeather && wx && !wx.unavailable ? (
-          <div class="home-weather">
-            <Icon name={wx.icon} size="2rem" weight={1.5} />
-            <div class="home-weather-temp tnum">{wx.value}</div>
-          </div>
-        ) : null}
-      </div>
+            <div class="screen-body home-body scroll">
+              {!configured ? (
+                <Empty icon="settings" title="No dashboard configured yet">
+                  Copy <code>config/dashboard.example.yaml</code> to{' '}
+                  <code>config/dashboard.yaml</code> and list the entities you want here.
+                  The file is watched, so saving it updates this screen without a reload.
+                </Empty>
+              ) : null}
 
-      <div class="screen-body home-body scroll">
-        {!configured ? (
-          <Empty icon="settings" title="No dashboard configured yet">
-            Copy <code>config/dashboard.example.yaml</code> to{' '}
-            <code>config/dashboard.yaml</code> and list the entities you want here.
-            The file is watched, so saving it updates this screen without a reload.
-          </Empty>
-        ) : null}
+              {alertsEl}
+              {statusEl}
 
-        {/* Alerts come first and only exist when something is wrong, so the
-            screen is calm by default and impossible to ignore when it isn't. */}
-        {alerts.length > 0 ? (
-          <div class="alerts">
-            {alerts.map((alert) => (
-              <div class="alert" key={alert.entity}>
-                <Icon name="alert" size="1.125rem" />
-                <span class="truncate">{alert.label}</span>
+              {/* Two columns on a wide panel: controls on the left, a glanceable
+                  card on the right. A Navigator is 16:9 with only a handful of
+                  favourites on it, so a single stacked column left most of the
+                  screen empty. Falls back to one column when narrow. */}
+              <div class="home-split">
+                <div class="home-col">
+                  {favoritesEl}
+                  {scenesEl}
+                </div>
+
+                <HomeSide />
               </div>
-            ))}
-          </div>
-        ) : null}
-
-        {status.length > 0 ? (
-          <div class="status-strip">
-            {status.map((item) => (
-              <div class="status-item" key={item.id} data-unavailable={item.unavailable ? '' : undefined}>
-                <div class="status-label truncate">{item.label}</div>
-                <div class="status-value tnum truncate" data-tone={item.tone}>
-                  {item.value}
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        {/* Two columns on a wide panel: controls on the left, a glanceable
-            card on the right. A Navigator is 16:9 with only a handful of
-            favourites on it, so a single stacked column left most of the
-            screen empty. Falls back to one column when narrow. */}
-        <div class="home-split">
-          <div class="home-col">
-            {favs.length > 0 ? (
-              <>
-                <div class="section-head">
-                  <h2 class="section-title">Favorites</h2>
-                </div>
-                <div class={favs.length <= 4 ? 'tile-grid tile-grid-roomy' : 'tile-grid'}>
-                  {favs.map((item) => (
-                    <EntityTile key={item.id} item={item} size="lg" />
-                  ))}
-                </div>
-              </>
-            ) : null}
-
-            {scenes.length > 0 ? (
-              <>
-                <div class="section-head">
-                  <h2 class="section-title">Scenes</h2>
-                </div>
-                <div class="scene-row">
-                  {scenes.map((item) => (
-                    <Pressable
-                      key={item.id}
-                      class="scene-chip"
-                      onPress={() => activate(item.id)}
-                      onLongPress={() => {
-                        openEntity.value = item.id;
-                        markActivity();
-                      }}
-                      ariaLabel={item.name}
-                      disabled={item.unavailable}
-                    >
-                      <Icon name={item.icon} size="1.25rem" weight={1.7} />
-                      <span class="truncate">{item.name}</span>
-                    </Pressable>
-                  ))}
-                </div>
-              </>
-            ) : null}
-          </div>
-
-          <HomeSide />
-        </div>
-      </div>
+            </div>
+          </>
+        }
+      />
     </div>
   );
 }

@@ -53,7 +53,7 @@ function NowPlayingCard() {
   const art = media?.art ? `${media.art}${token ? `&t=${encodeURIComponent(token)}` : ''}` : null;
 
   return (
-    <section class="side-card" aria-label="Now playing">
+    <section class="side-card" aria-label="Now playing" data-layout-id="home.side">
       <div class="side-head">
         <h2 class="section-title">Now Playing</h2>
         {isRouteVisible('media') ? (
@@ -196,7 +196,7 @@ function PhotoCard() {
   const current = layers[front] ?? null;
 
   return (
-    <section class="side-card" aria-label="Photos">
+    <section class="side-card" aria-label="Photos" data-layout-id="home.side">
       <div class="side-head">
         <h2 class="section-title">Photos</h2>
       </div>

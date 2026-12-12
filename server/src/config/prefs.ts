@@ -5,12 +5,16 @@ import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
   LAYOUT_LIMITS,
+  PAGE_LAYOUT_LIMITS,
   PANEL_PAGES,
   PREF_VALUES,
   REMEMBERED_ID_MAX,
   panelIdOf,
   type PanelPrefs,
+  type LayoutBox,
   type PanelPage,
+  type PageLayout,
+  type PageLayouts,
   type PlayerLayout,
 } from '@shared/protocol.ts';
 
@@ -286,6 +290,39 @@ export class PrefsStore {
     return null;
   }
 
+  /**
+   * Replace one page's free-placed layout, or remove it with `null`.
+   *
+   * The whole map is written into this panel's own scope, built from what
+   * the panel currently SEES — so a panel saving its first page keeps any
+   * pages it was inheriting from the shared block, rather than losing them.
+   */
+  setPageLayout(
+    key: unknown,
+    raw: unknown,
+    panelId: string | null = null,
+  ): string | null {
+    const id = layoutKeyOf(key);
+    if (!id) return 'Invalid layout key';
+
+    const next: PageLayouts = { ...this.for(panelId).pageLayouts };
+    if (raw === null) {
+      if (!(id in next)) return null;
+      delete next[id];
+    } else {
+      const layout = sanitizePageLayout(raw);
+      if (!layout) return 'Invalid page layout';
+      if (!(id in next) && Object.keys(next).length >= PAGE_LAYOUT_LIMITS.pages) {
+        return 'Too many page layouts';
+      }
+      next[id] = layout;
+    }
+
+    this.#apply(panelId, { pageLayouts: next });
+    log.info(`Page layout ${id} ${raw === null ? 'reset' : 'saved'} (${panelId ?? 'all panels'})`);
+    return null;
+  }
+
   #save(): void {
     const panels: Record<string, Partial<PanelPrefs>> = {};
     for (const [id, scope] of this.#scopes) {
@@ -374,6 +411,9 @@ function readScope(
   const layout = sanitizeLayout(stored['players'], null);
   if (layout) scope.players = layout;
 
+  const pageLayouts = sanitizePageLayouts(stored['pageLayouts']);
+  if (pageLayouts) scope.pageLayouts = pageLayouts;
+
   return { scope, changed };
 }
 
@@ -461,4 +501,92 @@ function sanitizeLayout(raw: unknown, sections: readonly string[] | null): Playe
   }
 
   return { sections: outSections, hidden: ids(input['hidden'], LAYOUT_LIMITS.hidden) };
+}
+
+/**
+ * A layout key, or null when it is not one.
+ *
+ * Keys name a page (`home`) or a page within a screen (`controls:<id>`), and
+ * the ids come from the user's YAML — so this bounds and shape-checks rather
+ * than matching against a list the store does not have.
+ */
+const LAYOUT_ID_PATTERN = /^[A-Za-z0-9_.:-]+$/;
+
+function layoutKeyOf(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (!raw || raw.length > PAGE_LAYOUT_LIMITS.keyMax || !LAYOUT_ID_PATTERN.test(raw)) return null;
+  // `__proto__` and friends would be legal by the pattern and harmful as keys.
+  if (raw === '__proto__' || raw === 'constructor' || raw === 'prototype') return null;
+  return raw;
+}
+
+function elementIdOf(raw: string): string | null {
+  if (!raw || raw.length > PAGE_LAYOUT_LIMITS.idMax || !LAYOUT_ID_PATTERN.test(raw)) return null;
+  if (raw === '__proto__' || raw === 'constructor' || raw === 'prototype') return null;
+  return raw;
+}
+
+/** Two decimals is a tenth of a pixel on any panel; more is noise on disk. */
+function pct(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/**
+ * One box, clamped onto the page, or null when it is not a box at all.
+ *
+ * Clamped rather than rejected: a box dragged a hair past the edge is still
+ * what somebody meant, and pulling it back in is kinder than refusing a save.
+ */
+function sanitizeBox(raw: unknown): LayoutBox | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const input = raw as Record<string, unknown>;
+  const nums = ['x', 'y', 'w', 'h'].map((k) => input[k]);
+  if (!nums.every((n) => typeof n === 'number' && Number.isFinite(n))) return null;
+  const [x, y, w, h] = nums as number[];
+  const min = PAGE_LAYOUT_LIMITS.minSize;
+
+  const width = Math.min(100, Math.max(min, w!));
+  const height = Math.min(100, Math.max(min, h!));
+  const box: LayoutBox = {
+    x: pct(Math.min(100 - width, Math.max(0, x!))),
+    y: pct(Math.min(100 - height, Math.max(0, y!))),
+    w: pct(width),
+    h: pct(height),
+  };
+  if (input['hidden'] === true) box.hidden = true;
+  return box;
+}
+
+/**
+ * Validate one page's layout. Bad boxes are dropped rather than failing the
+ * whole page, so one odd element cannot cost someone their arrangement.
+ */
+function sanitizePageLayout(raw: unknown): PageLayout | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: PageLayout = {};
+  let count = 0;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= PAGE_LAYOUT_LIMITS.elements) break;
+    const id = elementIdOf(name);
+    const box = id ? sanitizeBox(value) : null;
+    if (!id || !box) continue;
+    out[id] = box;
+    count += 1;
+  }
+  return out;
+}
+
+function sanitizePageLayouts(raw: unknown): PageLayouts | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: PageLayouts = {};
+  let count = 0;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= PAGE_LAYOUT_LIMITS.pages) break;
+    const key = layoutKeyOf(name);
+    const layout = key ? sanitizePageLayout(value) : null;
+    if (!key || !layout) continue;
+    out[key] = layout;
+    count += 1;
+  }
+  return out;
 }

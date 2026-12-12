@@ -28,6 +28,7 @@ import {
   type ClientMessage,
   type MusicCommand,
   type PanelPrefs,
+  type PageLayout,
   type PlayerLayout,
   type PlexRequest,
   type PlexResult,
@@ -763,6 +764,23 @@ export function setPref(
 export function setPlayerLayout(layout: PlayerLayout): boolean {
   prefs.value = { ...prefs.value, players: layout };
   return send({ t: 'layout', id: nextId(), layout });
+}
+
+/**
+ * Save one page's free-placed layout, or `null` to put the page back to its
+ * built-in arrangement.
+ *
+ * Optimistic like the player layout, so Save lands on screen at once; the
+ * backend's prefs broadcast then confirms it on this panel and every other
+ * panel with the same id — which is how a layout made in desktop Chrome
+ * reaches the Navigator on the wall.
+ */
+export function setPageLayout(key: string, layout: PageLayout | null): boolean {
+  const pageLayouts = { ...prefs.value.pageLayouts };
+  if (layout) pageLayouts[key] = layout;
+  else delete pageLayouts[key];
+  prefs.value = { ...prefs.value, pageLayouts };
+  return send({ t: 'page-layout', id: nextId(), key, layout });
 }
 
 /**
