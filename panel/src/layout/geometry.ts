@@ -5,7 +5,8 @@ import type { LayoutBox, PageLayout } from '@shared/protocol.ts';
  * tested on its own. Every number is a percentage of the page.
  */
 
-export type Corner = 'nw' | 'ne' | 'sw' | 'se';
+/** A resize handle: the four corners and the four sides. */
+export type Corner = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 'e' | 's' | 'w';
 
 /** Two decimals: a tenth of a pixel on any panel, and what the server keeps. */
 function round(value: number): number {
@@ -40,21 +41,22 @@ export function moveBox(box: LayoutBox, dx: number, dy: number): LayoutBox {
 }
 
 /**
- * The box with one corner dragged by (dx, dy), keeping its shape.
+ * The box with one handle dragged by (dx, dy), KEEPING its shape.
  *
- * The opposite corner stays where it is and the box grows or shrinks by one
- * factor in both directions, so the element inside scales as a whole. The
- * factor follows whichever direction the pointer has moved further, and is
- * held to what fits on the page.
+ * The opposite corner (or side) stays where it is and the box grows or
+ * shrinks by one factor in both directions. The factor follows whichever
+ * direction the pointer has moved further, and is held to what fits on the
+ * page. This is the Shift-drag; a plain drag is `reshapeBox`.
  */
 export function resizeBox(box: LayoutBox, corner: Corner, dx: number, dy: number, min = 2): LayoutBox {
-  const west = corner === 'nw' || corner === 'sw';
-  const north = corner === 'nw' || corner === 'ne';
+  const west = corner.includes('w');
+  const north = corner.includes('n');
   const right = box.x + box.w;
   const bottom = box.y + box.h;
 
-  const wantW = box.w + (west ? -dx : dx);
-  const wantH = box.h + (north ? -dy : dy);
+  // A side handle only reads its own axis.
+  const wantW = corner === 'n' || corner === 's' ? box.w : box.w + (west ? -dx : dx);
+  const wantH = corner === 'e' || corner === 'w' ? box.h : box.h + (north ? -dy : dy);
   // Whichever axis asks for the bigger change leads.
   const fw = wantW / box.w;
   const fh = wantH / box.h;
@@ -70,11 +72,20 @@ export function resizeBox(box: LayoutBox, corner: Corner, dx: number, dy: number
 }
 
 /**
- * The box with one corner dragged freely, changing its shape.
+ * The box with one handle dragged freely, to any shape.
  *
- * The content keeps its current scale and is given more or less room to lay
- * itself out in, so a row of tiles can become a column. The natural size
- * follows the box for exactly that reason.
+ * Width and height mean different things to an element, and this follows
+ * that rather than stretching it like a photograph:
+ *
+ * - **Height sets the size.** A taller box is a bigger element — text,
+ *   icons, padding and all — and a shorter one a smaller element.
+ * - **Width sets the room.** A wider box is the same element with more
+ *   width to lay itself out in: a wider key, a longer slider, a row of
+ *   tiles with one more across.
+ *
+ * So the natural height never changes, and the natural width becomes
+ * whatever makes the content exactly fill the new box at the new size.
+ * Nothing is distorted and the box is always the element's real outline.
  */
 export function reshapeBox(box: LayoutBox, corner: Corner, dx: number, dy: number, min = 2): LayoutBox {
   let left = box.x;
@@ -82,18 +93,18 @@ export function reshapeBox(box: LayoutBox, corner: Corner, dx: number, dy: numbe
   let right = box.x + box.w;
   let bottom = box.y + box.h;
 
-  if (corner === 'nw' || corner === 'sw') left = clamp(left + dx, 0, right - min);
-  else right = clamp(right + dx, left + min, 100);
+  if (corner.includes('w')) left = clamp(left + dx, 0, right - min);
+  else if (corner.includes('e')) right = clamp(right + dx, left + min, 100);
 
-  if (corner === 'nw' || corner === 'ne') top = clamp(top + dy, 0, bottom - min);
-  else bottom = clamp(bottom + dy, top + min, 100);
+  if (corner.includes('n')) top = clamp(top + dy, 0, bottom - min);
+  else if (corner.includes('s')) bottom = clamp(bottom + dy, top + min, 100);
 
   const w = right - left;
   const h = bottom - top;
   const out: LayoutBox = { ...box, x: left, y: top, w, h };
   if (box.bw && box.bh) {
-    out.bw = (box.bw * w) / box.w;
-    out.bh = (box.bh * h) / box.h;
+    out.bh = box.bh;
+    out.bw = (box.bw * (w / box.w)) / (h / box.h);
   }
   return clampBox(out, min);
 }
