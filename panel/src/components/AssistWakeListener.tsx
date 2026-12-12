@@ -95,9 +95,11 @@ export function AssistWakeListener() {
       const audio = concatPcm(segment, segmentSamples);
       resetSegment();
       sending = true;
+      // Cleared in finally, whatever happens: every chunk is dropped while
+      // `sending` is set, so a path that left it set would end wake listening
+      // for good. askAssistWakeAudio gives up after 30 s, so this does settle.
       void askAssistWakeAudio(audio)
         .then((msg) => {
-          sending = false;
           if (stopped || !msg.matched) return;
           seq.current += 1;
           assistWakePaused.value = true;
@@ -108,9 +110,11 @@ export function AssistWakeListener() {
           close();
         })
         .catch((err) => {
-          sending = false;
           if (stopped) return;
           reportError(err, 'Wake word listener failed');
+        })
+        .finally(() => {
+          sending = false;
         });
     };
 

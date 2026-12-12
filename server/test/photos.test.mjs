@@ -93,6 +93,7 @@ class PhotoPanel {
     this.port = port;
     this.panelId = panelId;
     this.photos = [];
+    this.photoRefs = [];
     this.config = null;
     this.health = null;
     this.prefs = null;
@@ -110,6 +111,7 @@ class PhotoPanel {
         this.prefs = msg.prefs;
       } else if (msg.t === 'photos') {
         this.photos.push(msg.photos);
+        this.photoRefs.push(msg.ref);
       } else if (msg.t === 'health') {
         this.health = msg.health;
       } else if (msg.t === 'prefs') {
@@ -127,8 +129,11 @@ class PhotoPanel {
 
   async request(count) {
     const before = this.photos.length;
-    this.ws.send(JSON.stringify({ t: 'photos', id: Date.now() % 10000, count }));
+    const id = Date.now() % 10000;
+    this.ws.send(JSON.stringify({ t: 'photos', id, count }));
     await waitFor(() => this.photos.length > before, 'photos response');
+    // The panel matches replies on this, so a late one cannot answer the next request.
+    assert.equal(this.photoRefs[this.photoRefs.length - 1], id, 'the reply quotes the request id');
     return this.photos[this.photos.length - 1];
   }
 
