@@ -330,7 +330,7 @@ function validate(raw: unknown): DashboardConfig {
       navPosition: oneOf(uiRaw['navPosition'], ['left', 'bottom'] as const, 'left', 'ui.navPosition'),
       clock: oneOf(uiRaw['clock'], ['24h', '12h'] as const, '24h', 'ui.clock'),
       timezone: validTimezone(str(uiRaw['timezone'], d.ui.timezone, 'ui.timezone')),
-      locale: str(uiRaw['locale'], d.ui.locale, 'ui.locale'),
+      locale: validLocale(str(uiRaw['locale'], d.ui.locale, 'ui.locale')),
       blur: bool(uiRaw['blur'], d.ui.blur, 'ui.blur'),
       motion: num(uiRaw['motion'], d.ui.motion, 'ui.motion', 0, 1),
       accent: validHex(str(uiRaw['accent'], d.ui.accent, 'ui.accent')),
@@ -1804,6 +1804,42 @@ function validTimezone(tz: string): string {
     log.warn(`ui.timezone "${tz}" is not a known IANA zone — using UTC`);
     return 'UTC';
   }
+}
+
+/**
+ * A BCP 47 tag the panel's Intl formatters will accept.
+ *
+ * Unchecked, a bad locale is not a cosmetic problem: every panel builds its
+ * clock formatter from it, `new Intl.DateTimeFormat('en_GB')` throws, and a
+ * hot reload delivers that to every screen in the house at once. The
+ * underscore form is what most people type (it is what POSIX locales look
+ * like), so it is corrected rather than refused.
+ */
+export function validLocale(raw: string): string {
+  const canonical = (tag: string): string | null => {
+    try {
+      const [first] = Intl.getCanonicalLocales(tag);
+      if (!first) return null;
+      // Canonical is not the same as supported; make sure a formatter can be
+      // built, since that is the call that has to succeed on the panel.
+      new Intl.DateTimeFormat(first);
+      return first;
+    } catch {
+      return null;
+    }
+  };
+
+  const direct = canonical(raw);
+  if (direct) return direct;
+
+  const corrected = canonical(raw.replace(/_/g, '-'));
+  if (corrected) {
+    log.warn(`ui.locale "${raw}" is not a BCP 47 tag — using "${corrected}"`);
+    return corrected;
+  }
+
+  log.warn(`ui.locale "${raw}" is not a locale — using ${FALLBACK_CONFIG.ui.locale}`);
+  return FALLBACK_CONFIG.ui.locale;
 }
 
 function validHex(hex: string): string {

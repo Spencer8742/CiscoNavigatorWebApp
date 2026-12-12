@@ -6,10 +6,10 @@ import { dirname, join, resolve } from 'node:path';
 import { loadEnv } from '~/env.ts';
 import { logger } from '~/lib/log.ts';
 import { ConfigStore } from '~/config/load.ts';
+import { panelConfig } from '~/config/panel.ts';
 import { StaticFiles } from '~/http/static.ts';
 import { applySecurityHeaders } from '~/http/headers.ts';
 import { PanelAuth } from '~/http/auth.ts';
-import { ArtworkProxy } from '~/http/artwork.ts';
 import { HaTtsProxy } from '~/http/ha-tts.ts';
 import { panelCommandResult } from '~/assist/commands.ts';
 import { MediaArt } from '~/http/media-art.ts';
@@ -117,7 +117,6 @@ async function main(): Promise<void> {
     keys: env.push.publicKey ? { publicKey: env.push.publicKey, privateKey: env.push.privateKey } : null,
   });
   await push.start();
-  const artwork = new ArtworkProxy(env.ha);
   const ttsAudio = new HaTtsProxy(env.ha);
   const mediaArt = new MediaArt();
 
@@ -254,7 +253,22 @@ async function main(): Promise<void> {
   });
 
   const server = createServer((req, res) => {
-    void handleRequest(req, res);
+    /*
+     * Every route catches what it expects to go wrong. This is for what it
+     * does not: an unexpected throw used to surface only as a logged
+     * unhandled rejection, with the request left open until the client gave
+     * up. Answer it instead. The query string is not logged — it can carry
+     * the panel token.
+     */
+    handleRequest(req, res).catch((err: unknown) => {
+      log.error(`${req.method ?? '?'} ${(req.url ?? '').split('?')[0]} failed:`, err);
+      if (!res.headersSent) {
+        res.writeHead(500, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify({ error: 'internal error' }));
+      } else {
+        res.destroy();
+      }
+    });
   });
 
   const haClient = new HaClient(env.ha, {
@@ -967,7 +981,7 @@ async function main(): Promise<void> {
 
     if (path === '/api/config') {
       res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-      res.end(JSON.stringify(config.current));
+      res.end(JSON.stringify(panelConfig(config.current)));
       return;
     }
 
@@ -1015,13 +1029,6 @@ async function main(): Promise<void> {
     }
 
     /*
-     * Home Assistant media artwork.
-     *
-     * Authenticated like any other API route — note that this is reached via
-     * an <img src>, and browsers do not attach Authorization headers to those,
-     * so the panel appends ?t=<token>. PanelAuth accepts both forms.
-     */
-    /*
      * Cover art for browsing. `?k=` is a key this backend minted from a URL
      * an upstream gave us — the panel cannot name a URL. See
      * http/media-art.ts for why that distinction is the whole design.
@@ -1036,21 +1043,16 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (path === '/img/ha') {
-      if (!auth.check(req)) {
-        res.writeHead(401, { 'content-type': 'text/plain' });
-        res.end('unauthorized');
-        return;
-      }
-      const p = query.get('p');
-      if (!p) {
-        res.writeHead(400, { 'content-type': 'text/plain' });
-        res.end('missing p');
-        return;
-      }
-      await artwork.serve(req, res, p);
-      return;
-    }
+    /*
+     * There is deliberately no route that takes a Home Assistant PATH.
+     *
+     * One existed (`/img/ha?p=/api/…`) and nothing ever called it. It fetched
+     * any image under HA's /api/ with the admin token — every camera in the
+     * house, not just the ones on the dashboard — and its `..` check could be
+     * walked past with a doubly encoded `%252e%252e`. If HA artwork is needed,
+     * mint a key for it the way /img/art does, so the panel names something
+     * this process handed it rather than a path on the far side.
+     */
 
     /*
      * Immich images. `/img/<asset-uuid>?s=grid|full`.
@@ -1163,15 +1165,21 @@ async function main(): Promise<void> {
     // whose subscriber vanished keeps POSTing at a dead endpoint until the
     // subscription ages out, and a container that restarts a few times a day
     // accumulates those — Home Assistant has a filed bug for exactly this.
-    void sonosEvents.stop();
+    // Awaited below: exiting as soon as the HTTP server closed could cut the
+    // UNSUBSCRIBE requests off before they were sent.
+    const unsubscribed = sonosEvents.stop().catch((err: unknown) => {
+      log.warn('Sonos unsubscribe did not finish:', err);
+    });
     castKeeper.stop();
     controls.stop();
     appleTv.stop();
     hub.close();
     config.close();
-    server.close(() => process.exit(0));
+    const closed = new Promise<void>((resolve) => server.close(() => resolve()));
+    void Promise.all([closed, unsubscribed]).then(() => process.exit(0));
 
-    // Do not hang forever on a stuck connection.
+    // Do not hang forever on a stuck connection or a speaker that never
+    // answers. Docker sends SIGKILL at ten seconds; this is well inside it.
     setTimeout(() => process.exit(0), 5000).unref();
   };
 

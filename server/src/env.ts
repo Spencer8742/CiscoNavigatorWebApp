@@ -2,6 +2,9 @@ import { logger, setLogLevel } from '~/lib/log.ts';
 
 const log = logger('env');
 
+/** Below this, a shared bearer token is guessable rather than secret. */
+const MIN_TOKEN_LENGTH = 16;
+
 /**
  * Environment parsing, validated once at boot.
  *
@@ -88,9 +91,9 @@ export interface Env {
   /**
    * A Plex Media Server, for the Apple TV screen's Plex tab.
    *
-   * The token never reaches the panel. It is also handed to whichever player
-   * is told to play something, because that is how Plex works: the player
-   * fetches the media from the server itself, with the token it was given.
+   * The token never reaches the panel, nor any player: a player told to play
+   * something is given a transient token from the server instead (see
+   * plex/client.ts), and fetches the media from the server itself with it.
    * So the URL has to be one the PLAYERS can reach — a LAN address, not a
    * Docker service name.
    */
@@ -244,6 +247,13 @@ export function loadEnv(): Env {
     log.warn(
       'PANEL_TOKEN is empty — the panel API is UNAUTHENTICATED. Acceptable for ' +
         'bench testing on a trusted LAN; set a token before mounting this on a wall.',
+    );
+  } else if (env.panelToken.length < MIN_TOKEN_LENGTH) {
+    // Nothing rate-limits a wrong token: the comparison is constant-time, but
+    // a short shared secret can simply be enumerated from anywhere on the LAN.
+    log.warn(
+      `PANEL_TOKEN is only ${env.panelToken.length} characters. Anything on the LAN can guess a ` +
+        `short token; use at least ${MIN_TOKEN_LENGTH} (\`openssl rand -hex 32\` gives 64).`,
     );
   }
 

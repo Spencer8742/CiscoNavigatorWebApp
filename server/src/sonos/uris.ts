@@ -134,6 +134,8 @@ export function playStyleOf(uri: string | null, upnpClass = ''): PlayStyle {
 export class UriRegistry {
   /** key → playable. Insertion-ordered, which is what makes eviction FIFO. */
   readonly #items = new Map<string, Playable>();
+  /** Whoever wants to hear that a speaker refused something from here. */
+  readonly #refusalListeners = new Set<(playable: Playable) => void>();
 
   /**
    * Register something playable and return the key the panel should use.
@@ -224,6 +226,32 @@ export class UriRegistry {
 
   get size(): number {
     return this.#items.size;
+  }
+
+  /**
+   * Be told when a speaker refuses one of these outright (UPnP 800).
+   *
+   * The registry is the one thing both ends share: whoever BUILT a playable
+   * (Spotify search, which bakes the household's account into every URI) and
+   * whoever PLAYED it (the commands). A refusal is the builder's problem —
+   * usually an account that has changed since it was learned — so it is
+   * passed back through here rather than the commands growing a dependency
+   * on every source of playables.
+   */
+  onRefusal(listener: (playable: Playable) => void): void {
+    this.#refusalListeners.add(listener);
+  }
+
+  /** A speaker refused this outright. See `onRefusal`. */
+  noteRefusal(playable: Playable): void {
+    for (const listener of this.#refusalListeners) {
+      try {
+        listener(playable);
+      } catch {
+        // A listener's problem is not the command's: the refusal is still
+        // reported to the panel either way.
+      }
+    }
   }
 }
 

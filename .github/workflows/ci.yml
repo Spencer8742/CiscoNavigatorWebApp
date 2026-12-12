@@ -3,6 +3,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # Release tags are published from here, after the checks below pass.
+    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -11,9 +13,12 @@ permissions:
   contents: read
 
 concurrency:
-  # A newer push supersedes an in-flight run on the same ref.
+  # A newer push supersedes an in-flight run on a pull request. On main and on
+  # tags runs queue instead: this workflow now publishes the image, and
+  # cancelling one halfway through a push to the registry, or letting an older
+  # run finish after a newer one, could leave `latest` on the wrong commit.
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   check:
@@ -35,6 +40,12 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # The panel's Chromium 102 floor, in the source: ESLint for Web APIs
+      # and Stylelint for CSS. ES built-ins are held by panel/tsconfig.json's
+      # `lib`, which the typecheck above already enforces.
+      - name: Lint
+        run: npm run lint
+
       # Integration tests: a real backend process against a mock Home
       # Assistant speaking the real protocol. This is the job that matters —
       # the compressed-diff handling is where a silent regression would
@@ -46,6 +57,11 @@ jobs:
         run: npm run build
         env:
           APP_VERSION: ci-${{ github.sha }}
+
+      # The same floor, checked against the bundle that actually ships, with
+      # MDN's compatibility data — ESLint's compat data misses newer Web APIs.
+      - name: Browser API floor
+        run: npm run check:browser-apis
 
       # A self-imposed budget, NOT a device limit -- worth being exact about,
       # because the previous comment here claimed otherwise and the number
@@ -238,3 +254,15 @@ jobs:
         with:
           name: echo-panel-debug-apk
           path: android/echo-panel/app/build/outputs/apk/debug/app-debug.apk
+
+  # Publishing is a job of this workflow, not a workflow of its own, so that an
+  # image is only ever pushed after the checks it depends on have passed. The
+  # Android wrapper is not a dependency: it does not go into the image.
+  publish:
+    name: Publish image
+    needs: [check, docker]
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/publish.yml

@@ -23,6 +23,8 @@ const ran = [];
 const offered = [];
 /** Monitor commands the server finished, and when. */
 const finished = [];
+/** Server-side sockets a `freeze` command stopped reading, to free afterwards. */
+const frozen = [];
 
 /*
  * ssh2's ed25519 generator occasionally (about 1 in 250) writes a key its own
@@ -66,6 +68,16 @@ async function listen(port, key) {
           }
           if (info.command === 'forever') {
             stream.write('tick\n');
+            return;
+          }
+          if (info.command === 'freeze') {
+            // A Mac that rebooted mid-film: one report, then the far end
+            // stops reading — keepalives included — and never says goodbye.
+            stream.write('tick\n');
+            setTimeout(() => {
+              client._sock.pause();
+              frozen.push(client._sock);
+            }, 20);
             return;
           }
           if (info.command.includes('m1ddc')) {
@@ -182,6 +194,56 @@ test('a stream that never ends stops when it is aborted', async () => {
   }, abort.signal);
   assert.equal(await done, null);
   assert.deepEqual(lines, ['tick']);
+});
+
+test('a stream whose connection goes silent ends, and says so', async () => {
+  // No close ever arrives from a host that vanished, so without keepalives
+  // this waited for ever — and IINA's status froze with it.
+  const runner = new SshRunner(join(dir, 'known-freeze.json'), { keepaliveMs: 200 });
+  const lines = [];
+  try {
+    const started = Date.now();
+    const result = await runner.stream(target(), 'freeze', (line) => lines.push(line), new AbortController().signal);
+    assert.match(result, /mac_studio: connection lost/);
+    assert.deepEqual(lines, ['tick']);
+    assert.ok(Date.now() - started < 5000, 'noticed within a few keepalives');
+  } finally {
+    for (const socket of frozen.splice(0)) socket.destroy();
+  }
+});
+
+test('a known-hosts file that cannot be read is refused, not treated as empty', async () => {
+  // A file truncated by a crash mid-write used to read as "nothing pinned",
+  // so the next connection trusted whatever answered and overwrote the lot.
+  const known = join(dir, 'known-broken.json');
+  await writeFile(known, '{"127.0.0.1:1": "SHA256:abc');
+  const runner = new SshRunner(known);
+  offered.length = 0;
+  const result = await runner.run(target(), 'true');
+  assert.match(result, /mac_studio: its pinned host keys could not be read/);
+  assert.equal(offered.length, 0, 'no password goes anywhere while the pins are unreadable');
+  assert.equal(await readFile(known, 'utf8'), '{"127.0.0.1:1": "SHA256:abc', 'and the file is left for a person to fix');
+});
+
+test('first connections to two hosts at once keep both pins', async () => {
+  // Each used to read the file, add its own pin and write it back, so the
+  // second write dropped the first host's pin.
+  const port = PORT + 5;
+  const second = await listen(port, makeHostKey());
+  try {
+    const known = join(dir, 'known-race.json');
+    const runner = new SshRunner(known);
+    const results = await Promise.all([
+      runner.run(target(), 'true'),
+      runner.run({ ...target(), host: `127.0.0.1:${port}` }, 'true'),
+      new SshRunner(known).run({ ...target(), id: 'other' }, 'true'),
+    ]);
+    assert.deepEqual(results, [null, null, null]);
+    const pinned = JSON.parse(await readFile(known, 'utf8'));
+    assert.deepEqual(Object.keys(pinned).sort(), [`127.0.0.1:${PORT}`, `127.0.0.1:${port}`]);
+  } finally {
+    await new Promise((resolve) => second.close(resolve));
+  }
 });
 
 /*

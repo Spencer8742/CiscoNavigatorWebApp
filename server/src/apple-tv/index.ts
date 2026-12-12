@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import type { ServerResponse } from 'node:http';
 import { logger } from '~/lib/log.ts';
+import { Backoff } from '@shared/backoff.ts';
 import type { AppleTvConfig } from '@shared/config.ts';
 import type { AppleTvCommand, AppleTvState, AppleTvSwipe } from '@shared/protocol.ts';
 
@@ -19,6 +20,25 @@ const log = logger('apple-tv');
  */
 const DEVICE_TIMEOUT = 40_000;
 const SETUP_TIMEOUT = 20_000;
+
+/**
+ * Restarting a bridge that died.
+ *
+ * It used to be a flat three seconds, for ever. A bridge that dies on start
+ * — pyatv missing from the image, a Python that cannot import it, a storage
+ * file it cannot read — then started, printed the same traceback and died
+ * again every three seconds for as long as the container ran, burying
+ * everything else in the log. Backing off turns that into a handful of tries
+ * and then one every few minutes, which still picks up a fix without anyone
+ * restarting the container.
+ */
+const RESTART_BASE_MS = 1000;
+const RESTART_MAX_MS = 5 * 60_000;
+/**
+ * A bridge that stayed up this long was healthy: its next exit is news, not
+ * the latest in a crash loop, so it starts the backoff from the beginning.
+ */
+const STABLE_MS = 60_000;
 
 interface BridgeReply { t: 'response'; id: number; ok: boolean; error?: string }
 interface BridgeState { t: 'state'; state: AppleTvState }
@@ -47,6 +67,9 @@ export class AppleTvBridge {
   #pending = new Map<number, { resolve: (error: string | null) => void; timer: ReturnType<typeof setTimeout> }>();
   #sequence = 0;
   #restart: ReturnType<typeof setTimeout> | undefined;
+  readonly #backoff = new Backoff({ baseMs: RESTART_BASE_MS, maxMs: RESTART_MAX_MS });
+  /** When the running bridge was spawned; see STABLE_MS. */
+  #startedAt = 0;
   #stopping = false;
 
   constructor(storageFile: string, onState: (states: AppleTvState[]) => void) {
@@ -146,37 +169,92 @@ export class AppleTvBridge {
   }
 
   #ensureProcess(): void {
-    if (this.#process || this.#stopping) return;
+    // Not while a restart is pending: that timer is the backoff, and a button
+    // press spawning a fresh bridge behind its back would defeat it.
+    if (this.#process || this.#stopping || this.#restart) return;
     const script = fileURLToPath(new URL('./apple-tv-bridge.py', import.meta.url));
     const child = spawn(process.env['PYTHON'] || 'python3', [script, this.#storageFile], {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.#process = child;
+    this.#startedAt = Date.now();
+
+    // A bridge that is in a crash loop has already had its traceback logged
+    // once, in full, at warn. The repeats go to debug, and the exit line
+    // below carries the last thing it said — usually the exception — so the
+    // log still names the problem on every attempt without the whole stack.
+    // Only while the restart is young, though: one that comes up and stays
+    // up is a working bridge again, and what it reports is worth reading.
+    const startedAt = this.#startedAt;
+    const restarted = this.#backoff.attempt > 0;
+    let lastLine = '';
     child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (chunk: string) => log.warn(chunk.trim()));
-    createInterface({ input: child.stdout }).on('line', (line) => this.#handleLine(line));
-    child.on('error', (error) => log.warn('Could not start Apple TV bridge:', error));
-    child.on('exit', (code) => {
-      if (this.#process !== child) return;
-      this.#process = null;
-      for (const pending of this.#pending.values()) {
-        clearTimeout(pending.timer);
-        pending.resolve('Apple TV bridge stopped');
-      }
-      this.#pending.clear();
-      if (!this.#stopping && this.#devices.length > 0) {
-        log.warn(`Apple TV bridge exited (${code ?? 'signal'}); restarting`);
-        this.#restart = setTimeout(() => {
-          this.#ensureProcess();
-          void this.#request({ t: 'configure', devices: this.#devices }, SETUP_TIMEOUT);
-        }, 3000);
-      }
+    createInterface({ input: child.stderr }).on('line', (line) => {
+      const text = line.trim();
+      if (!text) return;
+      lastLine = text;
+      if (restarted && Date.now() - startedAt < STABLE_MS) log.debug(text);
+      else log.warn(text);
     });
+    createInterface({ input: child.stdout }).on('line', (line) => this.#handleLine(line));
+
+    const lost = (why: string): void => this.#lost(child, why, lastLine);
+    // Writing a request to a bridge that has just died fails with EPIPE, and
+    // that arrives as an 'error' on stdin, not on the child. Without a
+    // listener it is an unhandled 'error' event — only the process-wide
+    // handler stood between it and the whole server.
+    child.stdin.on('error', (error) => lost(`stopped reading requests (${error.message})`));
+    // A python3 that is not there (ENOENT) emits 'error' and 'close' but
+    // never 'exit', so any of the three has to count as the end of it.
+    child.on('error', (error) => lost(`failed: ${error.message}`));
+    child.on('exit', (code, signal) => lost(`exited (${code ?? signal ?? 'unknown'})`));
+    child.on('close', (code, signal) => lost(`closed (${code ?? signal ?? 'unknown'})`));
+  }
+
+  /**
+   * The bridge is gone, or no use any more. Idempotent: the same child can
+   * report its end three ways, and only the first counts. A child that was
+   * stopped on purpose is no longer `#process`, so it is ignored here too.
+   */
+  #lost(child: ChildProcessWithoutNullStreams, why: string, lastLine: string): void {
+    if (this.#process !== child) return;
+    this.#process = null;
+    // Still running but unusable (its stdin broke): make sure it goes.
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM');
+    this.#failPending('Apple TV bridge stopped');
+    if (this.#stopping || this.#devices.length === 0) return;
+
+    const uptime = Date.now() - this.#startedAt;
+    if (uptime >= STABLE_MS) this.#backoff.reset();
+    const delay = this.#backoff.next();
+    log.warn(
+      `Apple TV bridge ${why} after ${(uptime / 1000).toFixed(1)}s` +
+        `${lastLine ? `: ${lastLine}` : ''}; restarting in ${(delay / 1000).toFixed(1)}s`,
+    );
+    this.#restart = setTimeout(() => {
+      this.#restart = undefined;
+      if (this.#stopping || this.#devices.length === 0) return;
+      this.#ensureProcess();
+      void this.#request({ t: 'configure', devices: this.#devices }, SETUP_TIMEOUT);
+    }, delay);
+    // A restart pending is no reason to keep the process alive on shutdown.
+    this.#restart.unref();
+  }
+
+  #failPending(reason: string): void {
+    for (const pending of this.#pending.values()) {
+      clearTimeout(pending.timer);
+      pending.resolve(reason);
+    }
+    this.#pending.clear();
   }
 
   #stopProcess(): void {
     const child = this.#process;
     this.#process = null;
+    clearTimeout(this.#restart);
+    this.#restart = undefined;
+    this.#failPending('Apple TV bridge stopped');
     child?.kill('SIGTERM');
   }
 
@@ -225,7 +303,16 @@ export class AppleTvBridge {
   #request(payload: Record<string, unknown>, timeout = DEVICE_TIMEOUT): Promise<string | null> {
     this.#ensureProcess();
     const child = this.#process;
-    if (!child) return Promise.resolve('Apple TV bridge is unavailable');
+    // Fail at once while the bridge is down. Queueing for a bridge that is
+    // not there only turns "it is restarting" into forty seconds of nothing
+    // followed by "did not respond".
+    if (!child) {
+      return Promise.resolve(
+        this.#restart
+          ? 'The Apple TV bridge stopped and is restarting. Try again in a moment.'
+          : 'Apple TV bridge is unavailable',
+      );
+    }
     const id = ++this.#sequence;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {

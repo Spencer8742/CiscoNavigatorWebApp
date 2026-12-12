@@ -1,4 +1,5 @@
 import { logger } from '~/lib/log.ts';
+import { fetchText, jsonOf, type FetchedText } from '~/lib/fetch.ts';
 import type { Env } from '~/env.ts';
 import type { ImmichSource } from '@shared/config.ts';
 import type { PhotoRef } from '@shared/protocol.ts';
@@ -136,26 +137,28 @@ export class ImmichClient {
   async #request<T>(path: string, init?: RequestInit): Promise<T | null> {
     if (!this.#env.enabled) return null;
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-
     try {
-      const res = await fetch(this.#env.url + path, {
-        ...init,
-        signal: controller.signal,
-        headers: {
-          // Immich authenticates API keys with this header, not a bearer
-          // token. The key never leaves this process.
-          'x-api-key': this.#env.apiKey,
-          accept: 'application/json',
-          ...(init?.body ? { 'content-type': 'application/json' } : {}),
-          ...init?.headers,
+      // The deadline covers the body too (see ~/lib/fetch.ts): a search that
+      // stalls halfway through a thousand assets is a failure, not a wait.
+      const res = await fetchText(
+        this.#env.url + path,
+        {
+          ...init,
+          headers: {
+            // Immich authenticates API keys with this header, not a bearer
+            // token. The key never leaves this process.
+            'x-api-key': this.#env.apiKey,
+            accept: 'application/json',
+            ...(init?.body ? { 'content-type': 'application/json' } : {}),
+            ...init?.headers,
+          },
         },
-      });
+        REQUEST_TIMEOUT_MS,
+      );
 
       if (!res.ok) {
         this.#reachable = res.status < 500;
-        this.#lastError = await describeFailure(res, path);
+        this.#lastError = describeFailure(res, path);
         // Every one of these used to be silent below `error` level, which
         // made a misconfigured Immich look exactly like an empty library.
         log[res.status === 401 || res.status === 403 ? 'error' : 'warn'](
@@ -164,9 +167,12 @@ export class ImmichClient {
         return null;
       }
 
+      // Parsed here rather than with jsonOf: a 200 that is not JSON is a
+      // broken upstream, and is reported as one by the catch below.
+      const body = JSON.parse(res.text) as T;
       this.#reachable = true;
       this.#lastError = null;
-      return (await res.json()) as T;
+      return body;
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       this.#reachable = false;
@@ -179,8 +185,6 @@ export class ImmichClient {
       // setup, and it produced no output at all.
       log.warn(`Immich: ${this.#lastError.message}`);
       return null;
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -312,15 +316,14 @@ export class ImmichClient {
  * and printing the status code alone, which is what this used to do, threw
  * away the answer and kept the symptom.
  */
-async function describeFailure(res: Response, path: string): Promise<ImmichFailure> {
+function describeFailure(res: FetchedText, path: string): ImmichFailure {
   let detail = '';
-  try {
-    const body = (await res.json()) as ImmichError;
+  // Not JSON — a reverse proxy's HTML error page, most likely — reads as
+  // null. The status code still tells us something, so carry on with it.
+  const body = jsonOf<ImmichError>(res);
+  if (body && typeof body === 'object') {
     const raw = Array.isArray(body.message) ? body.message.join('; ') : body.message;
     if (raw) detail = raw;
-  } catch {
-    // Not JSON — a reverse proxy's HTML error page, most likely. The status
-    // code still tells us something, so carry on with it.
   }
 
   const suffix = detail ? ` — ${detail}` : '';

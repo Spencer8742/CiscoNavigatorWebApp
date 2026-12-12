@@ -86,8 +86,11 @@ const HANDOVER_MS = 400;
  * Injectable for one reason: it lets the test suite put a mock device on a
  * plain TCP socket. TLS to a Cast device verifies nothing (see below), so
  * substituting it removes no coverage worth having.
+ *
+ * `timeoutMs` is how long it has. A transport must give up, and destroy what
+ * it opened, once that is spent: see `#open` for why the caller cannot.
  */
-export type CastTransport = (host: string, port: number) => Promise<Duplex>;
+export type CastTransport = (host: string, port: number, timeoutMs: number) => Promise<Duplex>;
 
 /**
  * The real transport.
@@ -104,14 +107,29 @@ export type CastTransport = (host: string, port: number) => Promise<Duplex>;
  * URL being typed into any other casting tool, on a LAN where the Hub itself
  * is discovered by unauthenticated mDNS. It is not a reason to skip a token;
  * a token still stops every device that is not on the path.
+ *
+ * The deadline is on the socket itself. A host that accepts TCP and never
+ * finishes the handshake would otherwise leave this socket pending for good
+ * — the caller stops waiting, but only a socket that eventually connects is
+ * ever closed, so each sweep left one more behind.
  */
-export const tlsTransport: CastTransport = (host, port) =>
+export const tlsTransport: CastTransport = (host, port, timeoutMs) =>
   new Promise((resolve, reject) => {
     const socket = tlsConnect({ host, port, rejectUnauthorized: false }, () => {
-      socket.removeListener('error', reject);
+      clearTimeout(timer);
+      socket.removeListener('error', fail);
       resolve(socket);
     });
-    socket.once('error', reject);
+    const fail = (err: Error): void => {
+      clearTimeout(timer);
+      socket.destroy();
+      reject(err);
+    };
+    const timer = setTimeout(
+      () => fail(new Error(`no TLS handshake from ${host} in ${timeoutMs}ms`)),
+      timeoutMs,
+    );
+    socket.once('error', fail);
   });
 
 export interface CastDeviceOptions {
@@ -226,7 +244,9 @@ export class CastDevice {
    * checking any display again.
    */
   async #open(deadline: number): Promise<void> {
-    const attempt = this.#transport(this.host, this.port);
+    // The transport bounds itself (and so destroys what it opened); the race
+    // below is a backstop for one that does not.
+    const attempt = this.#transport(this.host, this.port, Math.max(0, deadline - Date.now()));
     let abandoned = false;
     // A socket that arrives after we have given up must still be closed.
     attempt.then((s) => abandoned && s.destroy()).catch(() => undefined);

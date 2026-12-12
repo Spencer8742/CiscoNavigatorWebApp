@@ -106,14 +106,32 @@ const PING_TIMEOUT_MS = 10_000;
  */
 const AUTH_FAILURE_RETRY_MS = 300_000;
 
+export interface HaClientOptions {
+  /** Overridable for tests: how long to wait after Home Assistant rejects the token. */
+  authRetryMs?: number;
+}
+
 export class HaClient {
   readonly #env: Env['ha'];
   readonly #events: HaClientEvents;
   readonly #backoff = new Backoff({ baseMs: 500, maxMs: 30_000 });
+  readonly #authRetryMs: number;
 
   #ws: WebSocket | null = null;
   #state: HaLinkState = 'disconnected';
   #closed = false;
+  /**
+   * Home Assistant rejected the token, and has not accepted one since.
+   *
+   * The socket's 'close' arrives after `auth_invalid`, and it is the close
+   * handler that schedules the next attempt. Without this it scheduled it on
+   * the ordinary backoff curve — which `auth_ok` never resets, because it
+   * never comes — and a revoked token was retried every 15 to 30 seconds,
+   * forever. Home Assistant counts every one of those as a failed login, and
+   * with `ip_ban_enabled` it bans the address: the whole backend, locked out
+   * by its own retries. Cleared by the next `auth_ok`.
+   */
+  #authRejected = false;
 
   /** HA requires ids to be monotonically increasing per connection. */
   #seq = 0;
@@ -127,9 +145,10 @@ export class HaClient {
 
   #lastMessageAt: number | null = null;
 
-  constructor(env: Env['ha'], events: HaClientEvents) {
+  constructor(env: Env['ha'], events: HaClientEvents, options: HaClientOptions = {}) {
     this.#env = env;
     this.#events = events;
+    this.#authRetryMs = options.authRetryMs ?? AUTH_FAILURE_RETRY_MS;
   }
 
   get state(): HaLinkState {
@@ -146,6 +165,7 @@ export class HaClient {
       return;
     }
     this.#closed = false;
+    this.#authRejected = false;
     this.#open();
   }
 
@@ -215,10 +235,15 @@ export class HaClient {
       this.#clearTimers();
       this.#failPending(new Error('connection closed'));
       this.#setState(this.#closed ? 'disconnected' : 'connecting');
-      if (!this.#closed) {
-        log.warn(`Connection closed (code ${code}) — reconnecting`);
-        this.#scheduleReconnect();
+      if (this.#closed) return;
+      if (this.#authRejected) {
+        // Already explained, loudly, when the token was refused. The next
+        // try waits the long delay, not the reconnect curve.
+        this.#scheduleReconnect(this.#authRetryMs);
+        return;
       }
+      log.warn(`Connection closed (code ${code}) — reconnecting`);
+      this.#scheduleReconnect();
     });
 
     ws.on('error', (err) => {
@@ -270,11 +295,15 @@ export class HaClient {
         const detail = 'message' in msg && msg.message ? msg.message : 'no reason given';
         log.error(
           `Home Assistant rejected the access token (${detail}). ` +
-            'Check HA_TOKEN. Retrying in 5 minutes — a bad token will not fix ' +
-            'itself, and retrying faster would only bury this message.',
+            `Check HA_TOKEN. Retrying in ${describeDelay(this.#authRetryMs)} — a bad token ` +
+            'will not fix itself, and retrying faster would only bury this message ' +
+            '(and can get this backend IP-banned by Home Assistant).',
         );
+        // Recorded BEFORE closing, so the close handler keeps this delay
+        // rather than replacing it with the backoff curve.
+        this.#authRejected = true;
         this.#ws?.close();
-        this.#scheduleReconnect(AUTH_FAILURE_RETRY_MS);
+        this.#scheduleReconnect(this.#authRetryMs);
         break;
       }
 
@@ -343,6 +372,8 @@ export class HaClient {
     this.#send({ id: this.#subscriptionId, type: 'subscribe_entities' });
 
     this.#setState('connected');
+    // The token works again: a later drop goes back to the ordinary curve.
+    this.#authRejected = false;
     this.#backoff.reset();
     this.#startPing();
   }
@@ -962,4 +993,14 @@ function stringOf(value: unknown): string | null {
 
 function numberOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+/** `300000` → `5 minutes`, for a log line somebody has to act on. */
+function describeDelay(ms: number): string {
+  if (ms >= 60_000) {
+    const minutes = Math.round(ms / 60_000);
+    return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+  }
+  const seconds = Math.max(1, Math.round(ms / 1000));
+  return `${seconds} second${seconds === 1 ? '' : 's'}`;
 }

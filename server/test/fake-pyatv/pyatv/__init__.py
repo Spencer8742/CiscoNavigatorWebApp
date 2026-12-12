@@ -238,6 +238,8 @@ class Pairing:
 
     async def begin(self):
         note("pair-begin", protocol=self.protocol.name)
+        # "hang" is a set that shows no PIN and never says why.
+        await misbehave(control().get("pairBegin", "ok"), "pair-begin")
 
     def pin(self, value):
         self._pin = value
@@ -279,7 +281,13 @@ async def connect(config, loop, storage=None, protocol=None, session=None):
     tunnel = getattr(settings.protocols.airplay, "mrp_tunnel", None) if settings else None
     device_id = getattr(settings.info, "device_id", None) if settings else None
     model = getattr(settings.info, "model", None) if settings else None
-    note("connect", tunnel=getattr(tunnel, "value", None), deviceId=device_id, model=model)
+    note(
+        "connect",
+        host=config.address,
+        tunnel=getattr(tunnel, "value", None),
+        deviceId=device_id,
+        model=model,
+    )
     # A device that only answers a client whose device id is a valid unicast
     # address, which is what the identity hunt is looking for.
     if control().get("needsUnicastId") and str(device_id or "").lower().startswith("ff:"):
@@ -302,8 +310,13 @@ async def connect(config, loop, storage=None, protocol=None, session=None):
     # so that handler never runs and the session is orphaned.
     owned = session is None
     session = session or aiohttp.ClientSession()
+    # `hosts` gives one address its own behaviour, so a test can have one
+    # Apple TV that never answers beside one that is healthy.
+    mode = control().get("hosts", {}).get(config.address, {}).get(
+        "connect", control().get("connect", "ok")
+    )
     try:
-        await misbehave(control().get("connect", "ok"), "connect")
+        await misbehave(mode, "connect")
     except Exception:
         if owned:
             await session.close()

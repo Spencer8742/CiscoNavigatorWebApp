@@ -1,7 +1,8 @@
 import { test, before, after, describe } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { createServer } from 'node:net';
+import { createServer, connect } from 'node:net';
+import { createServer as createHttpServer } from 'node:http';
 import { WebSocket } from 'ws';
 import { fileURLToPath, URL } from 'node:url';
 import { MockSonos, defaultZones } from './mock-sonos.mjs';
@@ -11,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   decodeEntities,
+  escapeXml,
   parseXml,
   textOf,
   findAll,
@@ -25,6 +27,10 @@ import {
   SpotifySearch,
   spotifyAccountsIn,
   UriRegistry,
+  artUrl,
+  SonosClient,
+  SonosStore,
+  SonosEvents,
 } from '../dist/testkit.js';
 
 /**
@@ -205,6 +211,63 @@ describe('reading track metadata', () => {
     assert.equal(parseTrackMetadata(''), null);
     assert.equal(parseTrackMetadata('NOT_IMPLEMENTED'), null);
     assert.equal(parseTrackMetadata(null), null);
+  });
+});
+
+/*
+ * Album art is a URL this backend fetches, and track metadata is not the
+ * speaker's own word: anything on the LAN can hand a speaker a track with an
+ * `albumArtURI` of its choosing. These are the shapes real households send,
+ * and the ones nothing should.
+ */
+describe('album art addresses', () => {
+  const SPEAKER = '192.168.1.51:1400';
+
+  test('a path on the speaker resolves to the speaker', () => {
+    assert.equal(
+      artUrl('/getaa?s=1&u=x-file-cifs%3a%2f%2fnas%2fmusic', SPEAKER),
+      'http://192.168.1.51:1400/getaa?s=1&u=x-file-cifs%3a%2f%2fnas%2fmusic',
+    );
+    // SONOS_HOST written by hand, without the port.
+    assert.equal(artUrl('/getaa?u=spotify', '192.168.1.51'), 'http://192.168.1.51:1400/getaa?u=spotify');
+  });
+
+  test('the speaker itself, spelled out, and music-service CDNs are kept', () => {
+    assert.equal(artUrl('http://192.168.1.51:1400/getaa?u=x', SPEAKER), 'http://192.168.1.51:1400/getaa?u=x');
+    assert.equal(artUrl('https://i.scdn.co/image/ab67616d0000b273', SPEAKER), 'https://i.scdn.co/image/ab67616d0000b273');
+    assert.equal(
+      artUrl('https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg', SPEAKER),
+      'https://is1-ssl.mzstatic.com/image/thumb/Music/600x600bb.jpg',
+    );
+  });
+
+  test('plain HTTP to a public name is asked for over HTTPS instead', () => {
+    // TuneIn still writes its station logos like this.
+    assert.equal(
+      artUrl('http://cdn-profiles.tunein.com/s44491/images/logoq.jpg', SPEAKER),
+      'https://cdn-profiles.tunein.com/s44491/images/logoq.jpg',
+    );
+  });
+
+  test('anything else on the LAN is refused, however it is spelled', () => {
+    for (const uri of [
+      'http://192.168.1.1/cgi-bin/reboot',
+      'http://192.168.1.51:8080/admin', // the speaker's address, not its port
+      'http://192.168.1.52:1400/getaa?u=x', // a different address on the speaker port
+      'https://10.0.0.2/x.jpg',
+      'http://3232235777/', // 192.168.1.1, as one number
+      'http://0xc0a80101/',
+      'http://[fe80::1]:1400/getaa',
+      'http://homeassistant:8123/api/states',
+      'https://nas.local/photo.jpg',
+      'https://router.lan/',
+      'http://user:pass@cdn.example.com/x.jpg',
+      'file:///etc/passwd',
+      'ftp://cdn.example.com/x.jpg',
+    ]) {
+      assert.equal(artUrl(uri, SPEAKER), null, uri);
+    }
+    assert.equal(artUrl(null, SPEAKER), null);
   });
 });
 
@@ -2343,7 +2406,9 @@ describe('opening Spotify search results', () => {
 
   test('falls back to the embed page when the Web API will not list a playlist', async () => {
     const spotify = make();
-    routes.push([/\/v1\/playlists\//, Response.json({ error: { message: 'Forbidden' } }, { status: 403 })]);
+    // A fresh Response per request, as fetch gives: this route is asked twice,
+    // and a body can only be read once.
+    routes.push([/\/v1\/playlists\//, () => Response.json({ error: { message: 'Forbidden' } }, { status: 403 })]);
     routes.push([/open\.spotify\.com\/embed\/playlist\/pl2$/, () => new Response(embedPage(100))]);
     const playlist = sonosUri('spotify:playlist:pl2', 'Yacht Rock', 'playlist', account).uri;
 
@@ -2749,5 +2814,347 @@ describe('durable service connections', () => {
     assert.equal(stored.tokens['240'].token, 'tok-abc');
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     panel.close();
+  });
+});
+
+/* ── Lifecycle, directly ──────────────────────────────────────────────────
+
+   The client, the store and the subscriptions on their own, for what is about
+   timing and order rather than the wire: speakers that all move address at
+   once, a regroup that lands while a refresh is running, a subscription that
+   comes back after shutdown began. */
+
+describe('when every speaker moves address at once', () => {
+  test('goes back to SONOS_HOST rather than walking the old addresses for ever', async () => {
+    /*
+     * SONOS_HOST as people actually set it after a surprise: a DHCP
+     * reservation or a name. Modelled as a relay that always leads to
+     * whichever household is current — every address the TOPOLOGY gave out
+     * is a direct one, and goes stale.
+     */
+    let target = null;
+    let refusing = false;
+    const relayed = new Set();
+    const relay = createServer((socket) => {
+      if (refusing || target === null) {
+        socket.destroy();
+        return;
+      }
+      const upstream = connect(target, '127.0.0.1');
+      relayed.add(socket);
+      socket.on('close', () => relayed.delete(socket));
+      socket.pipe(upstream).pipe(socket);
+      upstream.on('error', () => socket.destroy());
+      socket.on('error', () => upstream.destroy());
+    });
+    await new Promise((resolve) => relay.listen(0, '127.0.0.1', resolve));
+    const portOf = (address) => Number(address.split(':').pop());
+
+    const old = new MockSonos();
+    await old.start();
+    target = portOf(old.address('RINCON_KITCHEN'));
+    const moved = new MockSonos();
+
+    const client = new SonosClient(
+      { host: `127.0.0.1:${relay.address().port}`, discovery: false, callbackHost: '', enabled: true },
+      { onStateChange() {} },
+    );
+    try {
+      client.start();
+      assert.equal(await client.refresh(), true);
+
+      // The seed misses one refresh. Another member answers, and the list of
+      // addresses is rebuilt from its topology — which does not name the seed.
+      refusing = true;
+      for (const socket of relayed) socket.destroy(); // no kept-alive way through
+      assert.equal(await client.refresh(), true);
+
+      // A power cut: every speaker comes back at a new address.
+      await old.stop();
+      await moved.start();
+      target = portOf(moved.address('RINCON_KITCHEN'));
+      refusing = false;
+
+      assert.equal(await client.refresh(), true, 'found again through SONOS_HOST');
+      assert.equal(client.state, 'connected');
+      assert.equal(client.lastError, null);
+      assert.ok(client.household.hosts.includes(moved.address('RINCON_LIVING')), 'and learned the new addresses');
+    } finally {
+      client.stop();
+      await moved.stop();
+      for (const socket of relayed) socket.destroy();
+      await new Promise((resolve) => relay.close(resolve));
+    }
+  });
+});
+
+describe('a regroup during a refresh', () => {
+  test('is reconciled once the refresh lets go, not dropped', async () => {
+    const zone = (uuid, coordinator) => ({ uuid, name: uuid, host: `${uuid}:1400`, coordinator, group: [coordinator], kind: 'player' });
+    let release;
+    const reads = new Promise((resolve) => {
+      release = resolve;
+    });
+    const client = {
+      enabled: true,
+      household: { zones: new Map([['A', zone('A', 'A')], ['B', zone('B', 'A')]]), hosts: [] },
+      refresh: async () => true,
+      // B leaves A's group, as the topology event says.
+      adoptTopology() {
+        this.household = { zones: new Map([['A', zone('A', 'A')], ['B', zone('B', 'B')]]), hosts: [] };
+        return true;
+      },
+      // Every read waits until the test lets the refresh finish.
+      call: async () => {
+        await reads;
+        throw new Error('no speaker here');
+      },
+    };
+    /** Each sync, as the coordinators it was given: who gets an AVTransport subscription. */
+    const synced = [];
+    const events = {
+      healthy: true,
+      sync: async (zones) => {
+        synced.push(zones.filter((z) => z.coordinator === z.uuid).map((z) => z.uuid).join(','));
+      },
+    };
+    const store = new SonosStore({
+      client,
+      events,
+      art: { register: () => null },
+      listeners: { onChange() {}, onUpdatesChange() {} },
+      hasPanels: () => false,
+    });
+
+    try {
+      const refreshing = store.refresh();
+      await waitFor(() => synced.length === 1, 'the refresh to subscribe');
+      assert.equal(synced[0], 'A');
+
+      // While the refresh is still reading, B becomes its own coordinator.
+      await store.applyEvent({
+        service: 'ZoneGroupTopology',
+        uuid: 'A',
+        properties: new Map([['ZoneGroupState', '<ZoneGroupState/>']]),
+      });
+      // Past the 600 ms debounce: the reconcile has come and found the store busy.
+      await sleep(900);
+      assert.equal(synced.length, 1, 'nothing re-shapes subscriptions under a running refresh');
+
+      release();
+      await refreshing;
+      await waitFor(() => synced.length === 2, 'the reconcile that waited for the refresh');
+      assert.equal(synced[1], 'A,B', 'B now gets a transport subscription of its own');
+    } finally {
+      store.dispose();
+    }
+  });
+});
+
+/**
+ * A speaker's event endpoint and nothing else, over a raw socket like the
+ * real one, so a test can make it slow or silent at will. Records every
+ * request as `{ method, sid }`.
+ */
+async function eventSpeaker({ subscribeDelayMs = 0, answerUnsubscribe = true } = {}) {
+  const seen = [];
+  let minted = 0;
+  const sockets = new Set();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
+    socket.on('error', () => {});
+    let raw = '';
+    socket.on('data', (chunk) => {
+      raw += chunk;
+      if (!raw.includes('\r\n\r\n')) return;
+      const method = raw.split(' ')[0];
+      const sid = /^sid:\s*(.+)$/im.exec(raw)?.[1]?.trim() ?? null;
+      raw = '';
+      seen.push({ method, sid });
+      if (method === 'UNSUBSCRIBE') {
+        if (answerUnsubscribe) socket.end('HTTP/1.1 200 OK\r\n\r\n');
+        return; // otherwise: never a word
+      }
+      minted += 1;
+      const reply = `HTTP/1.1 200 OK\r\nSID: uuid:fake-${minted}\r\nTIMEOUT: Second-3600\r\n\r\n`;
+      setTimeout(() => socket.end(reply), subscribeDelayMs);
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return {
+    seen,
+    host: `127.0.0.1:${server.address().port}`,
+    close: () => {
+      for (const socket of sockets) socket.destroy();
+      return new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+
+function eventsFor(overrides = {}) {
+  return new SonosEvents({
+    onEvent() {},
+    onSilence() {},
+    callbackHost: '127.0.0.1',
+    port: 9,
+    ...overrides,
+  });
+}
+
+describe('stopping the subscriptions', () => {
+  test('finishes in bounded time when the speakers do not answer', async () => {
+    const speaker = await eventSpeaker({ answerUnsubscribe: false });
+    const events = eventsFor();
+    try {
+      await events.sync([{ uuid: 'A', host: speaker.host, coordinator: 'A' }], speaker.host);
+      assert.equal(events.subscriptionCount, 3);
+
+      // Shutdown awaits this inside Docker's ten seconds; a speaker that has
+      // gone quiet must not be able to spend them all.
+      const started = Date.now();
+      await events.stop();
+      const took = Date.now() - started;
+      assert.ok(took < 3500, `stop() took ${took} ms`);
+      assert.equal(speaker.seen.filter((r) => r.method === 'UNSUBSCRIBE').length, 3, 'it still tried');
+    } finally {
+      await speaker.close();
+    }
+  });
+
+  test('a subscription that comes back after stop began is cancelled, not kept', async () => {
+    const speaker = await eventSpeaker({ subscribeDelayMs: 300 });
+    const events = eventsFor();
+    try {
+      const syncing = events.sync([{ uuid: 'A', host: speaker.host, coordinator: 'A' }], speaker.host);
+      await waitFor(() => speaker.seen.length === 1, 'the first SUBSCRIBE to be out');
+      await events.stop();
+      await syncing;
+
+      // The speaker granted uuid:fake-1 after shutdown began. Left alone it
+      // would POST at a backend that no longer exists until it lapsed.
+      assert.deepEqual(speaker.seen, [
+        { method: 'SUBSCRIBE', sid: null },
+        { method: 'UNSUBSCRIBE', sid: 'uuid:fake-1' },
+      ]);
+      assert.equal(events.subscriptionCount, 0);
+    } finally {
+      await speaker.close();
+    }
+  });
+});
+
+describe('when events stop arriving later', () => {
+  /*
+   * The backend's address changed (a new lease, a container moved): the
+   * speakers go on POSTing to the old one, and renewals still succeed. From
+   * the inside that looks like a quiet house — so after a quiet spell one
+   * subscription is made afresh, and its silence counts.
+   */
+  test('notices, falls back to polling, and recovers when they return', async () => {
+    const sonos = new MockSonos();
+    await sonos.start();
+    let events;
+    const callback = createHttpServer((req, res) => events.handle(req, res));
+    await new Promise((resolve) => callback.listen(0, '127.0.0.1', resolve));
+    const silences = [];
+    events = new SonosEvents({
+      onEvent() {},
+      onSilence: (message) => silences.push(message),
+      callbackHost: '127.0.0.1',
+      port: callback.address().port,
+      firstEventGraceMs: 300,
+      quietProbeMs: 600,
+    });
+    const zones = sonos.zones
+      .filter((z) => !z.invisible)
+      .map((z) => ({ uuid: z.uuid, host: sonos.address(z.uuid), coordinator: z.coordinator }));
+
+    try {
+      await events.sync(zones, zones[0].host);
+      await waitFor(() => events.healthy, 'the first events');
+      await sleep(400);
+      assert.deepEqual(silences, [], 'nothing to report while events arrive');
+
+      sonos.swallowEvents = true;
+      await sleep(700);
+      await events.sync(zones, zones[0].host); // the store's next reconcile
+
+      const topology = sonos.subscriptions.filter((s) => s.service === 'ZoneGroupTopology' && s.method === 'SUBSCRIBE');
+      assert.equal(topology.length, 2, 'the topology subscription was made afresh to test the path');
+      await waitFor(() => !events.healthy, 'the silence to be noticed', 2000);
+      assert.equal(silences.length, 1);
+      assert.match(silences[0], /SONOS_CALLBACK_HOST/);
+
+      sonos.swallowEvents = false;
+      await sonos.set('RINCON_BEDROOM', { volume: 30 });
+      await waitFor(() => events.healthy, 'live again on the next event');
+    } finally {
+      await events.stop();
+      await sonos.stop();
+      await new Promise((resolve) => callback.close(resolve));
+    }
+  });
+});
+
+describe('Spotify linked again in the Sonos app', () => {
+  const realFetch = globalThis.fetch;
+
+  before(() => {
+    globalThis.fetch = async (url) => {
+      const href = String(url);
+      if (href.startsWith('https://accounts.spotify.com/')) return Response.json({ access_token: 'tok', expires_in: 3600 });
+      if (/\/v1\/search/.test(href)) {
+        return Response.json({ tracks: { items: [{ id: 'new', name: 'Song', uri: 'spotify:track:new', artists: [] }] } });
+      }
+      return Response.json({ error: { message: 'no route' } }, { status: 404 });
+    };
+  });
+
+  after(() => {
+    globalThis.fetch = realFetch;
+  });
+
+  test('a song the speaker refuses makes the account be learned again, past the old link', async () => {
+    // A favourited song, written by Sonos under the account as it was: sn=3.
+    const favourites =
+      '<DIDL-Lite><item id="FV:2/7" parentID="FV:2" restricted="false">' +
+      '<dc:title>Song</dc:title><res>x-sonos-spotify:spotify%3atrack%3aFAV?sid=9&amp;flags=8224&amp;sn=3</res>' +
+      '<r:resMD>&lt;DIDL-Lite&gt;&lt;item id="10032020spotify%3atrack%3aFAV" parentID="-1" restricted="true"&gt;' +
+      '&lt;desc id="cdudn"&gt;SA_RINCON2311_X_#Svc2311-0-Token&lt;/desc&gt;&lt;/item&gt;&lt;/DIDL-Lite&gt;</r:resMD></item></DIDL-Lite>';
+    let playing = '';
+    const client = {
+      household: { zones: new Map([['RINCON_A', { uuid: 'RINCON_A', host: 'a:1400' }]]) },
+      call: async (host, service, action, args) => {
+        if (action === 'Browse') {
+          return parseXml(`<r><Result>${escapeXml(args.ObjectID === 'FV:2' ? favourites : '')}</Result></r>`);
+        }
+        if (action === 'GetMediaInfo') return parseXml('<r><CurrentURI/></r>');
+        if (action === 'GetPositionInfo') return parseXml(`<r><TrackURI>${escapeXml(playing)}</TrackURI></r>`);
+        throw new Error(`unexpected ${action}`);
+      },
+    };
+    const uris = new UriRegistry();
+    const spotify = new SpotifySearch(
+      { clientId: 'id', clientSecret: 'secret', market: 'US', enabled: true },
+      client,
+      uris,
+      { register: () => null },
+      // No linked-account list to settle it: the household's items are all there is.
+      { ready: async () => {}, list: () => [] },
+    );
+    const songOf = async () => uris.get((await spotify.search('song')).groups[0].items[0].u);
+
+    const first = await songOf();
+    assert.match(first.uri, /[?&]sn=3$/);
+
+    // Spotify is linked again: a song played from the Sonos app now carries
+    // sn=4, while the old favourite still says 3.
+    playing = 'x-sonos-spotify:spotify%3atrack%3aother?sid=9&flags=8224&sn=4';
+    assert.match((await songOf()).uri, /[?&]sn=3$/, 'trusted until something says otherwise');
+
+    // What the commands do with a UPnP 800 for it.
+    uris.noteRefusal(first);
+    assert.match((await songOf()).uri, /[?&]sn=4$/, 'learned again, and not from the stale favourite');
   });
 });

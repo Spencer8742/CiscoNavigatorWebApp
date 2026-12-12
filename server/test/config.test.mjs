@@ -232,3 +232,29 @@ controls:
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('a locale every panel formatter can build is all that reaches the panels', async () => {
+  // Unvalidated, `en_GB` reached every panel on hot reload, and
+  // `new Intl.DateTimeFormat('en_GB')` throws: the clock failed on every
+  // render and the error boundary reloaded every screen in a loop.
+  const dir = await mkdtemp(join(tmpdir(), 'navigator-config-'));
+  const path = join(dir, 'dashboard.yaml');
+  const config = new ConfigStore(path);
+  try {
+    for (const [given, expected] of [
+      ['en_GB', 'en-GB'],
+      ['de-de', 'de-DE'],
+      ['fr', 'fr'],
+      ['not a locale!', 'en-GB'],
+      ['', 'en-GB'],
+    ]) {
+      await writeFile(path, `version: 1\nui:\n  locale: ${JSON.stringify(given)}\n`, 'utf8');
+      assert.equal(await config.load(), true);
+      assert.equal(config.current.ui.locale, expected, `ui.locale ${JSON.stringify(given)}`);
+      assert.doesNotThrow(() => new Intl.DateTimeFormat(config.current.ui.locale));
+    }
+  } finally {
+    config.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

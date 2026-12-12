@@ -17,8 +17,9 @@
  *
  * RoomOS reloads exactly that URL every time, so the token is always
  * recoverable no matter what was erased. localStorage is used purely as a
- * cache, and we strip the token from the visible URL immediately so it does
- * not sit on screen in a room full of people.
+ * cache, and once the token is safely in it we strip it from the visible URL
+ * so it does not sit on screen in a room full of people. Reloads from inside
+ * the page put it back first (`reloadPanel`).
  *
  * The panel's own id rides in the same URL for the same reason:
  *
@@ -73,13 +74,10 @@ export function initAuth(): void {
 
   if (fromUrl) {
     token = fromUrl;
-    try {
-      localStorage.setItem(STORAGE_KEY, fromUrl);
-    } catch {
-      // Storage disabled or full. Harmless: the URL still has the token and
-      // RoomOS reloads that URL, so we recover on every load anyway.
-    }
-    if (!keepTokenForHomeScreen()) stripTokenFromUrl();
+    // Strip only once the cache provably holds it. If storage is disabled or
+    // full, the address is the only copy left, and every in-page reload
+    // reloads the address as it now reads.
+    if (persistToken(fromUrl) && !keepTokenForHomeScreen()) stripTokenFromUrl();
     return;
   }
 
@@ -87,6 +85,57 @@ export function initAuth(): void {
     token = localStorage.getItem(STORAGE_KEY);
   } catch {
     token = null;
+  }
+}
+
+/**
+ * Cache the token, and say whether it really is cached.
+ *
+ * Read back rather than trusting setItem: a quota or a disabled store does
+ * not always throw, and stripping the address on a write that did not land
+ * leaves the panel one reload away from having no token at all.
+ */
+function persistToken(value: string): boolean {
+  try {
+    localStorage.setItem(STORAGE_KEY, value);
+    return localStorage.getItem(STORAGE_KEY) === value;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Reload the panel without losing its token. Every in-page reload goes
+ * through here: the error boundary, the server's `reload` broadcast and the
+ * button in Settings.
+ *
+ * `location.reload()` reloads the address as it reads now, which is the
+ * address with the token stripped. That is only safe while localStorage
+ * still holds it, and on RoomOS storage is wiped daily while the panel is
+ * running (docs/ROOMOS.md §5). So the reload goes to the current address
+ * with the in-memory token put back; the next load caches and strips it
+ * again. RoomOS's own reloads use the provisioned URL and never come here.
+ */
+export function reloadPanel(): void {
+  const next = reloadUrl(window.location.href, token);
+  if (next === window.location.href) window.location.reload();
+  else window.location.replace(next);
+}
+
+/**
+ * The address to reload: this one, `?panel=` and the rest kept, with `t`
+ * restored. The fragment goes, because a replace() that differs from the
+ * current address only by its fragment scrolls instead of loading, and
+ * nothing here routes by fragment.
+ */
+export function reloadUrl(href: string, current: string | null): string {
+  try {
+    const url = new URL(href);
+    if (current) url.searchParams.set('t', current);
+    url.hash = '';
+    return url.href;
+  } catch {
+    return href;
   }
 }
 

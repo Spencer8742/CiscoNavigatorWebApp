@@ -266,7 +266,10 @@ describe('control pages', () => {
     assert.equal(join.type, 'button');
     assert.equal(join.wide, true);
     assert.equal(join.tone, 'accent');
-    assert.deepEqual(join.actions, [{ kind: 'webhook', id: 'deskpro_join' }]);
+    // A webhook id is the whole credential for an unauthenticated trigger, so
+    // the panel is told the kind and never the id: it presses the key, and the
+    // backend looks the id up (see config/panel.ts).
+    assert.deepEqual(join.actions, [{ kind: 'webhook', id: '' }]);
   });
 
   test('a Companion step is dropped, and named in the log', () => {
@@ -363,9 +366,10 @@ describe('a key with more than one action', () => {
       'both actions to run',
     );
     assert.ok(Date.now() - started < 2000, 'the 5 second wait was not honoured');
+    // The real ids fired above; the panel's copy of the key never carried them.
     assert.deepEqual(page('combo').items.find((i) => i.id === 'combo.both').actions, [
-      { kind: 'webhook', id: 'combo_first' },
-      { kind: 'webhook', id: 'combo_second' },
+      { kind: 'webhook', id: '' },
+      { kind: 'webhook', id: '' },
     ]);
   });
 

@@ -1,3 +1,4 @@
+import { isPublicName } from '~/lib/hosts.ts';
 import { authority } from '~/sonos/soap.ts';
 import { find, parseXml, textOf } from '~/sonos/xml.ts';
 
@@ -200,18 +201,55 @@ export function parseTrackMetadata(xml: string | null): DidlTrack | null {
 }
 
 /**
- * Turn an album-art reference into something fetchable.
+ * Turn an album-art reference into something fetchable — or refuse it.
  *
  * Sonos returns a path on the coordinator (`/getaa?s=1&u=…`), so it only means
  * anything relative to that speaker. Resolving it here is what lets the
  * existing `MediaArt` registry treat it like any other upstream artwork URL —
  * the panel keeps receiving `/img/art?k=…` and knows nothing about Sonos.
+ *
+ * ## Not every absolute URL
+ *
+ * Track metadata is not the speaker's own word. Anything on the LAN can hand
+ * a speaker a track with `SetAVTransportURI` or `AddURIToQueue` — UPnP control
+ * is unauthenticated — and choose its `albumArtURI`. Whatever is accepted here
+ * is a URL this backend then GETs from inside the trusted network: a blind
+ * request forgery against a router's admin page, a NAS, Home Assistant.
+ *
+ * So an absolute URL is kept only when it is:
+ *  - the speaker itself, plain HTTP on its own port 1400 — where the relative
+ *    `/getaa` paths resolve anyway, and the one LAN host this is allowed to
+ *    fetch from; or
+ *  - HTTPS to a public name, which is what music services' CDNs serve from
+ *    (`i.scdn.co`, `*.mzstatic.com`, `cdn-profiles.tunein.com`).
+ *
+ * Plain HTTP to any other public name is upgraded to HTTPS rather than
+ * dropped: some services still write their art as `http://` (TuneIn's logos
+ * among them), every public CDN answers the same path over HTTPS, and a
+ * device on the LAN without a real certificate cannot complete that
+ * handshake, so it is never sent a request. Refused outright: any other
+ * scheme, and any host that is not a public name — an IP address that is not
+ * the speaker, a single-label name like `nas`, a `.local` or `.lan` one. No
+ * CDN is reached that way, and every LAN device is.
  */
 export function artUrl(artUri: string | null, host: string): string | null {
   if (!artUri) return null;
+
+  let speaker: URL;
+  let url: URL;
   try {
-    return new URL(artUri, `http://${authority(host)}`).href;
+    speaker = new URL(`http://${authority(host)}`);
+    url = new URL(artUri, speaker);
   } catch {
     return null;
   }
+
+  if (url.protocol === 'http:' && url.host === speaker.host) return url.href;
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  if (url.username || url.password || !isPublicName(url.hostname)) return null;
+
+  // `URL` drops a default :80 already, so the upgraded address is the same
+  // path on the same name over TLS.
+  if (url.protocol === 'http:') url.protocol = 'https:';
+  return url.href;
 }

@@ -42,7 +42,8 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
     return () => {
       if (idle.current) clearTimeout(idle.current);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Only remoteOpen: keepOpen is a new function every render and would
+    // restart the idle timer on each one.
   }, [remoteOpen]);
 
   // A different Apple TV is a fresh start: you switched to it in order to use

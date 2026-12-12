@@ -5,7 +5,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
-import { getPanelId } from '~/net/auth.ts';
+import { getPanelId, reloadPanel } from '~/net/auth.ts';
 import {
   BOOLEAN_PREFS,
   PANEL_PAGES,
@@ -347,7 +347,7 @@ export function Settings() {
           </Pressable>
           <Pressable
             class="settings-action"
-            onPress={() => window.location.reload()}
+            onPress={reloadPanel}
             ariaLabel="Reload only this panel"
           >
             Reload this one

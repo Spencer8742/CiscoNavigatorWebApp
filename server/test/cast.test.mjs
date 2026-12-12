@@ -266,6 +266,31 @@ describe('casting to a device', () => {
     await assert.rejects(device.show(URL_A), /timed out connecting/);
   });
 
+  test('closes a connection whose TLS handshake never completes', async () => {
+    // The real transport this time. Something on 8009 that accepts TCP and
+    // never speaks TLS: giving up on it is not enough, the half-open socket
+    // has to go too, or every sweep leaves one more behind.
+    const accepted = [];
+    let hungUp = 0;
+    const server = createServer((socket) => {
+      accepted.push(socket);
+      socket.on('error', () => {});
+      // Read (and drop) the ClientHello, or the FIN behind it never surfaces.
+      socket.resume();
+      socket.on('end', () => (hungUp += 1));
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const device = new CastDevice({ host: '127.0.0.1', port: server.address().port, timeoutMs: 300 });
+      await assert.rejects(device.show(URL_A));
+      await waitFor(() => accepted.length === 1, 'the connection to arrive', 2000);
+      await waitFor(() => hungUp === 1, 'the client to hang up', 2000);
+    } finally {
+      for (const socket of accepted) socket.destroy();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
+
   test('gives up on a device that connects and then says nothing', async () => {
     await withDevice({ mute: true }, async (_mock, address) => {
       await assert.rejects(
@@ -352,6 +377,37 @@ describe('the keeper', () => {
       assert.equal(results[0].outcome, 'failed');
       assert.equal(results[1].outcome, 'cast');
       assert.equal(kitchen.loads.length, 1);
+    });
+  });
+
+  test('a config change during a sweep still re-casts', async () => {
+    // reload() forces a sweep, and a sweep already running made it return
+    // without doing anything — so a display stayed on the old pane until it
+    // happened to need recasting for some other reason.
+    await withDevice({}, async (mock, address) => {
+      let cast = {
+        baseUrl: 'http://192.168.1.71:8099',
+        displays: [{ host: address, name: 'Kitchen', pane: 'dashboard' }],
+        checkSeconds: 300,
+        panes: ['clock'],
+        rotateSeconds: 30,
+        followMusic: true,
+        audioKeepAlive: false,
+      };
+      // Slow enough that the first sweep is still running when the edit lands.
+      const slowTransport = (host, port) =>
+        new Promise((resolve) => setTimeout(resolve, 300)).then(() => plainTransport(host, port));
+      const keeper = new CastKeeper({ getConfig: () => ({ cast }), token: '', transport: slowTransport });
+      keeper.start();
+      try {
+        cast = { ...cast, displays: [{ host: address, name: 'Kitchen', pane: 'clock' }] };
+        keeper.reload();
+        await waitFor(() => mock.loads.length >= 2, 'the forced re-cast', 5000);
+        assert.match(mock.loads[0].url, /pane=dashboard/);
+        assert.match(mock.loads.at(-1).url, /pane=clock/);
+      } finally {
+        keeper.stop();
+      }
     });
   });
 

@@ -109,6 +109,19 @@ def local_mac(seed: str, first_octet: int = 0x02) -> str:
 METADATA_TIMEOUT = 5.0
 ARTWORK_TIMEOUT = 10.0
 SCAN_TIMEOUT = 5
+# Starting a pairing (a scan, then pyatv's handshake up to the PIN appearing)
+# and finishing one each get this long. Without a deadline a set that stops
+# answering mid-handshake left the panel on "starting" for good — and the
+# panel only offers Cancel once it is showing the PIN box. Node gives a
+# pairing request twenty seconds, so this stays well inside that.
+PAIR_TIMEOUT = seconds("APPLE_TV_PAIR_TIMEOUT", 15.0)
+# A PIN box left open this long is abandoned. The Apple TV has long since
+# taken its own code off the screen, and while a pairing is open the device
+# is deliberately left disconnected — so an abandoned one would otherwise
+# keep the remote dead until somebody noticed.
+PIN_WINDOW = seconds("APPLE_TV_PIN_WINDOW", 300.0)
+# Looking up the Apple TV's address, for the routing check below.
+RESOLVE_TIMEOUT = 5.0
 
 # str() on these is '' — the panel used to show a bare "Apple TV command
 # failed" because the bridge passed that empty string up as the reason.
@@ -209,7 +222,7 @@ def is_credential_problem(exc: BaseException) -> bool:
     return isinstance(exc, CREDENTIAL_ERRORS)
 
 
-def off_subnet(host: str) -> str | None:
+async def off_subnet(host: str) -> str | None:
     """Say so when nothing here sits on the Apple TV's network.
 
     AirPlay's remote control channel is not a plain outbound connection. The
@@ -223,7 +236,15 @@ def off_subnet(host: str) -> str | None:
     if pyatv_net is None:
         return None
     try:
-        address = IPv4Address(socket.gethostbyname(host))
+        # Through the loop, not socket.gethostbyname: that is a blocking DNS
+        # lookup, and a resolver that is slow to answer would stall every
+        # device, every button press and the poller along with it.
+        loop = asyncio.get_running_loop()
+        found = await asyncio.wait_for(
+            loop.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM),
+            RESOLVE_TIMEOUT,
+        )
+        address = IPv4Address(found[0][4][0])
         if pyatv_net.get_local_address_reaching(address) is not None:
             return None
     except Exception:
@@ -291,6 +312,8 @@ class Device:
     # The aiohttp session behind this connection. We create it instead of
     # letting pyatv create its own — see _open().
     session: Any = None
+    # This device's poll round, while one is running. See poll().
+    polling: Any = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
 
@@ -329,11 +352,12 @@ class Bridge:
         self.poller: asyncio.Task[Any] | None = None
         self.background: set[asyncio.Task[Any]] = set()
 
-    def spawn(self, work: Any) -> None:
+    def spawn(self, work: Any) -> "asyncio.Task[Any]":
         """Run something without making the caller wait for it."""
         task = asyncio.ensure_future(work)
         self.background.add(task)
         task.add_done_callback(self.background.discard)
+        return task
 
     async def start(self) -> None:
         Path(self.storage_file).parent.mkdir(parents=True, exist_ok=True)
@@ -440,8 +464,8 @@ class Bridge:
                     if is_credential_problem(exc):
                         self.credentials_rejected(device, None)
                     device.error = describe(exc, device)
-                    routing = off_subnet(device.host)
-                    if routing and is_tunnel_failure(exc):
+                    routing = await off_subnet(device.host) if is_tunnel_failure(exc) else None
+                    if routing:
                         device.error = f"{device.error} {routing}"
                     trace(f"[{device.id}] connect failed: {device.error}")
                     break
@@ -487,7 +511,7 @@ class Bridge:
                 "are unavailable until it answers again."
             )
         elif device.tunnel_disabled:
-            routing = off_subnet(device.host)
+            routing = await off_subnet(device.host)
             device.error = (
                 f"{device.name} would not start its remote control channel. The buttons "
                 "work; now playing is unavailable. "
@@ -645,10 +669,37 @@ class Bridge:
                     await self.publish(device)
                 raise
 
+    async def close_pairing(self, device: Device) -> None:
+        """Let go of a pairing handler, however far it got.
+
+        Bounded, and never raises: this runs on the way out of a pairing that
+        has already failed, and a close that hangs or throws must not stop
+        the device being put back the way it was.
+        """
+        pairing, device.pairing = device.pairing, None
+        device.pairing_protocol = None
+        if pairing is None:
+            return
+        try:
+            await asyncio.wait_for(pairing.close(), COMMAND_TIMEOUT)
+        except Exception as exc:
+            trace(f"[{device.id}] closing the pairing failed: {describe(exc, device)}")
+
+    async def end_pairing(self, device: Device) -> None:
+        """Abandon a pairing and reconnect what it disconnected.
+
+        pair_begin closes the working connection before it starts, and
+        connect() leaves a device alone while `pairing` is set. So a pairing
+        that failed and kept its handler — a PIN the Apple TV turned down, a
+        begin() that threw — used to leave the remote disconnected for good,
+        with nothing in the panel to get it back.
+        """
+        await self.close_pairing(device)
+        device.pairing_target = None
+        self.spawn(self.connect(device))
+
     async def close_device(self, device: Device) -> None:
-        if device.pairing is not None:
-            await device.pairing.close()
-            device.pairing = None
+        await self.close_pairing(device)
         if device.atv is not None:
             device.atv.close()
             device.atv = None
@@ -852,6 +903,19 @@ class Bridge:
         device.error = None
         device.config = None
         await self.publish(device)
+        try:
+            await asyncio.wait_for(self._pair_begin(device), PAIR_TIMEOUT)
+        except BaseException:
+            # Whatever went wrong — no protocol to pair, a handshake the
+            # device never answered — the handler goes and the remote comes
+            # back. request() reports the failure.
+            await self.end_pairing(device)
+            raise
+        device.pairing_state = "pin"
+        await self.publish(device)
+        self.spawn(self.pairing_expires(device, device.pairing))
+
+    async def _pair_begin(self, device: Device) -> None:
         config = await self.scan(device)
         remote_ready, media_ready = self.pairing_status(config)
         protocol = None
@@ -870,28 +934,43 @@ class Bridge:
             config, protocol, self.loop, storage=self.storage, name="Navigator Remote"
         )
         await device.pairing.begin()
-        device.pairing_state = "pin"
+
+    async def pairing_expires(self, device: Device, pairing: Any) -> None:
+        """Give up on a PIN nobody entered. See PIN_WINDOW."""
+        await asyncio.sleep(PIN_WINDOW)
+        if device.pairing is not pairing:
+            return
+        trace(f"[{device.id}] no PIN entered in {PIN_WINDOW:.0f}s; abandoning the pairing")
+        device.pairing_state = "error"
+        device.error = f"Pairing with {device.name} timed out before a PIN was entered. Start again."
+        await self.end_pairing(device)
         await self.publish(device)
 
     async def pair_pin(self, device: Device, pin: str) -> None:
         if device.pairing is None:
             raise RuntimeError("Start pairing first")
+        # A malformed PIN is a typo, not a failed pairing: the handler is
+        # kept, and so is the PIN box (see request()), so it can be retyped.
         if not pin.isdigit() or not 4 <= len(pin) <= 6:
             raise RuntimeError("Enter the PIN shown on the Apple TV")
-        device.pairing.pin(pin)
-        await device.pairing.finish()
-        if not device.pairing.has_paired:
-            raise RuntimeError("Apple TV rejected the PIN")
-        device.paired = True
+        pairing = device.pairing
+        try:
+            pairing.pin(pin)
+            await asyncio.wait_for(pairing.finish(), PAIR_TIMEOUT)
+            if not pairing.has_paired:
+                raise RuntimeError("Apple TV rejected the PIN")
+        except BaseException:
+            # A rejected PIN cannot be retried on the same handshake; it starts
+            # again from begin(), and the remote comes back meanwhile.
+            await self.end_pairing(device)
+            raise
         if device.pairing_target == "remote":
             device.remote_paired = True
         else:
             device.media_paired = True
         device.paired = device.remote_paired and device.media_paired
         device.pairing_state = "paired"
-        await device.pairing.close()
-        device.pairing = None
-        device.pairing_protocol = None
+        await self.close_pairing(device)
         device.pairing_target = None
         await self.storage.save()
         # The cached config still carries the credentials from before pairing.
@@ -902,12 +981,8 @@ class Bridge:
         self.spawn(self.connect(device))
 
     async def pair_cancel(self, device: Device) -> None:
-        if device.pairing is not None:
-            await device.pairing.close()
-            device.pairing = None
         device.pairing_state = "idle"
-        device.pairing_protocol = None
-        device.pairing_target = None
+        await self.end_pairing(device)
         await self.publish(device)
 
     @staticmethod
@@ -966,19 +1041,25 @@ class Bridge:
             trace(f"[{message.get('device')}] {message.get('t')} failed: {reason}")
             if device is not None:
                 device.error = reason
-                device.pairing_state = "error" if str(message.get("t", "")).startswith("pair") else device.pairing_state
+                # A pairing that failed has been ended (see end_pairing). One
+                # still open only had a mistyped PIN, and keeps its PIN box.
+                if str(message.get("t", "")).startswith("pair") and device.pairing is None:
+                    device.pairing_state = "error"
                 await self.publish(device)
             emit({"t": "response", "id": request_id, "ok": False, "error": reason})
 
     async def poll(self) -> None:
         while True:
             await asyncio.sleep(3)
-            # Concurrently, and never waiting on a device that has gone quiet:
-            # a single unreachable Apple TV used to hold up the whole round.
-            await asyncio.gather(
-                *(self.refresh(device) for device in list(self.devices.values())),
-                return_exceptions=True,
-            )
+            # Each device on its own clock, never waiting on another. This was
+            # one gather() per round, which is concurrent but still waits for
+            # the slowest: an Apple TV that does not answer spends a minute
+            # and a half working down the connect ladder, and every other set
+            # went unpolled — now playing frozen — for all of it. A device
+            # whose last round is still running just sits this one out.
+            for device in list(self.devices.values()):
+                if device.polling is None or device.polling.done():
+                    device.polling = self.spawn(self.refresh(device))
 
     async def refresh(self, device: Device) -> None:
         try:
@@ -1085,7 +1166,7 @@ async def probe(host: str, storage_file: str, identifier: str | None, debug: boo
     line("OK" if remote_ready else "FAIL", f"remote control (Companion) {'paired' if remote_ready else 'NOT paired'}")
     line("OK" if media_ready else "FAIL", f"media access (AirPlay/MRP) {'paired' if media_ready else 'NOT paired'}")
 
-    routing = off_subnet(host)
+    routing = await off_subnet(host)
     if routing:
         line("FAIL", "this machine is not on the Apple TV's network")
         for sentence in routing.split(". "):

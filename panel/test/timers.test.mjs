@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const result = await build({ entryPoints: [new URL('../src/timers/model.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { TimerStore, remaining, formatCountdown } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
+const { TimerStore, remaining, formatCountdown, newTimerId } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 test('five-minute timer stays accurate across a delayed tick and reload', () => {
   let now = 100000;
@@ -74,4 +74,25 @@ test('invalid durations and corrupt storage cannot create unusable timers', () =
   assert.equal(formatCountdown(1), '0:01');
   assert.equal(formatCountdown(3600000), '1:00:00');
   assert.equal(formatCountdown(-1), '0:00');
+});
+
+test('a timer can be started on plain http, where crypto.randomUUID does not exist', (t) => {
+  // Secure-context-only APIs are simply absent over http://, as the Unraid
+  // quick start serves the panel. getRandomValues is not one of them.
+  const real = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  const insecure = { getRandomValues: (array) => real.get.call(globalThis).getRandomValues(array) };
+  Object.defineProperty(globalThis, 'crypto', { value: insecure, configurable: true });
+  t.after(() => Object.defineProperty(globalThis, 'crypto', real));
+
+  const store = new TimerStore(() => 1000);
+  const a = store.start(60000);
+  const b = store.start(60000);
+  assert.match(a.id, /^[0-9a-f]{32}$/);
+  assert.notEqual(a.id, b.id);
+});
+
+test('timer ids stay unique with no crypto at all', () => {
+  const ids = new Set(Array.from({ length: 50 }, () => newTimerId({})));
+  assert.equal(ids.size, 50);
+  assert.match(newTimerId(globalThis.crypto), /^[0-9a-f-]{36}$/, 'randomUUID where it exists');
 });

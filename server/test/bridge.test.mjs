@@ -5,6 +5,8 @@ import { WebSocket } from 'ws';
 import { fileURLToPath, URL } from 'node:url';
 import { MockHomeAssistant } from './mock-ha.mjs';
 
+const { HaClient } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
+
 /**
  * End-to-end tests for the Home Assistant bridge.
  *
@@ -775,6 +777,51 @@ describe('authentication', () => {
   });
 });
 
+/*
+ * A token Home Assistant refuses, against the client directly rather than a
+ * whole backend: what matters is the spacing of login attempts, and that is a
+ * property of the client's own reconnect timer.
+ *
+ * Home Assistant counts every refused login, and with `ip_ban_enabled` it
+ * bans the address after a few — the backend, locked out by its own retries.
+ */
+describe('a rejected token', () => {
+  test('is retried after the long delay, not the reconnect curve; a later drop is not', async () => {
+    const mock = new MockHomeAssistant(0);
+    mock.rejectAuth = true;
+    await mock.start();
+    const client = new HaClient(
+      { url: `http://127.0.0.1:${mock.port}`, token: 'revoked', insecureTls: false, enabled: true, unavailableGraceMs: 0 },
+      { onEntityEvent() {}, onStateChange() {}, onResubscribe() {} },
+      { authRetryMs: 2500 },
+    );
+    try {
+      client.start();
+      await waitFor(() => mock.authAttempts === 1, 'the first login');
+
+      // The ordinary curve would have tried again within half a second, and
+      // again within a second after that.
+      await sleep(1500);
+      assert.equal(mock.authAttempts, 1, 'a refused token is not retried on the reconnect curve');
+
+      // The token is fixed; the next attempt, on the long delay, gets in.
+      mock.rejectAuth = false;
+      await waitFor(() => client.state === 'connected', 'the retry after the long delay', 4000);
+      assert.equal(mock.authAttempts, 2);
+
+      // Accepted once, the rejection is forgotten: an ordinary drop is
+      // retried on the ordinary curve, well inside the long delay.
+      const dropped = Date.now();
+      mock.dropConnections();
+      await waitFor(() => mock.authAttempts === 3 && client.state === 'connected', 'a quick reconnect', 2000);
+      assert.ok(Date.now() - dropped < 2000, 'back on the reconnect curve');
+    } finally {
+      client.stop();
+      await mock.stop();
+    }
+  });
+});
+
 describe('entity naming', () => {
   test('accepts both bare ids and { entity, name } objects', async () => {
     const panel = new TestPanel();
@@ -827,54 +874,28 @@ describe('entity naming', () => {
   });
 });
 
-describe('artwork proxy', () => {
+describe('no Home Assistant path proxy', () => {
   /**
-   * This route turns a caller-supplied string into an outbound request, which
-   * is the classic shape of a server-side request forgery hole. These assert
-   * the guard rejects every way of naming a host other than Home Assistant.
+   * `/img/ha?p=<path>` once turned a caller-supplied path into a request to
+   * Home Assistant with the admin token: every camera in the house, not only
+   * the dashboard's, and a doubly encoded `%252e%252e` walked out of /api/.
+   * Nothing called it. It is gone, and /img/ha now falls through to the
+   * Immich route like any other /img/<id>, which never contacts Home
+   * Assistant — 503 here, where Immich is not configured.
    */
-  const reject = [
-    ['absolute http URL', 'http://evil.example/x.png'],
-    ['absolute https URL', 'https://evil.example/x.png'],
-    ['protocol-relative', '//evil.example/x.png'],
-    ['file scheme', 'file:///etc/passwd'],
-    ['non-/api path', '/local/secret.png'],
-    ['root path', '/'],
-    ['traversal', '/api/../../etc/passwd'],
-    ['encoded traversal', '%2Fapi%2F..%2F..%2Fetc%2Fpasswd'],
-    ['backslash host', '/\\evil.example/x.png'],
-    ['encoded absolute URL', 'http%3A%2F%2Fevil.example%2Fx.png'],
-    ['null byte', '/api/x%00.png'],
-  ];
-
-  for (const [label, path] of reject) {
-    test(`refuses ${label}`, async () => {
+  for (const path of [
+    '/api/camera_proxy/camera.front_door',
+    '/api/media_player_proxy/media_player.speaker?token=abc',
+    '/api/%252e%252e/local/secret.png',
+  ]) {
+    test(`does not fetch ${path} from Home Assistant`, async () => {
       const res = await fetch(
         `http://127.0.0.1:${PANEL_PORT}/img/ha?p=${encodeURIComponent(path)}&t=${TOKEN}`,
       );
-      assert.equal(res.status, 400, `${label} should be refused`);
+      assert.equal(res.status, 503);
+      assert.equal(await res.text(), 'Immich is not configured');
     });
   }
-
-  test('requires the panel token', async () => {
-    const res = await fetch(
-      `http://127.0.0.1:${PANEL_PORT}/img/ha?p=${encodeURIComponent('/api/image/x.png')}`,
-    );
-    assert.equal(res.status, 401);
-  });
-
-  test('accepts a well-formed HA path', async () => {
-    // The mock HA is a WebSocket server with no HTTP image route, so this
-    // gets past validation and fails upstream — 502, not 400. That is the
-    // distinction being asserted: the guard let it through.
-    const res = await fetch(
-      `http://127.0.0.1:${PANEL_PORT}/img/ha?p=${encodeURIComponent(
-        '/api/media_player_proxy/media_player.speaker?token=abc',
-      )}&t=${TOKEN}`,
-    );
-    assert.notEqual(res.status, 400, 'a legitimate HA path must not be rejected by the guard');
-    assert.ok(res.status === 502 || res.status === 404 || res.status === 415);
-  });
 });
 
 describe('cast mode', () => {

@@ -459,3 +459,124 @@ describe('Apple TV state churn', () => {
     assert.ok(bridge.states.length > settled, 'a real change is still published');
   });
 });
+
+/**
+ * Pairing, and getting the remote back afterwards whatever happened.
+ *
+ * pair-begin closes the working connection, and nothing reconnects a device
+ * while a pairing handler is held. So every way out of a pairing — a PIN
+ * turned down, a begin that never comes back, Cancel — has to let go of the
+ * handler and reconnect, or the remote stays dead until a restart.
+ */
+describe('Apple TV pairing', () => {
+  // A set whose remote (Companion) is not paired yet, so there is something
+  // to pair.
+  const UNPAIRED = { credentials: { companion: false, airplay: true } };
+
+  async function pairable(settings = {}, env = {}) {
+    const bridge = start({ ...UNPAIRED, ...settings }, env);
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true);
+    return bridge;
+  }
+
+  const connects = (bridge) => bridge.calls.filter((call) => call.event === 'connect').length;
+
+  it('pairs with the right PIN', async () => {
+    const bridge = await pairable();
+    assert.equal((await bridge.send({ t: 'pair-begin', device: 'living-room' })).ok, true);
+    assert.equal(bridge.state().pairing, 'pin');
+
+    const reply = await bridge.send({ t: 'pair-pin', device: 'living-room', pin: '1234' });
+    assert.equal(reply.ok, true);
+    await bridge.untilState((s) => s.pairing === 'paired' && s.reachable === true);
+  });
+
+  it('reconnects after the Apple TV turns a PIN down', async () => {
+    const bridge = await pairable();
+    await bridge.send({ t: 'pair-begin', device: 'living-room' });
+    const before = connects(bridge);
+
+    const reply = await bridge.send({ t: 'pair-pin', device: 'living-room', pin: '9999' });
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /rejected/i);
+
+    await bridge.untilCall((call) => call.event === 'pair-close');
+    await bridge.untilCalls((call) => call.event === 'connect', before + 1);
+    const state = await bridge.untilState((s) => s.reachable === true && s.pairing === 'error');
+    assert.equal(state.paired, false, 'and still offers to pair the remote');
+  });
+
+  it('keeps the PIN box for a PIN that was mistyped', async () => {
+    // A typo is not a failed pairing: the Apple TV still shows its PIN, and
+    // starting again would only put a new one up.
+    const bridge = await pairable();
+    await bridge.send({ t: 'pair-begin', device: 'living-room' });
+
+    const typo = await bridge.send({ t: 'pair-pin', device: 'living-room', pin: '12a4' });
+    assert.equal(typo.ok, false);
+    assert.equal(bridge.state().pairing, 'pin');
+
+    assert.equal((await bridge.send({ t: 'pair-pin', device: 'living-room', pin: '1234' })).ok, true);
+  });
+
+  it('gives up on a pairing the Apple TV never starts, and reconnects', async () => {
+    const bridge = await pairable({ pairBegin: 'hang' }, { APPLE_TV_PAIR_TIMEOUT: '1' });
+    const before = connects(bridge);
+
+    const started = Date.now();
+    const reply = await bridge.send({ t: 'pair-begin', device: 'living-room' }, 10_000);
+    assert.equal(reply.ok, false);
+    assert.ok(reply.error, 'a pairing that timed out says so');
+    assert.ok(Date.now() - started < 5000, `answered after ${Date.now() - started}ms`);
+
+    await bridge.untilCall((call) => call.event === 'pair-close');
+    await bridge.untilCalls((call) => call.event === 'connect', before + 1);
+    await bridge.untilState((s) => s.reachable === true && s.pairing === 'error');
+  });
+
+  it('reconnects when pairing is cancelled', async () => {
+    const bridge = await pairable();
+    await bridge.send({ t: 'pair-begin', device: 'living-room' });
+    const before = connects(bridge);
+
+    assert.equal((await bridge.send({ t: 'pair-cancel', device: 'living-room' })).ok, true);
+    await bridge.untilCall((call) => call.event === 'pair-close');
+    await bridge.untilCalls((call) => call.event === 'connect', before + 1);
+    await bridge.untilState((s) => s.reachable === true && s.pairing === 'idle');
+  });
+});
+
+describe('Apple TV polling', () => {
+  it('keeps one Apple TV current while another never answers', async () => {
+    // Each round used to wait for every device. One set stuck in its connect
+    // ladder froze now playing on all the others for as long as it took.
+    const bridge = start(
+      {
+        state: { title: 'Dune', duration: 9000, position: 10 },
+        hosts: { '10.0.0.11': { connect: 'reset' } },
+      },
+      { APPLE_TV_CONNECT_TIMEOUT: '60' },
+    );
+    const configured = Date.now();
+    await bridge.configure([
+      { id: 'living-room', name: 'Living Room', host: '10.0.0.10', shortcuts: [] },
+      { id: 'bedroom', name: 'Bedroom', host: '10.0.0.11', shortcuts: [] },
+    ]);
+    await bridge.untilState((s) => s.reachable === true);
+    // The bedroom's first connect fails at once; the one the first poll round
+    // starts is the one that never comes back. (A connect already running is
+    // left alone, so it has to be the poller's own.)
+    await bridge.untilState((s) => Boolean(s.error), 10_000, 'bedroom');
+    assert.ok(Date.now() - configured < 2500, 'precondition: still before the first round');
+    bridge.control({ hosts: { '10.0.0.11': { connect: 'hang' } } });
+
+    // Past the first round, which is the one that gets stuck on the bedroom.
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, 4500 - (Date.now() - configured))));
+    bridge.control({ state: { title: 'Dune', duration: 9000, position: 90 } });
+
+    const moved = await bridge.untilState((s) => s.elapsed === 90, 8000);
+    assert.equal(moved.elapsed, 90);
+    assert.notEqual(bridge.state('bedroom')?.reachable, true, 'precondition: the bedroom never answered');
+  });
+});

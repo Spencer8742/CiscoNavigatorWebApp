@@ -33,22 +33,31 @@ function json(res, body, status = 200) {
 let pms;
 let plexTv;
 let player;
-const seen = { queues: [], commands: [], relayed: [], reports: [], metaQueries: [] };
+let realPlayer;
+const seen = { queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [] };
 let pmsUrl;
 let playerPort;
 /** What plex.tv lists. Changed per test. */
 let resources = [];
+/** Whether the server hands out transient tokens, as servers since 2016 do. */
+let issuesTokens = true;
 
-before(async () => {
-  player = await listen((req, res) => {
+/** A Plex player: answers who it is, records every command and every token it is sent. */
+function fakePlayer(commands) {
+  return listen((req, res) => {
     const url = new URL(req.url, 'http://x');
+    seen.atPlayers.push({ path: url.pathname, header: req.headers['x-plex-token'] ?? null, query: url.searchParams.get('token') });
     if (url.pathname === '/resources') {
       res.writeHead(200, { 'content-type': 'text/xml' });
       res.end('<MediaContainer><Player title="Living Room" machineIdentifier="atv-plex-id" product="Plex for Apple TV" /></MediaContainer>');
       return;
     }
     if (url.pathname === '/player/playback/playMedia') {
-      seen.commands.push({ query: Object.fromEntries(url.searchParams), target: req.headers['x-plex-target-client-identifier'] });
+      commands.push({
+        query: Object.fromEntries(url.searchParams),
+        target: req.headers['x-plex-target-client-identifier'],
+        token: req.headers['x-plex-token'] ?? null,
+      });
       res.writeHead(200);
       res.end();
       return;
@@ -56,7 +65,13 @@ before(async () => {
     res.writeHead(404);
     res.end();
   });
+}
+
+before(async () => {
+  player = await fakePlayer(seen.commands);
   playerPort = player.address().port;
+  // The same player as plex.tv lists it, for a GDM entry that claims its id.
+  realPlayer = await fakePlayer(seen.realCommands);
 
   pms = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
@@ -104,6 +119,7 @@ before(async () => {
           Media: [{ Part: [{ key: '/library/parts/1/../../clients' }] }] }] } });
       case '/security/token':
         assert.equal(url.searchParams.get('type'), 'delegation');
+        if (!issuesTokens) return json(res, {}, 404);
         return json(res, { MediaContainer: { token: 'transient-abc' } });
       case '/library/metadata/50':
         seen.metaQueries.push(Object.fromEntries(url.searchParams));
@@ -164,6 +180,7 @@ after(() => {
   pms.close();
   plexTv.close();
   player.close();
+  realPlayer.close();
 });
 
 const MAC = { id: 'mac_studio', host: '10.0.0.5', username: 'spencer', name: 'Mac Studio', iina: true };
@@ -242,8 +259,63 @@ describe('playing', () => {
     assert.equal(command.query.offset, '120000');
     assert.equal(command.query.machineIdentifier, MACHINE);
     assert.equal(command.query.containerKey, '/playQueues/77?window=100&own=1');
-    assert.equal(command.query.token, TOKEN);
     assert.equal(command.query.address, '127.0.0.1');
+  });
+
+  /*
+   * A player is an address the server heard in an unauthenticated GDM
+   * broadcast, spoken to in plain HTTP. Whatever answers there must not walk
+   * away with the account: it gets a token that expires by itself.
+   */
+  test('a player is only ever sent the transient token, never PLEX_TOKEN', async () => {
+    seen.commands.length = 0;
+    seen.atPlayers.length = 0;
+    await client().handle({ kind: 'play', id: '10', target: 'plex:shield-id', resume: true });
+    const [command] = seen.commands;
+    assert.equal(command.query.token, 'transient-abc', 'what it fetches the media with');
+    assert.equal(command.token, 'transient-abc', 'what it is addressed with');
+    assert.ok(seen.atPlayers.length > 0);
+    for (const request of seen.atPlayers) {
+      assert.notEqual(request.header, TOKEN, `${request.path} was sent PLEX_TOKEN in a header`);
+      assert.notEqual(request.query, TOKEN, `${request.path} was sent PLEX_TOKEN in its query`);
+    }
+  });
+
+  test('a server that issues no transient token sends the player none at all', async () => {
+    seen.commands.length = 0;
+    seen.atPlayers.length = 0;
+    issuesTokens = false;
+    try {
+      await client().handle({ kind: 'play', id: '10', target: 'plex:shield-id', resume: true });
+    } finally {
+      issuesTokens = true;
+    }
+    const [command] = seen.commands;
+    assert.equal(command.query.key, '/library/metadata/10', 'it is still told what to play');
+    assert.equal(command.query.token, undefined);
+    assert.equal(command.token, null);
+    assert.ok(seen.atPlayers.every((r) => r.header === null && r.query === null));
+  });
+
+  test('a player claiming the id of one plex.tv lists does not get its commands', async () => {
+    // The server's /clients names shield-id at `playerPort`, as any host on
+    // the LAN can by sending a GDM announcement. plex.tv, which only lists
+    // players signed in to the account, has it somewhere else.
+    resources = [
+      { name: 'Bedroom Shield', product: 'Plex for Android (TV)', clientIdentifier: 'shield-id', provides: 'player',
+        presence: true, connections: [{ address: '127.0.0.1', port: realPlayer.address().port, local: true }] },
+    ];
+    seen.commands.length = 0;
+    seen.realCommands.length = 0;
+    try {
+      const result = await client().handle({ kind: 'targets' });
+      assert.deepEqual(result.targets.map((t) => t.id), ['plex:shield-id'], 'still listed once');
+      await client().handle({ kind: 'play', id: '10', target: 'plex:shield-id', resume: true });
+    } finally {
+      resources = [];
+    }
+    assert.equal(seen.realCommands.length, 1, 'the player plex.tv vouches for is told to play');
+    assert.equal(seen.commands.length, 0, 'the address from GDM is not');
   });
 
   test('start over sends offset 0', async () => {
@@ -254,6 +326,7 @@ describe('playing', () => {
 
   test('an Apple TV is woken, opened into Plex, found on its own address, then told to play', async () => {
     seen.commands.length = 0;
+    seen.atPlayers.length = 0;
     const calls = [];
     const tv = { id: 'living', name: 'Living Room', host: '127.0.0.1', shortcuts: [] };
     const result = await client({ appleTvs: [tv], power: 'off', calls })
@@ -262,6 +335,9 @@ describe('playing', () => {
     assert.deepEqual(calls, [['command', 'living', 'power_on'], ['open', 'living', 'com.plexapp.plex']]);
     assert.equal(seen.commands[0].target, 'atv-plex-id');
     assert.equal(seen.commands[0].query.key, '/library/metadata/50');
+    // The probe that found it and the command it was sent, both transient.
+    assert.deepEqual([...new Set(seen.atPlayers.map((r) => r.path))].sort(), ['/player/playback/playMedia', '/resources']);
+    assert.ok(seen.atPlayers.every((r) => r.header === 'transient-abc'), JSON.stringify(seen.atPlayers));
   });
 
   test('an Apple TV whose Plex never answers says what to check', async () => {

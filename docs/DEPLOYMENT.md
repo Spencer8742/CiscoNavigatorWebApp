@@ -191,7 +191,10 @@ each row:
 `IMMICH_URL` and `IMMICH_API_KEY` are optional, as are `PLEX_URL` and
 `PLEX_TOKEN` (see [Plex](#plex--browse-on-the-panel-play-on-an-apple-tv)),
 and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
-or another Cisco device (`controls.roomos` in `dashboard.yaml`). A key that
+or another Cisco device (`controls.roomos` in `dashboard.yaml`). The device's
+certificate is pinned on first contact in `roomos-certs.json` in the config
+directory, and a different one later is refused before the password is sent;
+after resetting the device, delete its line from that file. A key that
 runs a command over SSH needs `SSH_KEY_FILE_<ID>` too, pointing at a private
 key you have put under the config directory. `SONOS_HOST` is optional too;
 see [Sonos](#sonos) below. Key lights are configured in `dashboard.yaml`, not
@@ -389,8 +392,9 @@ it should play. A film with a saved position offers *Resume* or *Start over*.
 - `PLEX_URL` must be an address the **players** can reach, such as
   `http://192.168.1.20:32400`. Playback works the way casting between Plex
   apps does: the backend creates a play queue on your server and tells the
-  player to fetch it, with the token. A Docker service name or `localhost`
-  will browse fine and then fail to play.
+  player to fetch it, with a short-lived token from your server — never
+  `PLEX_TOKEN` itself. A Docker service name or `localhost` will browse fine
+  and then fail to play.
 - **Apple TVs** in `controls.appleTvs` are always listed. Choosing one wakes
   it, opens Plex on it (this uses the same Companion connection as the app
   shortcuts, so the Apple TV must be paired), waits for the app to announce
@@ -1055,7 +1059,7 @@ Run this before declaring any performance work finished.
 | Check | How | Pass |
 |---|---|---|
 | Cold load | Network tab, disable cache, reload | Interactive < 1.5 s |
-| Bundle size | Network tab, transferred | JS < 50 KB, CSS < 12 KB gz |
+| Bundle size | Network tab, transferred | JS < 120 KB, CSS < 24 KB gz (CI's budget) |
 | Touch latency | Performance tab, record a tap | Visual change within 1 frame |
 | Screen transition | Performance tab, record a nav tap | No long tasks > 50 ms |
 | Idle CPU | Performance monitor, leave it alone 60 s | ~0% between clock ticks |

@@ -34,6 +34,17 @@ export class MockWebosTv {
   requirePrompt = false;
   /** How long the TV waits before "somebody accepts" the prompt, in ms. */
   promptDelayMs = 30;
+  /**
+   * What happens to the prompt: `accept`, `ignore` (it stays on screen and
+   * nothing more is said) or `decline` (somebody pressed No).
+   */
+  promptAnswer = 'accept';
+  /**
+   * Requests that arrived on a socket that had not registered. A real set
+   * answers those `401 insufficient permissions`, and so does this one; a
+   * client should never send one.
+   */
+  unregisteredRequests = 0;
   /** The key handed out on a successful registration. */
   clientKey = 'mock-client-key';
   /** URIs to refuse with returnValue:false. */
@@ -165,11 +176,18 @@ export class MockWebosTv {
       // on the television first.
       if (this.requirePrompt && offered !== this.clientKey) {
         reply({ id: msg.id, type: 'response', payload: { pairingType: 'PROMPT', returnValue: true } });
+        if (this.promptAnswer === 'ignore') return;
         setTimeout(() => {
+          if (this.promptAnswer === 'decline') {
+            reply({ id: msg.id, type: 'error', error: '403 User denied access' });
+            return;
+          }
+          socket.registered = true;
           reply({ id: msg.id, type: 'registered', payload: { 'client-key': this.clientKey } });
         }, this.promptDelayMs);
         return;
       }
+      socket.registered = true;
       reply({ id: msg.id, type: 'registered', payload: { 'client-key': this.clientKey } });
       return;
     }
@@ -181,6 +199,12 @@ export class MockWebosTv {
     }
 
     if (msg.type !== 'request') return;
+
+    if (!socket.registered) {
+      this.unregisteredRequests += 1;
+      reply({ id: msg.id, type: 'error', error: '401 insufficient permissions' });
+      return;
+    }
 
     // Registered but not authorised: the set answers, and refuses everything.
     if (socket.authorised === false) {

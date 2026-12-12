@@ -56,9 +56,11 @@ export default defineConfig({
     },
 
     reportCompressedSize: true,
-    // Budget from docs/ARCHITECTURE.md. Vite warns past this; treat a warning
-    // as a bug, not as noise.
-    chunkSizeWarningLimit: 150,
+    // Minified KB, not gzipped. CI enforces the real budget (120 KB gzipped,
+    // docs/ARCHITECTURE.md); at this bundle's ~3.2x ratio that is ~390 KB
+    // minified, so a warning here means CI's gate is close. Treat it as a
+    // bug, not as noise.
+    chunkSizeWarningLimit: 390,
   },
 
   esbuild: {

@@ -147,6 +147,9 @@ export class SonosClient {
      */
     if (this.#state === 'disconnected' && this.#lastError === null) this.#setState('connecting');
 
+    // Whether this round starts from addresses we learned, rather than from
+    // discovery: only then is there anything left to fall back to below.
+    const learned = this.#candidates.length > 0;
     const hosts = await this.#hostsToTry();
     if (hosts.length === 0) {
       this.#fail(
@@ -158,8 +161,48 @@ export class SonosClient {
       return false;
     }
 
-    let lastProblem = '';
+    const tried = new Set<string>();
+    let lastProblem = await this.#readFrom(hosts, tried);
+    if (lastProblem === null) return true;
+
+    /*
+     * Every address the household last told us about has failed. That is
+     * what it looks like when the speakers come back from a power cut with
+     * new DHCP leases: the list is a map of where they USED to be, and
+     * walking it again every refresh would never find them. So go back to
+     * where we started — SONOS_HOST as written, which may be a name or a
+     * reserved address, and then discovery if it is on — before giving up.
+     * The list is rebuilt from whichever of them answers.
+     */
+    const fallback = learned ? await this.#fallbackHosts(tried) : [];
+    if (fallback.length > 0) {
+      log.debug(`No known Sonos address answered; trying ${fallback.join(', ')}`);
+      const problem = await this.#readFrom(fallback, tried);
+      if (problem === null) {
+        log.info(`No known Sonos address answered; found the household again through ${this.#candidates[0]}`);
+        return true;
+      }
+      lastProblem = problem;
+    }
+
+    this.#fail(
+      `Could not read the Sonos topology (${lastProblem}). If the address is right, ` +
+        'check that UPnP is enabled in the Sonos app under Settings → App Preferences → Privacy.',
+    );
+    return false;
+  }
+
+  /**
+   * Ask each host in turn for the topology, and adopt the first good answer.
+   *
+   * Null when one was adopted; otherwise what went wrong with the last one.
+   * Every host asked is added to `tried`.
+   */
+  async #readFrom(hosts: string[], tried: Set<string>): Promise<string | null> {
+    let lastProblem = 'no address to try';
     for (const host of hosts) {
+      if (tried.has(host)) continue;
+      tried.add(host);
       try {
         const response = await this.call(host, 'ZoneGroupTopology', 'GetZoneGroupState');
 
@@ -182,18 +225,30 @@ export class SonosClient {
         }
 
         this.#adopt(household, host);
-        return true;
+        return null;
       } catch (err) {
         lastProblem = err instanceof Error ? err.message : String(err);
         log.debug(`Topology from ${host} failed: ${lastProblem}`);
       }
     }
+    return lastProblem;
+  }
 
-    this.#fail(
-      `Could not read the Sonos topology (${lastProblem}). If the address is right, ` +
-        'check that UPnP is enabled in the Sonos app under Settings → App Preferences → Privacy.',
-    );
-    return false;
+  /**
+   * Where to look once every known address has failed: SONOS_HOST, then
+   * discovery, leaving out anything already tried this round.
+   *
+   * Discovery costs a three-second sweep, and only runs here — when the
+   * household is otherwise lost — which the store paces at once a minute.
+   */
+  async #fallbackHosts(tried: Set<string>): Promise<string[]> {
+    const out: string[] = [];
+    if (this.#env.host && !tried.has(this.#env.host)) out.push(this.#env.host);
+    if (this.#env.discovery && !this.#closed) {
+      const found = await discoverHost(DISCOVERY_TIMEOUT_MS);
+      if (found && !tried.has(found) && !out.includes(found)) out.push(found);
+    }
+    return out;
   }
 
   #adopt(household: Household, via: string): void {

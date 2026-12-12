@@ -3,7 +3,7 @@ import type { ServerResponse } from 'node:http';
 /**
  * Stream an upstream body to a panel, within a byte limit.
  *
- * Every proxy here — Immich photos, Home Assistant artwork and TTS audio,
+ * Every proxy here — Immich photos, Home Assistant TTS audio,
  * browse covers — ends the same way, and the loop each of them used to carry
  * had three faults that only show up over months on a wall:
  *

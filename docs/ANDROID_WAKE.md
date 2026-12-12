@@ -141,7 +141,15 @@ adb shell am start -n com.spencer.echopanel/.MainActivity \
   --ef wake_threshold 0.15
 ```
 
-`wake_model_path` must point to an ONNX file that was packaged in the APK assets directory.
+A `panel_url` on a **different server** (scheme, host or port) than the current one is not
+applied straight away: the Echo Show asks on screen, and the new address is used only once
+somebody taps to accept it. The app is the launcher, so any app on the device can send it this
+intent, and the panel's server is the one page granted the microphone without asking — it
+must not be changeable without someone at the device agreeing. A new `panel_url` on the same
+server (for example a different `?panel=` id) applies immediately. Only `https://` is accepted.
+
+`wake_model_path` must be the file name of an ONNX model packaged in the APK assets directory
+(letters, digits, `.`, `_` and `-`, ending in `.onnx`); anything else is ignored and logged.
 Changing the model name/path reloads the model without restarting the microphone.
 Changing only the threshold updates live without a model reload.
 

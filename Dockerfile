@@ -4,9 +4,9 @@
 #  Cisco Navigator Panel
 #
 #  Multi-stage: build the panel and the server with dev dependencies present,
-#  then copy only the artefacts and the two runtime dependencies (`ws`,
-#  `yaml`) into a slim image. Final image is ~150 MB, most of which is the
-#  Node runtime itself.
+#  then copy only the artefacts and the server's runtime dependencies into
+#  a slim image. Most of the image is the Node runtime, plus Python and a
+#  pyatv virtualenv for the Apple TV bridge.
 # ─────────────────────────────────────────────────────────────────────────────
 
 ARG NODE_VERSION=22-alpine

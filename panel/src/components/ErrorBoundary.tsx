@@ -1,5 +1,6 @@
 import { Component, type ComponentChildren } from 'preact';
 import { Icon } from '~/components/Icon.tsx';
+import { reloadPanel } from '~/net/auth.ts';
 
 /**
  * The last line of defence.
@@ -18,8 +19,8 @@ import { Icon } from '~/components/Icon.tsx';
  * 2. It **recovers by itself**. A single render failure is usually transient
  *    (a malformed attribute from an integration, a race during reconnect), so
  *    it retries once after a short delay, and only if that fails too does it
- *    fall back to a full reload. `location.reload()` is safe here: the token
- *    is recoverable from the provisioned URL (see net/auth.ts) and all state
+ *    fall back to a full reload. `reloadPanel()` is safe here: it reloads
+ *    with the token put back in the address (see net/auth.ts) and all state
  *    is re-delivered by the backend's `hello`, so a reload costs about a
  *    second and loses nothing.
  */
@@ -57,7 +58,7 @@ export class ErrorBoundary extends Component<Props, State> {
       } else {
         // Repeated failures mean our in-memory state is probably the problem.
         // Start clean.
-        window.location.reload();
+        reloadPanel();
       }
     }, RETRY_DELAY_MS);
   }

@@ -31,6 +31,16 @@ interface Waker {
 const REQUEST_TIMEOUT_MS = 6000;
 /** Registration is slower: it waits for someone to accept a prompt on screen. */
 const PAIR_TIMEOUT_MS = 60_000;
+/**
+ * After a pairing prompt went unanswered or was declined, how long the
+ * background reconnect leaves the set alone.
+ *
+ * A set that has forgotten us (a factory reset, a new mainboard) prompts on
+ * every registration, so a reconnect loop that simply retried would put the
+ * prompt back on screen every few seconds, in a room where people are trying
+ * to have a meeting. A press still connects at once: someone is there then.
+ */
+const PROMPT_QUIET_MS = 5 * 60_000;
 const CONNECT_TIMEOUT_MS = 5000;
 /**
  * "Are you on?" gets less patience than a command. It is asked before every
@@ -102,6 +112,8 @@ export interface WebosOptions {
   broadcast?: string;
   /** How long `turnOn` waits for the set to answer. Tests shorten it. */
   wakeTimeoutMs?: number;
+  /** How long registration waits for the prompt to be accepted. Tests shorten it. */
+  pairTimeoutMs?: number;
   /**
    * Another way to send the magic packet, from somewhere that can reach the
    * LAN's broadcast — Home Assistant, in practice. See `#startWaking`.
@@ -111,6 +123,21 @@ export interface WebosOptions {
   wolPort?: number;
   /** How often to re-check the input, and to retry a lost connection. Tests shorten it. */
   syncMs?: number;
+}
+
+/** The set answered "are you on?" with a refusal rather than a state. */
+interface PowerRefused {
+  refused: string;
+}
+
+/**
+ * Something waiting for a frame. Tied to the socket it was sent on, so a
+ * socket that closes fails only what it was carrying — not the registration
+ * already under way on its replacement.
+ */
+interface PendingFrame {
+  socket: WebSocket;
+  deliver: (frame: SsapFrame) => void;
 }
 
 /**
@@ -139,11 +166,27 @@ export interface WebosOptions {
  */
 export class WebosClient {
   readonly #opts: WebosOptions;
+  /**
+   * The connection in use — only ever a REGISTERED one.
+   *
+   * A socket is adopted here once the TV has accepted the registration, not
+   * when it opens. It used to be assigned first, so a registration that
+   * failed (a prompt nobody accepted, a declined one, a set that had been
+   * reset) left an open, unregistered socket in place. Everything that asks
+   * "is there an open socket?" then took it as ready: reconnecting did
+   * nothing, the input check never started, and every command came back
+   * `401` — which was read as the TV being on, and then as the stored key
+   * being bad, so the key was deleted.
+   */
   #socket: WebSocket | undefined;
+  /** A socket still registering, so `stop` can end it too. */
+  #registering: WebSocket | undefined;
   #clientKey: string | undefined;
   #keyLoaded = false;
   #nextId = 1;
-  #pending = new Map<string, (frame: SsapFrame) => void>();
+  #pending = new Map<string, PendingFrame>();
+  /** When a prompt last went unaccepted; see PROMPT_QUIET_MS. */
+  #promptedAt = 0;
   /** In-flight connect, so concurrent presses share one handshake. */
   #connecting: Promise<void> | undefined;
   /** In-flight wake, so a double tap does not start two. */
@@ -237,8 +280,34 @@ export class WebosClient {
     this.#stopped = true;
     clearTimeout(this.#reconnectTimer);
     this.#reconnectTimer = undefined;
+    this.#registering?.terminate();
+    this.#registering = undefined;
     this.#socket?.close();
     this.#socket = undefined;
+  }
+
+  /**
+   * Whether a new config entry describes the same television, so this client
+   * can be kept.
+   *
+   * Every option counts, not just the address: they are read once, at
+   * construction. Comparing the host alone meant a corrected `mac:` or
+   * `broadcast:` was silently ignored until a restart — while a TV that did
+   * not wake was telling people to check its MAC.
+   */
+  matches(opts: WebosOptions): boolean {
+    const o = this.#opts;
+    return (
+      o.host === opts.host &&
+      (o.mac ?? '') === (opts.mac ?? '') &&
+      (o.broadcast ?? '') === (opts.broadcast ?? '') &&
+      o.keyFile === opts.keyFile &&
+      o.wakeRelay === opts.wakeRelay &&
+      o.wakeTimeoutMs === opts.wakeTimeoutMs &&
+      o.pairTimeoutMs === opts.pairTimeoutMs &&
+      o.wolPort === opts.wolPort &&
+      o.syncMs === opts.syncMs
+    );
   }
 
   /**
@@ -324,6 +393,7 @@ export class WebosClient {
       const before = await this.#power();
       clearTimeout(early);
       if (before === 'on') return null;
+      if (typeof before === 'object') return refusedPower(before);
       if (before === 'screen-off') return this.#command(URI.turnOnScreen);
 
       if (!mac) return 'No MAC address configured for this TV, so it cannot be woken';
@@ -343,6 +413,7 @@ export class WebosClient {
           if (socket) void this.#reconcile(socket);
           return null;
         }
+        if (typeof now === 'object') return refusedPower(now);
         if (now === 'screen-off') return this.#command(URI.turnOnScreen);
         await new Promise((r) => setTimeout(r, WAKE_POLL_MS));
       }
@@ -460,8 +531,10 @@ export class WebosClient {
    * once. A TV switched off at the remote can leave the connection half-open
    * — no close ever arrives — and every question then times out on a socket
    * that only looks alive.
+   *
+   * A refusal is returned as one, not as a state: see the end of the loop.
    */
-  async #power(): Promise<TvPower | 'off'> {
+  async #power(): Promise<TvPower | 'off' | PowerRefused> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const reused = this.#socket?.readyState === WebSocket.OPEN;
       try {
@@ -482,9 +555,17 @@ export class WebosClient {
 
       // The socket closing while we waited is an answer: it is off.
       if (this.#socket !== socket) return 'off';
-      // An older set without the power service still answered, which on
-      // those sets only happens while it is on.
-      if (failureOf(frame)) return 'on';
+      const failure = failureOf(frame);
+      if (failure) {
+        // A refusal — an error frame, `401 insufficient permissions` — is the
+        // set declining to say, not saying anything about its power. Taken
+        // as "on", turning on reported success without waking anything and
+        // a toggle sent `turnOff` to a set that was off.
+        if (frame.type === 'error' || isAuthFailure(failure)) return { refused: failure };
+        // An older set without the power service still answered, which on
+        // those sets only happens while it is on.
+        return 'on';
+      }
       return powerOf(frame.payload) ?? 'on';
     }
     return 'off';
@@ -556,6 +637,7 @@ export class WebosClient {
    */
   async ensureConnected(): Promise<void> {
     if (this.#socket?.readyState === WebSocket.OPEN) return;
+    if (Date.now() - this.#promptedAt < PROMPT_QUIET_MS) return;
     await this.#loadKey();
     if (!this.#clientKey) return;
     try {
@@ -586,19 +668,26 @@ export class WebosClient {
   /* ── Transport ─────────────────────────────────────────────────────────*/
 
   async #command(uri: string, payload?: Record<string, unknown>): Promise<string | null> {
-    const once = async (): Promise<string | null> => {
+    /*
+     * `answered` separates the TV refusing THIS command from never getting
+     * as far as sending it. Only the first says anything about the key: a
+     * registration that failed ("denied" when somebody declined the prompt)
+     * is not the set rejecting a key it knows, and throwing the key away
+     * then re-prompted at once, straight after somebody had said no.
+     */
+    const once = async (): Promise<{ failure: string | null; answered: boolean }> => {
       try {
         const frame = await this.#request(uri, payload);
-        return failureOf(frame);
+        return { failure: failureOf(frame), answered: true };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         log.warn(`${uri} failed on ${this.#opts.host}: ${message}`);
-        return message;
+        return { failure: message, answered: false };
       }
     };
 
-    const failure = await once();
-    if (!failure || !isAuthFailure(failure) || !this.#clientKey) return failure;
+    const { failure, answered } = await once();
+    if (!failure || !answered || !isAuthFailure(failure) || !this.#clientKey) return failure;
 
     /*
      * The television knows us but will not let us do anything. That means the
@@ -614,7 +703,7 @@ export class WebosClient {
         'discarding it and asking to pair again. Accept the prompt on the TV.',
     );
     await this.#forgetKey();
-    return once();
+    return (await once()).failure;
   }
 
   /** Drop the pairing key, in memory and on disk, and close the socket. */
@@ -663,10 +752,13 @@ export class WebosClient {
         reject(new Error('The TV did not answer'));
       }, timeoutMs);
 
-      this.#pending.set(id, (reply) => {
-        clearTimeout(timer);
-        this.#pending.delete(id);
-        resolve(reply);
+      this.#pending.set(id, {
+        socket,
+        deliver: (reply) => {
+          clearTimeout(timer);
+          this.#pending.delete(id);
+          resolve(reply);
+        },
       });
 
       socket.send(JSON.stringify(frame), (err) => {
@@ -729,9 +821,21 @@ export class WebosClient {
       throw lastError ?? new Error('The TV is not reachable — it is probably off');
     }
 
-    this.#socket = socket;
     this.#attach(socket);
-    await this.#register(socket);
+    this.#registering = socket;
+    try {
+      await this.#register(socket);
+    } catch (err) {
+      // Never adopted, so nothing mistakes it for a working connection: the
+      // next press or reconnect starts again with a fresh registration.
+      socket.terminate();
+      throw err;
+    } finally {
+      if (this.#registering === socket) this.#registering = undefined;
+    }
+
+    this.#socket = socket;
+    this.#adopt(socket);
     this.#learnInputs();
     this.#watchInput(socket);
     this.#keepInSync(socket);
@@ -821,9 +925,12 @@ export class WebosClient {
 
     // Stays registered for the life of the socket: every update reuses this
     // id, so unlike a request the handler is never removed.
-    this.#pending.set(id, (frame) => {
-      if (failureOf(frame) || this.#standby) return;
-      this.#reportForeground(frame.payload?.['appId']);
+    this.#pending.set(id, {
+      socket,
+      deliver: (frame) => {
+        if (failureOf(frame) || this.#standby) return;
+        this.#reportForeground(frame.payload?.['appId']);
+      },
     });
 
     socket.send(JSON.stringify({ id, type: 'subscribe', uri: URI.foregroundApp }), (err) => {
@@ -978,7 +1085,12 @@ export class WebosClient {
     });
   }
 
-  /** Wire the long-lived handlers onto a socket that is already open. */
+  /**
+   * Route replies on a socket that has just opened, and fail what it was
+   * carrying when it closes. Enough for the registration; what a closing
+   * socket means for the TELEVISION is only decided for one that was
+   * adopted — see `#adopt`.
+   */
   #attach(socket: WebSocket): void {
     socket.on('message', (data) => {
       let frame: SsapFrame;
@@ -988,9 +1100,28 @@ export class WebosClient {
         return;
       }
       const id = frame.id;
-      if (id) this.#pending.get(id)?.(frame);
+      const pending = id ? this.#pending.get(id) : undefined;
+      if (pending?.socket === socket) pending.deliver(frame);
     });
 
+    socket.on('close', () => {
+      // Fail anything still waiting rather than leaving it to time out: the
+      // socket closing IS the answer, and six seconds of nothing is a worse
+      // way to deliver it.
+      for (const [id, pending] of this.#pending) {
+        if (pending.socket !== socket) continue;
+        this.#pending.delete(id);
+        pending.deliver({ id, type: 'error', error: 'The TV closed the connection' });
+      }
+    });
+
+    socket.on('error', (err) => {
+      log.warn(`Socket error to ${this.#opts.host}:`, err.message);
+    });
+  }
+
+  /** What a registered socket closing means for what we know about the set. */
+  #adopt(socket: WebSocket): void {
     socket.on('close', () => {
       // A socket dropped for not answering can close after its replacement
       // has connected. What follows is about THIS television's connection,
@@ -1010,19 +1141,7 @@ export class WebosClient {
       this.#standby = false;
       this.#setInput(undefined);
       this.#scheduleReconnect(0);
-      // Fail anything still waiting rather than leaving it to time out: the
-      // socket closing IS the answer, and six seconds of nothing is a worse
-      // way to deliver it.
-      for (const [id, resolve] of this.#pending) {
-        this.#pending.delete(id);
-        resolve({ id, type: 'error', error: 'The TV closed the connection' });
-      }
     });
-
-    socket.on('error', (err) => {
-      log.warn(`Socket error to ${this.#opts.host}:`, err.message);
-    });
-
   }
 
   /**
@@ -1048,20 +1167,23 @@ export class WebosClient {
               : 'The TV did not answer the pairing request',
           ),
         );
-      }, PAIR_TIMEOUT_MS);
+      }, this.#opts.pairTimeoutMs ?? PAIR_TIMEOUT_MS);
 
-      this.#pending.set(id, (frame) => {
-        // PROMPT is an interim reply, not the answer: the TV is asking
-        // someone to press Yes with the remote. Keep waiting for `registered`
-        // rather than treating it as either success or failure.
-        if (frame.payload?.['pairingType'] === 'PROMPT' && frame.type !== 'registered') {
-          waitingOnPrompt = true;
-          log.warn(`${this.#opts.host} is asking to be paired — accept the prompt on the TV`);
-          return;
-        }
-        clearTimeout(timer);
-        this.#pending.delete(id);
-        resolve(frame);
+      this.#pending.set(id, {
+        socket,
+        deliver: (frame) => {
+          // PROMPT is an interim reply, not the answer: the TV is asking
+          // someone to press Yes with the remote. Keep waiting for
+          // `registered` rather than treating it as either success or failure.
+          if (frame.payload?.['pairingType'] === 'PROMPT' && frame.type !== 'registered') {
+            waitingOnPrompt = true;
+            log.warn(`${this.#opts.host} is asking to be paired — accept the prompt on the TV`);
+            return;
+          }
+          clearTimeout(timer);
+          this.#pending.delete(id);
+          resolve(frame);
+        },
       });
 
       socket.send(JSON.stringify({ id, type: 'register', payload }), (err) => {
@@ -1070,10 +1192,18 @@ export class WebosClient {
         this.#pending.delete(id);
         reject(err);
       });
+    }).catch((err: unknown) => {
+      // A prompt went up and was not accepted: see PROMPT_QUIET_MS.
+      if (waitingOnPrompt) this.#promptedAt = Date.now();
+      throw err;
     });
 
     const failure = failureOf(reply);
-    if (failure) throw new Error(`The TV refused to pair: ${failure}`);
+    if (failure) {
+      if (waitingOnPrompt) this.#promptedAt = Date.now();
+      throw new Error(`The TV refused to pair: ${failure}`);
+    }
+    this.#promptedAt = 0;
 
     const key = reply.payload?.['client-key'];
     if (typeof key === 'string' && key && key !== this.#clientKey) {
@@ -1117,4 +1247,10 @@ export class WebosClient {
       log.warn(`Could not write the pairing key to ${this.#opts.keyFile}:`, err);
     }
   }
+}
+
+/** What a press reports when the set will not say whether it is on. */
+function refusedPower(answer: PowerRefused): string {
+  log.warn(`The TV refused to report its power state: ${answer.refused}`);
+  return `The TV would not say whether it is on (${answer.refused}), so it was left alone`;
 }

@@ -569,7 +569,7 @@ and hand it to the existing `MediaArt.register()`. The panel keeps receiving
 
 ## 10. XML: the one new dependency
 
-The server has two runtime dependencies (`ws`, `yaml`) and
+At the time the server had two runtime dependencies (`ws`, `yaml`) and
 [`ARCHITECTURE.md`](./ARCHITECTURE.md) §3 says that if it grew a database
 "something went wrong". So adding a third needs an argument.
 
@@ -606,7 +606,7 @@ Small, and mostly mechanical.
 | `panel/src/components/Browse.tsx` | tab list changes; search gains a source selector |
 | everything else | **untouched** |
 
-Bundle budget is unaffected — the JS shell is 37.8 KB against a 50 KB ceiling
+Bundle budget was unaffected — the JS shell was 37.8 KB against the 50 KB ceiling of the time
 and this adds no runtime, only different strings.
 
 ---
@@ -718,7 +718,7 @@ dependency and said the choice was reversible because it lives behind one
 interface. Building it showed the interface is four functions and the risky
 part is entity decoding alone — ten lines, and now covered by direct tests for
 the cases that fail silently, including `&amp;lt;` decoding to `&lt;` rather
-than `<`. So the server still has two runtime dependencies and the decision
+than `<`. So no XML library was added, and the decision
 stays open: swapping in a library means reimplementing `sonos/xml.ts` and
 nothing else.
 

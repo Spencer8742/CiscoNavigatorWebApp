@@ -108,7 +108,7 @@ a low heap reading does not rule out memory pressure.
 Secondary sources (Cisco Community, **[unverified]**) report Room Navigators
 shipping with 2 GB of RAM early on and 4 GB later, and one developer seeing
 crashes with an app around 150-200 MB. Useful for scale, not to be relied on.
-Note what that scale means: a ~50 KB gzipped bundle is nowhere near it. **The
+Note what that scale means: a ~90 KB gzipped bundle is nowhere near it. **The
 risk here is runtime memory -- decoded images and unbounded caches -- not code
 size**, and the two should not be confused when deciding what this panel can
 afford.

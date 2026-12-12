@@ -171,10 +171,23 @@ export class SonosStore {
   #topologyTimer: ReturnType<typeof setTimeout> | undefined;
   #positionWanted = new Set<string>();
   #refreshing = false;
+  /**
+   * A topology change arrived while something else held `#refreshing`.
+   *
+   * `#reconcileTopology` cannot run then, and before this it simply returned:
+   * nothing ran it again, so a regroup that landed during a refresh, a poll
+   * or another reconcile never re-shaped the subscriptions. A speaker that
+   * had just become its own coordinator got no AVTransport subscription and
+   * sat on screen as idle until the five-minute reconcile. Whoever releases
+   * `#refreshing` runs it now instead (`#release`).
+   */
+  #topologyDirty = false;
   /** When the last full read finished, so `#tick` can pace itself. */
   #lastFullRead = 0;
   /** Last reported update mode, so a change is announced exactly once. */
   #lastMode: 'live' | 'polling' | null = null;
+  /** Set by `dispose()`, so a run finishing during shutdown queues nothing. */
+  #disposed = false;
 
   constructor(deps: SonosStoreDeps) {
     this.#client = deps.client;
@@ -186,6 +199,7 @@ export class SonosStore {
 
   start(): void {
     if (!this.#client.enabled) return;
+    this.#disposed = false;
 
     // Read once immediately and ungated: the household must be known BEFORE
     // the first panel connects, or its `hello` frame carries an empty speaker
@@ -273,11 +287,13 @@ export class SonosStore {
     } catch (err) {
       log.debug('Sonos poll failed:', err);
     } finally {
-      this.#refreshing = false;
+      this.#release();
     }
   }
 
   dispose(): void {
+    this.#disposed = true;
+    this.#topologyDirty = false;
     clearInterval(this.#reconcileTimer);
     clearTimeout(this.#publishTimer);
     clearTimeout(this.#positionTimer);
@@ -473,8 +489,13 @@ export class SonosStore {
   }
 
   async #reconcileTopology(): Promise<void> {
-    if (this.#refreshing) return;
+    if (this.#refreshing) {
+      // Not dropped: run once whatever holds the flag lets go of it.
+      this.#topologyDirty = true;
+      return;
+    }
     this.#refreshing = true;
+    this.#topologyDirty = false;
     try {
       // Subscriptions first: grouping moves which speaker owns the transport,
       // and the new subscription delivers that speaker's current state
@@ -485,8 +506,25 @@ export class SonosStore {
     } catch (err) {
       log.debug('Reconciling after a topology change failed:', err);
     } finally {
-      this.#refreshing = false;
+      this.#release();
     }
+  }
+
+  /**
+   * Let go of `#refreshing`, and run topology work that waited on it.
+   *
+   * Every holder of the flag ends here — `refresh()`, `poll()` and
+   * `#reconcileTopology()` itself, since a regroup can land while a reconcile
+   * is still subscribing for the previous one. Re-run unconditionally rather
+   * than guessing whether the run that just ended happened to see the change:
+   * the household is read from the client at the moment the work runs, and
+   * re-shaping subscriptions that are already right costs nothing.
+   */
+  #release(): void {
+    this.#refreshing = false;
+    if (!this.#topologyDirty || this.#disposed) return;
+    this.#topologyDirty = false;
+    void this.#reconcileTopology();
   }
 
   /**
@@ -617,8 +655,8 @@ export class SonosStore {
     } catch (err) {
       log.warn('Failed to read Sonos state:', err);
     } finally {
-      this.#refreshing = false;
       this.#lastFullRead = Date.now();
+      this.#release();
     }
   }
 

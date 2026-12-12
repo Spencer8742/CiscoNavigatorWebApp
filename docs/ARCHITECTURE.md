@@ -12,11 +12,11 @@ Three moving parts, one of which is a Cisco appliance you cannot change:
 ```
 Room Navigator (Chromium 102, kiosk, 10.1")
         │  one origin, HTTPS
-        │  ├── GET  /            static shell (~40 KB gz)
+        │  ├── GET  /            static shell (~92 KB gz: ~75 JS, ~17 CSS)
         │  ├── WS   /ws          live state, one socket
         │  └── GET  /img/…       pre-sized JPEGs, immutable
         ▼
-navigator-panel (Node 22, ~25 MB container)
+navigator-panel (Node 22, one container)
         │  holds all credentials, all state, all retry logic
         ├── WS  ──▶ Home Assistant   (the house: lights, locks, sensors)
         ├── SOAP ─▶ Sonos           (the music: speakers, queue, library)
@@ -74,15 +74,29 @@ Preact also gives us: JSX/TSX with full type-checking, `preact/compat` as an
 escape hatch if some future library needs React, hooks for lifecycle-scoped
 cleanup (the leak protection above), and first-class Vite support.
 
-**Constraint applied:** Vite `build.target = 'chrome102'`, and an ESLint rule
-set that fails the build on the banned APIs listed in `ROOMOS.md` §1.
+**Constraint applied:** Vite `build.target = 'chrome102'` — which lowers
+*syntax* only, never APIs — plus three layers that fail CI on anything newer
+than the device (the banned list is in `ROOMOS.md` §1):
+
+1. `panel/tsconfig.json` pins `lib` to ES2021, so ES built-ins newer than the
+   floor (`Array.prototype.at` is fine, `toSorted`/`Object.groupBy` are not)
+   are type errors.
+2. `npm run lint`: ESLint with `eslint-plugin-compat` and Stylelint with
+   `stylelint-no-unsupported-browser-features`, both against
+   `chrome >= 102`, plus a rule banning `crypto.randomUUID` (secure contexts
+   only, so it can be missing on a plain-HTTP kiosk whatever the version).
+3. `npm run check:browser-apis` scans the built bundle against MDN's
+   browser-compat-data. The compat plugin's own data is stale and misses
+   things like `AbortSignal.timeout` and `URL.canParse`; this catches them,
+   including ones that arrive via a dependency.
 
 ---
 
 ## 3. Backend/proxy: **yes — and it is not optional**
 
-A small Node service, ~25 MB container, three runtime dependencies (`ws`,
-`yaml`, and nothing else). It exists for six concrete reasons, in order of
+A small Node service with five runtime dependencies: `ws`, `yaml`, `ssh2`
+for the SSH controls, and `parse-duration` plus `words-to-numbers` for spoken
+timer commands. It exists for six concrete reasons, in order of
 weight:
 
 **1. Credentials.** A Home Assistant long-lived access token in frontend code
@@ -137,7 +151,7 @@ went wrong.
 │  Chromium 102 · single tab · no chrome · storage wiped daily         │
 │                                                                       │
 │  ┌────────────────────────────────────────────────────────────────┐  │
-│  │  panel  (Preact + signals, ~40 KB gz)                          │  │
+│  │  panel  (Preact + signals, ~92 KB gz)                          │  │
 │  │                                                                 │  │
 │  │   Shell ── Router ── NavRail                                    │  │
 │  │     │                                                           │  │
@@ -154,7 +168,7 @@ went wrong.
                                 │  HTTPS + WSS · same origin · LAN
                                 │  Bearer PANEL_TOKEN
 ┌───────────────────────────────▼──────────────────────────────────────┐
-│  navigator-panel  (Node 22 · Docker · deps: ws, yaml)                │
+│  navigator-panel  (Node 22 · Docker · 5 runtime deps)                │
 │                                                                       │
 │  http/      static (immutable hashed assets) · /api · /img           │
 │  hub/       panel socket registry · snapshot on connect · fan-out    │
@@ -257,7 +271,7 @@ CiscoNavigatorWebApp/
 │           ├── tokens.css     # the design system, in custom properties
 │           └── base.css
 │
-├── server/                    # backend — deps: ws, yaml
+├── server/                    # backend — 5 runtime deps (see §3)
 │   └── src/
 │       ├── index.ts
 │       ├── env.ts             # env parsing + validation, fail-fast
@@ -281,7 +295,8 @@ CiscoNavigatorWebApp/
 **Why the split is where it is:** `panel/` and `server/` are separate npm
 workspaces with separate `package.json` files, so a frontend dependency can
 never accidentally end up in the server bundle or vice versa, and `npm ci
---omit=dev` in the container installs two runtime dependencies.
+--omit=dev` in the container installs only the server's five runtime
+dependencies.
 
 **The `domains/` directory is the designed extension point.** Adding support
 for a new Home Assistant domain — `vacuum`, `humidifier`, `water_heater` —
@@ -666,7 +681,7 @@ with the acceptance criteria that make "functional" checkable.
 | **7** | Slideshow | Crossfade, `decode()` gating, N+1/N+2 preload, ThumbHash, LRU, overlays | 30 min unattended with zero visible load; heap flat in DevTools |
 | **8** | Idle | Activity monitor, screensaver transitions, burn-in drift, wake-to-dashboard | Idles in, touches out instantly, survives overnight |
 | **9** | Hardening | Error boundary, watchdog, degraded modes, resync, self-recovery | Kill HA, Immich, and the backend in turn — UI degrades, never blanks |
-| **10** | Performance | Profile on-device, budget enforcement, bundle audit | <50 KB gz shell, <1.5 s cold to interactive, flat heap over 24 h |
+| **10** | Performance | Profile on-device, budget enforcement, bundle audit | JS < 120 KB and CSS < 24 KB gz (CI-enforced), <1.5 s cold to interactive, flat heap over 24 h |
 | **11** | Deployment | Compose, TLS, provisioning docs, update path | Reproducible from a clean machine following `DEPLOYMENT.md` |
 
 **Long-run acceptance test, run before calling this finished:** leave the panel
@@ -689,7 +704,7 @@ constrains bundle size. The panel reports the engine's own
 `jsHeapSizeLimit` in Settings -> Device, which is the only honest way to
 learn the number for a given device.
 
-**The bundle budget** is ours, not Cisco's. On a 4 GB Navigator a ~50 KB
+**The bundle budget** is ours, not Cisco's. On a 4 GB Navigator a ~90 KB
 gzipped bundle is three orders of magnitude below the documented failure
 mode, so this gate does not protect against it. What it does is keep weight
 a deliberate choice: adding a chart package or a date library should be a

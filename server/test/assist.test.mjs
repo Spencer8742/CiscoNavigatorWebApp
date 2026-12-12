@@ -428,3 +428,23 @@ test('browser wake fallback handles punctuated timers before HA intent too', asy
   assert.deepEqual(reply.result.panelCommand, { type: 'timer-start', durationMs: 300000 });
   assert.deepEqual(ha.assistPipelineRuns.map((run) => [run.start_stage, run.end_stage]), [['stt', 'stt']]);
 });
+
+test('spoken replies are proxied from tts_proxy and nowhere else on Home Assistant', async () => {
+  const tts = (p) => fetch(`http://127.0.0.1:${PANEL_PORT}/api/assist/tts?p=${encodeURIComponent(p)}&t=${TOKEN}`);
+
+  const ok = await tts('/api/tts_proxy/mock.mp3');
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('content-type'), 'audio/mpeg');
+
+  // `p` is decoded twice before it is checked, and fetch() resolves `%2e%2e`
+  // as `..` — so this once passed the `..` test and was then requested as
+  // /api/webhook/x, with the admin token, instead of a TTS file.
+  for (const escape of [
+    '/api/tts_proxy/%252e%252e/%252e%252e/api/webhook/x',
+    '/api/tts_proxy/%252E%252E/webhook/x',
+    '/api/tts_proxy/.%252e/webhook/x',
+  ]) {
+    const res = await tts(escape);
+    assert.equal(res.status, 400, `${escape} must be refused before anything is fetched`);
+  }
+});

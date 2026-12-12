@@ -1,5 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
+import { isPublicName } from '~/lib/hosts.ts';
 import { logger } from '~/lib/log.ts';
 import { streamUpstream } from '~/http/stream.ts';
 
@@ -31,6 +32,12 @@ const log = logger('media-art');
  * exist because an upstream itself produced the URL it stands for. There
  * is no request the panel can compose that reaches a host of its choosing.
  *
+ * A key pins the first request, not the last: an upstream answering with a
+ * redirect would otherwise choose the next host itself. So redirects are
+ * followed by hand, a few hops at most, and only to HTTPS on a public name —
+ * where a CDN sends you. The first URL may be on the LAN (a speaker's
+ * `/getaa`, the Plex server); no redirect may lead back into it.
+ *
  * The registry is bounded and evicts oldest-first: it is a lookup table for
  * what is currently on screen, not a cache.
  */
@@ -39,6 +46,7 @@ const log = logger('media-art');
 const MAX_ENTRIES = 4000;
 const MAX_BYTES = 4 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
+const MAX_REDIRECTS = 3;
 
 const ALLOWED_TYPES = new Set([
   'image/jpeg',
@@ -110,7 +118,7 @@ export class MediaArt {
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
     try {
-      const upstream = await fetch(target, { signal: controller.signal, redirect: 'follow' });
+      const upstream = await fetchFollowingSafely(target, controller.signal);
       if (!upstream.ok || !upstream.body) {
         res.writeHead(upstream.status === 404 ? 404 : 502, { 'content-type': 'text/plain' });
         res.end('Artwork unavailable');
@@ -149,5 +157,30 @@ export class MediaArt {
     } finally {
       clearTimeout(timer);
     }
+  }
+}
+
+/**
+ * GET `start`, following at most MAX_REDIRECTS redirects, each of which must
+ * be HTTPS to a public name. Throws on a refused or endless redirect; the
+ * caller answers 502, which the panel shows as its placeholder.
+ */
+async function fetchFollowingSafely(start: string, signal: AbortSignal): Promise<Response> {
+  let url = new URL(start);
+  for (let hop = 0; ; hop++) {
+    const res = await fetch(url, { signal, redirect: 'manual' });
+    if (res.status < 300 || res.status >= 400 || res.status === 304) return res;
+
+    const location = res.headers.get('location');
+    await res.body?.cancel();
+    if (!location) throw new Error(`redirect without a Location from ${url.host}`);
+    if (hop >= MAX_REDIRECTS) throw new Error(`more than ${MAX_REDIRECTS} redirects from ${new URL(start).host}`);
+
+    const next = new URL(location, url);
+    if (next.protocol !== 'https:' || next.username || next.password || !isPublicName(next.hostname)) {
+      log.warn(`Artwork from ${url.host} redirected to ${next.protocol}//${next.host} — not followed`);
+      throw new Error('redirect refused');
+    }
+    url = next;
   }
 }

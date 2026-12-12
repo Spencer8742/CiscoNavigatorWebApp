@@ -5,6 +5,7 @@ import { logger } from '~/lib/log.ts';
 import type { PanelAuth } from '~/http/auth.ts';
 import type { ConfigStore } from '~/config/load.ts';
 import { panelIdOf } from '@shared/protocol.ts';
+import { panelConfig } from '~/config/panel.ts';
 import type {
   BackendHealth,
   AppleTvCommand,
@@ -204,7 +205,7 @@ export class Hub {
     // Push config changes to every panel. No reload — the panel applies the
     // new config to its signals and the affected parts of the UI update.
     deps.config.onChange((cfg) => {
-      this.broadcast({ t: 'config', config: cfg });
+      this.broadcast({ t: 'config', config: panelConfig(cfg) });
     });
 
     this.#startSweep();
@@ -251,7 +252,8 @@ export class Hub {
     const music = this.#deps.getPlayers();
     this.#send(panel, {
       t: 'hello',
-      config: this.#deps.config.current,
+      // Never the raw config: see config/panel.ts for what is held back.
+      config: panelConfig(this.#deps.config.current),
       states: this.#deps.getStates(),
       health: this.#deps.getHealth(),
       now: Date.now(),
@@ -527,12 +529,15 @@ export class Hub {
       }
 
       case 'photos': {
+        // Echo the id: the panel times a request out after ten seconds, and a
+        // reply matched first-come would then answer the request after it.
         if (!this.#deps.onPhotos) {
-          this.#send(panel, { t: 'photos', photos: [] });
+          this.#send(panel, { t: 'photos', ref: msg.id, photos: [] });
           return;
         }
         const reply = await this.#deps.onPhotos(msg.count);
-        if (reply) this.#send(panel, reply);
+        if (reply?.t === 'photos') this.#send(panel, { ...reply, ref: msg.id });
+        else if (reply) this.#send(panel, reply);
         break;
       }
 
