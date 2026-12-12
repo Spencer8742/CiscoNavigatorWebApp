@@ -610,6 +610,11 @@ controls:
   #
   # The PASSWORD is not written here — this file is sent to the panel. Set
   # ROOMOS_PASSWORD in .env. Use a local user with the Integrator role.
+  #
+  # The device's HTTPS certificate is pinned the first time it connects, in
+  # roomos-certs.json beside this file; a device that later presents a
+  # different certificate is refused before the password is sent. Reset the
+  # device or gave it a new certificate? Delete its line from that file.
   roomos: []
   #  - id: desk_pro
   #    name: Desk Pro

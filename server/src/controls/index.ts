@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path';
 import { logger } from '~/lib/log.ts';
 import { KeyLight } from '~/controls/keylight.ts';
 import { WebosClient } from '~/tv/webos.ts';
@@ -119,6 +120,8 @@ const HOST_WAKE_MS = 45_000;
 export class Controls {
   readonly #deps: ControlsDeps;
   readonly #ssh: SshRunner;
+  /** Where RoomOS certificates are pinned; see RoomosClient. */
+  readonly #roomosPins: string;
   /** Live key lights, by config id. Rebuilt on every config change. */
   #lights = new Map<string, KeyLight>();
   #tvs = new Map<string, WebosClient>();
@@ -131,6 +134,9 @@ export class Controls {
   constructor(deps: ControlsDeps) {
     this.#deps = deps;
     this.#ssh = new SshRunner(deps.sshKnownHostsFile);
+    // Beside the SSH pins, which are beside dashboard.yaml: one directory
+    // holds everything this backend has learned to trust.
+    this.#roomosPins = join(dirname(deps.sshKnownHostsFile), 'roomos-certs.json');
     this.reload();
   }
 
@@ -282,6 +288,7 @@ export class Controls {
         host: dev.host,
         username: dev.username,
         password: this.#deps.roomosPassword(dev.id),
+        pinFile: this.#roomosPins,
       };
       const existing = this.#roomos.get(dev.id);
       if (existing?.matches(opts)) {

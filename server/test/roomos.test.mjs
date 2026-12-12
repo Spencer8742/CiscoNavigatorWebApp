@@ -1,7 +1,9 @@
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { X509Certificate } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MockRoomos } from './mock-roomos.mjs';
@@ -18,6 +20,8 @@ const { RoomosClient, Controls, ConfigStore } = await import('../dist/testkit.js
 const PORT = 19830;
 let device;
 let dir;
+/** The mock's certificate fingerprint, as the client pins it. */
+let fingerprint;
 
 async function waitFor(check, what, timeoutMs = 4000) {
   const until = Date.now() + timeoutMs;
@@ -37,6 +41,7 @@ before(async () => {
     'req', '-x509', '-newkey', 'rsa:2048', '-keyout', key, '-out', cert,
     '-days', '1', '-nodes', '-subj', '/CN=127.0.0.1',
   ], { stdio: 'ignore' });
+  fingerprint = new X509Certificate(readFileSync(cert)).fingerprint256;
   device = new MockRoomos(PORT, { cert, key });
   await device.start();
 });
@@ -52,6 +57,9 @@ function client(opts = {}) {
     host: `127.0.0.1:${PORT}`,
     username: 'panel',
     password: 'secret',
+    // Beside the SSH pins, where Controls puts it. Every test talks to the
+    // same mock, so they all agree on the one certificate pinned here.
+    pinFile: join(dir, 'roomos-certs.json'),
     ...opts,
   });
 }
@@ -138,6 +146,81 @@ describe('RoomosClient', () => {
       assert.equal('Instance' in device.commands[1].params, false);
     } finally {
       device.rejectInstance = false;
+      c.stop();
+    }
+  });
+
+  test('pins the certificate the first time it logs in', async () => {
+    const pinFile = join(dir, 'pins-first.json');
+    const c = client({ pinFile });
+    c.start();
+    try {
+      await waitFor(() => c.state.reachable, 'connected');
+      await waitFor(async () => {
+        try {
+          return JSON.parse(await readFile(pinFile, 'utf8'))['desk_pro'] === fingerprint;
+        } catch {
+          return false;
+        }
+      }, 'the fingerprint pinned under the device id');
+    } finally {
+      c.stop();
+    }
+  });
+
+  test('a different certificate is refused before the password is sent', async () => {
+    // An impostor at the device's address — or a device that was reset —
+    // presents another certificate. The admin password must not reach it.
+    const pinFile = join(dir, 'pins-mismatch.json');
+    const pinned = JSON.stringify({ desk_pro: 'AA:'.repeat(31) + 'AA' });
+    await writeFile(pinFile, pinned);
+    const reached = device.tcpConnections;
+    const upgrades = device.upgrades;
+    const c = client({ pinFile });
+    c.start();
+    try {
+      await waitFor(() => device.tcpConnections > reached, 'a connection to the device');
+      // Long enough for an upgrade request to have followed, had one been sent.
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(device.upgrades, upgrades, 'no request, so no password, went to it');
+      assert.equal(c.state.reachable, false);
+      assert.equal(await readFile(pinFile, 'utf8'), pinned, 'and the pin is not replaced');
+    } finally {
+      c.stop();
+    }
+  });
+
+  test('an unreadable pin file is refused, not taken as nothing pinned', async () => {
+    const pinFile = join(dir, 'pins-broken.json');
+    await writeFile(pinFile, '{"desk_pro": "AB:');
+    const upgrades = device.upgrades;
+    const c = client({ pinFile });
+    c.start();
+    try {
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(device.upgrades, upgrades);
+      assert.equal(c.state.reachable, false);
+      assert.equal(await readFile(pinFile, 'utf8'), '{"desk_pro": "AB:');
+    } finally {
+      c.stop();
+    }
+  });
+
+  test('a connection that stops answering is dropped and made again', async () => {
+    // Held for weeks: a device that goes away without closing it used to
+    // stay "reachable", showing whatever it last reported, for good.
+    const c = client({ livenessMs: 100 });
+    c.start();
+    try {
+      await waitFor(() => c.state.reachable, 'connected');
+      const connections = device.connections;
+      device.silent = true;
+      await waitFor(() => !c.state.reachable, 'the silence noticed', 3000);
+      device.silent = false;
+      await waitFor(() => c.state.reachable, 'connected again', 6000);
+      assert.ok(device.connections > connections, 'over a new connection');
+    } finally {
+      device.silent = false;
       c.stop();
     }
   });
