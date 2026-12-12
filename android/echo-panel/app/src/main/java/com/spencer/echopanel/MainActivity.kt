@@ -3,6 +3,7 @@ package com.spencer.echopanel
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.*
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
@@ -28,6 +29,10 @@ import kotlin.math.sin
 private const val PERMISSION_REQUEST = 8742
 private const val DEFAULT_PANEL_URL = "https://assistant.ts.blasters.app/?panel=echo-show&nativeWake=1"
 private const val PREFS = "echo-panel"
+private const val TAG = "MainActivity"
+/** A file name in the APK's assets: the only place a wake model can come from. */
+private val SAFE_ASSET = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.onnx$")
+private val INTENT_KEYS = listOf("panel_url", "wake_model_name", "wake_model_path", WakeSensitivity.KEY)
 
 class MainActivity : Activity() {
     private lateinit var webView: WebView
@@ -109,10 +114,11 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        // Read before applying: applying consumes the extras.
+        val modelChanged = listOf("wake_model_name", "wake_model_path").any { intent.hasExtra(it) }
         if (applyIntentSettings(intent)) {
             voice?.resetClient()
-            if (listOf("wake_model_name", "wake_model_path").any { intent.hasExtra(it) })
-                voice?.reloadModels()
+            if (modelChanged) voice?.reloadModels()
             webView.loadUrl(panelUrl())
         }
     }
@@ -223,25 +229,85 @@ class MainActivity : Activity() {
         if (!bound) bound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
+    /**
+     * Settings sent with `adb shell am start ... --es <key> <value>`.
+     *
+     * This activity is exported -- it is the launcher and the HOME screen -- so
+     * any app on the device can send it the same intent. The panel URL is not
+     * an ordinary setting: its origin is the one this WebView trusts, which is
+     * granted the microphone without asking and handed the native bridge. So a
+     * change of ORIGIN is never applied silently. It is put on the screen and
+     * applied only when somebody at the device accepts it, which costs one tap
+     * when provisioning over adb and stops another app repointing the panel at
+     * a page of its own. A change within the same origin (a different
+     * `?panel=` id, say) cannot move that trust and is applied directly.
+     *
+     * Returns true when something was applied now; an origin change applies
+     * later, from the dialog.
+     */
     private fun applyIntentSettings(intent: Intent?): Boolean {
         if (intent == null) return false
         val editor = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
         var changed = false
-        for (key in listOf("panel_url", "wake_model_name", "wake_model_path")) {
-            intent.getStringExtra(key)?.trim()?.takeIf { it.isNotEmpty() }?.let {
-                if (key != "panel_url" || it.startsWith("https://")) {
-                    editor.putString(key, it)
+
+        intent.getStringExtra("panel_url")?.trim()?.takeIf { it.isNotEmpty() }?.let { requested ->
+            when {
+                !requested.startsWith("https://") -> Log.w(TAG, "Ignoring panel_url: only https:// is accepted")
+                sameOrigin(Uri.parse(requested), Uri.parse(panelUrl())) -> {
+                    editor.putString("panel_url", requested)
                     changed = true
                 }
+                else -> confirmPanelUrl(requested)
             }
         }
-        if (intent.hasExtra("wake_threshold")) {
+
+        intent.getStringExtra("wake_model_name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            editor.putString("wake_model_name", it)
+            changed = true
+        }
+        intent.getStringExtra("wake_model_path")?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            if (SAFE_ASSET.matches(it)) {
+                editor.putString("wake_model_path", it)
+                changed = true
+            } else {
+                Log.w(TAG, "Ignoring wake_model_path \"$it\": expected the name of an .onnx file in the APK assets")
+            }
+        }
+
+        if (intent.hasExtra(WakeSensitivity.KEY)) {
             editor.putFloat(WakeSensitivity.KEY, WakeSensitivity.normalizeThreshold(
                 intent.getFloatExtra(WakeSensitivity.KEY, WakeSensitivity.DEFAULT_THRESHOLD)))
             changed = true
         }
+
+        // Consumed. getIntent() is read again whenever the activity is
+        // recreated, and must neither ask a second time nor re-apply a value
+        // that has been changed since.
+        for (key in INTENT_KEYS) intent.removeExtra(key)
         if (changed) editor.apply()
         return changed
+    }
+
+    private fun sameOrigin(a: Uri, b: Uri): Boolean =
+        a.scheme == b.scheme && a.host == b.host && a.port == b.port
+
+    /** Ask on the screen before trusting a different server. See applyIntentSettings. */
+    private fun confirmPanelUrl(requested: String) {
+        val current = Uri.parse(panelUrl()).host ?: "the current server"
+        val next = Uri.parse(requested).host ?: requested
+        AlertDialog.Builder(this)
+            .setTitle("Change the panel's server?")
+            .setMessage(
+                "Something on this device asked to load the panel from\n\n$requested\n\n" +
+                    "instead of $current. The page there will be able to use the microphone.",
+            )
+            .setPositiveButton("Use $next") { _, _ ->
+                getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("panel_url", requested).apply()
+                voice?.resetClient()
+                if (::webView.isInitialized) webView.loadUrl(panelUrl())
+            }
+            .setNegativeButton("Keep $current", null)
+            .show()
     }
 
     private inner class NativeBridge {
@@ -291,14 +357,14 @@ class MainActivity : Activity() {
                 .setTransferMode(AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build().also {
                     check(it.write(pcm, 0, pcm.size) == pcm.size)
                 }
-        }.onFailure { Log.e("MainActivity", "Chime initialization failed", it) }
+        }.onFailure { Log.e(TAG, "Chime initialization failed", it) }
     }
 
     private fun playListeningChime() {
         runCatching {
             chime?.apply { stop(); reloadStaticData(); setPlaybackHeadPosition(0); play() }
-            Log.i("MainActivity", "Listening chime started")
-        }.onFailure { Log.e("MainActivity", "Chime playback failed", it) }
+            Log.i(TAG, "Listening chime started")
+        }.onFailure { Log.e(TAG, "Chime playback failed", it) }
     }
 
     private fun hideSystemUi() {
