@@ -8,8 +8,11 @@ import { markActivity, narrow, prefs, showToast } from '~/state/ui.ts';
 import { setPageLayout } from '~/net/socket.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import {
+  PAGE_BOX_ID,
   clampBox,
   contentScale,
+  fitPage,
+  pageBox,
   measureBoxes,
   moveBox,
   reshapeBox,
@@ -93,14 +96,28 @@ interface EditState {
 export const layoutEdit = signal<EditState | null>(null);
 
 /**
- * The arranged page's size in pixels, and what one rem is, right now.
+ * The arranged AREA's size in pixels, and what one rem is, right now.
  *
- * Boxes are percentages and natural sizes are rem, so turning one into a
- * scale needs both. Kept in a signal so every box re-scales together when
- * the window, or the panel's own viewport, changes size. Only one page is
- * ever mounted, so one signal is enough.
+ * Kept in a signal so everything re-fits together when the window, or the
+ * panel's own viewport, changes size. Only one page is ever mounted, so one
+ * signal is enough. The layout's own page is fitted inside this area — see
+ * `fitPage` — and boxes are percentages of that page.
  */
 const page = signal({ width: 0, height: 0, rem: 16 });
+
+/** The layout's page, in pixels inside the area, plus the current rem. */
+interface Canvas {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  rem: number;
+}
+
+function canvasOf(layout: PageLayout): Canvas {
+  const area = page.value;
+  return { ...fitPage(layout[PAGE_BOX_ID], area.width, area.height), rem: area.rem };
+}
 
 function readPage(node: HTMLElement): void {
   const rect = node.getBoundingClientRect();
@@ -141,16 +158,17 @@ function boxStyle(box: LayoutBox): JSX.CSSProperties {
  * Width and height are written in rem and so are scaled by the zoom along
  * with the content, which is exactly what makes the body fill its box.
  */
-function bodyStyle(box: LayoutBox): JSX.CSSProperties | undefined {
+function bodyStyle(box: LayoutBox, canvas: Canvas): JSX.CSSProperties | undefined {
   if (!box.bw || !box.bh) return undefined;
-  const { width, height, rem } = page.value;
-  const scale = contentScale(box, width, height, rem);
+  const scale = contentScale(box, canvas.width, canvas.height, canvas.rem);
   return {
     right: 'auto',
     bottom: 'auto',
     width: `${box.bw}rem`,
     height: `${box.bh}rem`,
-    overflow: 'hidden',
+    // Not clipped: the natural size is rounded on its way to disk, and a
+    // hair lost there must not shave the last glyph off a readout.
+    overflow: 'visible',
     zoom: Math.round(scale * 10000) / 10000,
   };
 }
@@ -180,6 +198,7 @@ export function Arrange({
   class?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLDivElement>(null);
   const edit = layoutEdit.value?.key === layoutKey ? layoutEdit.value : null;
   const saved = narrow.value ? undefined : prefs.value.pageLayouts[layoutKey];
   const layout = edit?.draft ?? saved;
@@ -223,16 +242,22 @@ export function Arrange({
     // box, and the boxes have to describe that, not the window it was in.
     await nextFrame();
     let draft: PageLayout = {};
+    if (ref.current) readPage(ref.current);
+    const area = page.peek();
     if (saved) {
-      // A box saved before scaling existed has no natural size. Give it the
-      // size it is drawn at now, so from here on it scales like the rest.
-      if (ref.current) readPage(ref.current);
-      const { width, height, rem } = page.peek();
-      for (const [id, box] of Object.entries(saved)) draft[id] = withBase({ ...box }, width, height, rem);
+      // A layout saved before pages and scaling were recorded has neither a
+      // page shape nor natural sizes. Give it this page and the sizes it is
+      // drawn at now, so from here on it behaves like any other.
+      const within = fitPage(saved[PAGE_BOX_ID], area.width, area.height);
+      for (const [id, box] of Object.entries(saved)) {
+        draft[id] = withBase({ ...box }, within.width, within.height, area.rem);
+      }
     } else if (ref.current) {
       beforeMeasure?.(ref.current);
       draft = measureBoxes(ref.current, elements.map((e) => e.id));
     }
+    // The shape of the page this layout is a picture of.
+    if (!draft[PAGE_BOX_ID]) draft[PAGE_BOX_ID] = pageBox(area.width, area.height, area.rem);
     layoutEdit.value = { key: layoutKey, draft, selected: null };
   }
 
@@ -253,33 +278,49 @@ export function Arrange({
     );
   }
 
+  const canvas = canvasOf(layout);
+
   return (
     <div
       class={className ? `arrange ${className}` : 'arrange'}
       data-free=""
       data-editing={edit ? '' : undefined}
       ref={ref}
-      onPointerDown={(e) => {
-        // A press on empty canvas clears the selection.
-        if (edit && e.target === e.currentTarget) select(null);
-      }}
     >
-      {elements.map((element) => {
-        const box = layout[element.id];
-        if (!box || box.hidden) return null;
-        return (
-          <FreeItem
-            key={element.id}
-            element={element}
-            box={box}
-            editing={!!edit}
-            selected={edit?.selected === element.id}
-            canvas={ref}
-          />
-        );
-      })}
+      {/* The layout's own page: the largest rectangle of the shape it was
+          made on that fits here, centred. Every box is a percentage of it. */}
+      <div
+        class="arrange-canvas"
+        ref={canvasRef}
+        style={{
+          left: `${canvas.left}px`,
+          top: `${canvas.top}px`,
+          width: `${canvas.width}px`,
+          height: `${canvas.height}px`,
+        }}
+        onPointerDown={(e) => {
+          // A press on empty canvas clears the selection.
+          if (edit && e.target === e.currentTarget) select(null);
+        }}
+      >
+        {elements.map((element) => {
+          const box = layout[element.id];
+          if (!box || box.hidden) return null;
+          return (
+            <FreeItem
+              key={element.id}
+              element={element}
+              box={box}
+              editing={!!edit}
+              selected={edit?.selected === element.id}
+              canvas={canvas}
+              canvasRef={canvasRef}
+            />
+          );
+        })}
+      </div>
       {editButton}
-      {edit ? <Toolbar label={label} elements={elements} edit={edit} /> : null}
+      {edit ? <Toolbar label={label} elements={elements} edit={edit} canvas={canvas} /> : null}
     </div>
   );
 }
@@ -314,20 +355,22 @@ function FreeItem({
   editing,
   selected,
   canvas,
+  canvasRef,
 }: {
   element: LayoutElement;
   box: LayoutBox;
   editing: boolean;
   selected: boolean;
-  canvas: { current: HTMLDivElement | null };
+  canvas: Canvas;
+  canvasRef: { current: HTMLDivElement | null };
 }) {
   const drag = useRef<Drag | null>(null);
 
   function start(e: PointerEvent, corner: Corner | null) {
-    if (e.button !== 0 || !canvas.current) return;
+    if (e.button !== 0 || !canvasRef.current) return;
     e.preventDefault();
     e.stopPropagation();
-    const rect = canvas.current.getBoundingClientRect();
+    const rect = canvasRef.current.getBoundingClientRect();
     drag.current = {
       pointer: e.pointerId,
       corner,
@@ -372,9 +415,12 @@ function FreeItem({
     <div
       class={element.fill ? 'free-item free-fill' : 'free-item'}
       data-selected={selected ? '' : undefined}
+      /* The name tag sits above the box so it never covers the element —
+         except at the very top of the page, where above is off screen. */
+      data-top={box.y < 4 ? '' : undefined}
       style={boxStyle(box)}
     >
-      <div class="free-item-body" style={bodyStyle(box)}>
+      <div class="free-item-body" style={bodyStyle(box, canvas)}>
         {element.render()}
       </div>
       {editing ? (
@@ -384,20 +430,22 @@ function FreeItem({
           {...handlers}
           aria-label={`Move ${element.label}`}
         >
-          <span class="free-label truncate">{element.label}</span>
-          <button
-            type="button"
-            class="free-hide"
-            aria-label={`Hide ${element.label}`}
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              updateBox(element.id, { ...box, hidden: true });
-              select(null);
-            }}
-          >
-            <Icon name="minus" size="0.875rem" weight={2.4} />
-          </button>
+          <span class="free-tag">
+            <span class="free-label truncate">{element.label}</span>
+            <button
+              type="button"
+              class="free-hide"
+              aria-label={`Hide ${element.label}`}
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                updateBox(element.id, { ...box, hidden: true });
+                select(null);
+              }}
+            >
+              <Icon name="minus" size="0.75rem" weight={2.6} />
+            </button>
+          </span>
           {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
             <span
               key={corner}
@@ -417,10 +465,12 @@ function Toolbar({
   label,
   elements,
   edit,
+  canvas,
 }: {
   label: string;
   elements: LayoutElement[];
   edit: EditState;
+  canvas: Canvas;
 }) {
   // Keyboard nudging for the selected element: arrows move it by half a
   // percent, Shift by two; Delete hides it; Escape lets go of it.
@@ -478,7 +528,7 @@ function Toolbar({
               class="layout-chip"
               onClick={() => {
                 const box = edit.draft[el.id];
-                const { width, height, rem } = page.peek();
+                const { width, height, rem } = canvas;
                 updateBox(
                   el.id,
                   box ? { ...box, hidden: undefined } : withBase(clampBox(NEW_BOX), width, height, rem),
