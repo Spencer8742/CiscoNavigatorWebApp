@@ -92,3 +92,25 @@ test('a hand-edited prefs file with a broken layout still loads', async () => {
     assert.deepEqual(open().for('office').pageLayouts, { home: { ok: { x: 1, y: 2, w: 3, h: 4 } } });
   });
 });
+
+test('a natural size is kept when both halves are sane, and dropped otherwise', async () => {
+  await withStore(async (_dir, open) => {
+    const store = open();
+    store.setPageLayout(
+      'home',
+      {
+        ok: { x: 0, y: 0, w: 10, h: 10, bw: 12.345, bh: 6 },
+        half: { x: 0, y: 0, w: 10, h: 10, bw: 12 },
+        huge: { x: 0, y: 0, w: 10, h: 10, bw: 1e9, bh: 6 },
+        text: { x: 0, y: 0, w: 10, h: 10, bw: '12', bh: 6 },
+      },
+      'office',
+    );
+    assert.deepEqual(store.for('office').pageLayouts.home, {
+      ok: { x: 0, y: 0, w: 10, h: 10, bw: 12.35, bh: 6 },
+      half: { x: 0, y: 0, w: 10, h: 10 },
+      huge: { x: 0, y: 0, w: 10, h: 10 },
+      text: { x: 0, y: 0, w: 10, h: 10 },
+    });
+  });
+});

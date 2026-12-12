@@ -554,6 +554,19 @@ function sanitizeBox(raw: unknown): LayoutBox | null {
     h: pct(height),
   };
   if (input['hidden'] === true) box.hidden = true;
+
+  // The natural content size, both or neither: half a size cannot scale.
+  const bw = input['bw'];
+  const bh = input['bh'];
+  const base = (n: unknown): n is number =>
+    typeof n === 'number' &&
+    Number.isFinite(n) &&
+    n >= PAGE_LAYOUT_LIMITS.baseMin &&
+    n <= PAGE_LAYOUT_LIMITS.baseMax;
+  if (base(bw) && base(bh)) {
+    box.bw = pct(bw);
+    box.bh = pct(bh);
+  }
   return box;
 }
 
