@@ -473,9 +473,9 @@ describe('keeping the input in sync', () => {
    */
 
   test('a change the subscription never pushed is still picked up', async () => {
-    const quiet = new MockWebosTv(19870);
+    const quiet = new MockWebosTv(19880);
     await quiet.start();
-    const c = client({ host: '127.0.0.1:19870', syncMs: 200 });
+    const c = client({ host: '127.0.0.1:19880', syncMs: 200 });
     await c.switchInput('HDMI_2');
     await waitFor(() => c.currentInput === 'HDMI_2', 'the first input');
 
@@ -488,9 +488,9 @@ describe('keeping the input in sync', () => {
   });
 
   test('a set in standby with its socket up stops claiming an input', async () => {
-    const standby = new MockWebosTv(19871);
+    const standby = new MockWebosTv(19881);
     await standby.start();
-    const c = client({ host: '127.0.0.1:19871', syncMs: 200 });
+    const c = client({ host: '127.0.0.1:19881', syncMs: 200 });
     await c.switchInput('HDMI_2');
     await waitFor(() => c.currentInput === 'HDMI_2', 'an input first');
 
