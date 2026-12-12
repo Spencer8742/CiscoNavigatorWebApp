@@ -38,6 +38,39 @@ export interface LayoutElement {
   fill?: boolean;
 }
 
+/**
+ * An id from dashboard.yaml, made safe to use as a layout key or element id.
+ *
+ * The server only keeps ids of letters, digits and `_ . : -`; anything else
+ * would be dropped there and the element would quietly fall off the page.
+ */
+export function layoutIdOf(id: string): string {
+  return id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80) || '_';
+}
+
+/**
+ * Tag the flow layout's nodes so the editor can measure them, for nodes a
+ * page cannot tag in JSX (a component's own root, a grid's children).
+ *
+ * `selectors` maps an element id to a CSS selector inside the container;
+ * `children` maps a selector to the ids of that node's children, in order.
+ * Run only at measure time, so the cost is one query per element, once.
+ */
+export function tagFlow(
+  container: HTMLElement,
+  selectors: Record<string, string>,
+  children: Record<string, readonly string[]> = {},
+): void {
+  for (const [id, selector] of Object.entries(selectors)) {
+    container.querySelector(selector)?.setAttribute('data-layout-id', id);
+  }
+  for (const [selector, ids] of Object.entries(children)) {
+    const parent = container.querySelector(selector);
+    if (!parent) continue;
+    ids.forEach((id, i) => parent.children[i]?.setAttribute('data-layout-id', id));
+  }
+}
+
 interface EditState {
   key: string;
   draft: PageLayout;

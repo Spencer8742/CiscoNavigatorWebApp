@@ -4,6 +4,8 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { Empty } from '~/components/Empty.tsx';
 import { EntityTile } from '~/components/EntityTile.tsx';
 import { activeRoom, markActivity } from '~/state/ui.ts';
+import { Arrange, layoutIdOf, tagFlow } from '~/layout/Arrange.tsx';
+import type { RoomConfig } from '@shared/config.ts';
 import { activeRoomEntities, activeRoomName, roomActivity } from '~/state/selectors.ts';
 
 /**
@@ -33,54 +35,70 @@ function RoomList() {
         ) : null}
       </div>
 
-      <div class="screen-body scroll">
-        {list.length === 0 ? (
-          <Empty icon="rooms" title="No rooms configured">
-            Add a <code>rooms:</code> section to <code>config/dashboard.yaml</code>.
-            Each room lists the Home Assistant entities it contains; the controls
-            shown adapt automatically to each entity's domain.
-          </Empty>
-        ) : (
-          <div class="room-grid">
-            {list.map((room) => {
-              const on = activity.get(room.id) ?? 0;
-              return (
-                <Pressable
-                  key={room.id}
-                  as="div"
-                  class="room-card p-lg"
-                  onPress={() => {
-                    activeRoom.value = room.id;
-                    markActivity();
-                  }}
-                  ariaLabel={room.name}
-                >
-                  <div class="room-card-icon" data-active={on > 0 ? '' : undefined}>
-                    <Icon name={room.icon} size="1.75rem" weight={1.6} />
-                  </div>
-                  <div class="room-card-body">
-                    <div class="room-card-name truncate">{room.name}</div>
-                    <div class="room-card-meta">
-                      {/* "3 on" is the question people actually have about a
-                          room they are not standing in. */}
-                      {on > 0
-                        ? `${on} on`
-                        : `${room.entities.length} ${room.entities.length === 1 ? 'device' : 'devices'}`}
-                    </div>
-                  </div>
-                  <Icon name="chevronRight" size="1.25rem" class="room-card-chev" />
-                </Pressable>
-              );
-            })}
+      <Arrange
+        layoutKey="rooms"
+        label="Rooms"
+        elements={list.map((room) => ({
+          id: layoutIdOf(room.id),
+          label: room.name,
+          fill: true,
+          render: () => roomCard(room, activity.get(room.id) ?? 0),
+        }))}
+        beforeMeasure={(container) =>
+          tagFlow(container, {}, { '.room-grid': list.map((room) => layoutIdOf(room.id)) })
+        }
+        flow={
+          <div class="screen-body scroll">
+            {list.length === 0 ? (
+              <Empty icon="rooms" title="No rooms configured">
+                Add a <code>rooms:</code> section to <code>config/dashboard.yaml</code>.
+                Each room lists the Home Assistant entities it contains; the controls
+                shown adapt automatically to each entity's domain.
+              </Empty>
+            ) : (
+              <div class="room-grid">{list.map((room) => roomCard(room, activity.get(room.id) ?? 0))}</div>
+            )}
           </div>
-        )}
-      </div>
+        }
+      />
     </div>
+  );
+}
+
+/** One room's card: the same node in the grid and in a free-placed box. */
+function roomCard(room: RoomConfig, on: number) {
+  return (
+    <Pressable
+      key={room.id}
+      as="div"
+      class="room-card p-lg"
+      onPress={() => {
+        activeRoom.value = room.id;
+        markActivity();
+      }}
+      ariaLabel={room.name}
+    >
+      <div class="room-card-icon" data-active={on > 0 ? '' : undefined}>
+        <Icon name={room.icon} size="1.75rem" weight={1.6} />
+      </div>
+      <div class="room-card-body">
+        <div class="room-card-name truncate">{room.name}</div>
+        <div class="room-card-meta">
+          {/* "3 on" is the question people actually have about a
+              room they are not standing in. */}
+          {on > 0
+            ? `${on} on`
+            : `${room.entities.length} ${room.entities.length === 1 ? 'device' : 'devices'}`}
+        </div>
+      </div>
+      <Icon name="chevronRight" size="1.25rem" class="room-card-chev" />
+    </Pressable>
   );
 }
 
 function RoomDetail() {
   const items = activeRoomEntities.value;
+  const roomId = activeRoom.value ?? '';
 
   return (
     <div class="screen screen-enter">
@@ -101,19 +119,34 @@ function RoomDetail() {
         </span>
       </div>
 
-      <div class="screen-body scroll">
-        {items.length === 0 ? (
-          <Empty icon="rooms" title="This room has no entities">
-            Add entity IDs under this room in <code>config/dashboard.yaml</code>.
-          </Empty>
-        ) : (
-          <div class="tile-grid">
-            {items.map((item) => (
-              <EntityTile key={item.id} item={item} size="lg" />
-            ))}
+      <Arrange
+        layoutKey={`room:${layoutIdOf(roomId)}`}
+        label={activeRoomName.value}
+        elements={items.map((item) => ({
+          id: layoutIdOf(item.id),
+          label: item.name,
+          fill: true,
+          render: () => <EntityTile item={item} size="lg" />,
+        }))}
+        beforeMeasure={(container) =>
+          tagFlow(container, {}, { '.tile-grid': items.map((item) => layoutIdOf(item.id)) })
+        }
+        flow={
+          <div class="screen-body scroll">
+            {items.length === 0 ? (
+              <Empty icon="rooms" title="This room has no entities">
+                Add entity IDs under this room in <code>config/dashboard.yaml</code>.
+              </Empty>
+            ) : (
+              <div class="tile-grid">
+                {items.map((item) => (
+                  <EntityTile key={item.id} item={item} size="lg" />
+                ))}
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        }
+      />
     </div>
   );
 }
