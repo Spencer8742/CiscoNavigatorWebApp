@@ -19,6 +19,7 @@ import { getToken } from '~/net/auth.ts';
 import { health, markActivity, screensaverActive } from '~/state/ui.ts';
 import * as act from '~/state/actions.ts';
 import type { PlayerQueue } from '@shared/protocol.ts';
+import { Arrange, tagFlow, type LayoutElement } from '~/layout/Arrange.tsx';
 
 /**
  * Now Playing.
@@ -59,99 +60,134 @@ export function Media() {
   const queue = queues.value.find((q) => q.id === player.queueId);
   const canShowNowPlaying = all.some((speaker) => speaker.state === 'playing' && speaker.media);
 
+  const playerBar = (
+    <div class="player-select-bar">
+      <Pressable
+        class="player-select"
+        onPress={() => setPicking(true)}
+        ariaLabel="Choose a player"
+      >
+        <Icon name="speaker" size="1.2rem" weight={1.8} />
+        <span class="player-select-name truncate">{player.name}</span>
+        <Icon name="chevronDown" size="1rem" weight={2.2} />
+      </Pressable>
+
+      <Pressable class="browse-button" onPress={() => setBrowseView('search')} ariaLabel="Search music">
+        <Icon name="search" size="1.1rem" weight={1.9} />
+        <span>Search</span>
+      </Pressable>
+
+      <Pressable
+        class="browse-button"
+        onPress={() => setBrowseView('library')}
+        ariaLabel="Recently played music"
+      >
+        <Icon name="clock" size="1.1rem" weight={1.9} />
+        <span>Recent</span>
+      </Pressable>
+
+      <Pressable class="browse-button" onPress={() => setHandoffOpen(true)} ariaLabel="Move playback">
+        <Icon name="next" size="1.1rem" weight={1.9} />
+        <span>Move</span>
+      </Pressable>
+
+      <Pressable
+        class="browse-button"
+        onPress={() => {
+          markActivity();
+          screensaverActive.value = true;
+        }}
+        disabled={!canShowNowPlaying}
+        ariaLabel="Show Now Playing screen"
+      >
+        <Icon name="expand" size="1.1rem" weight={1.9} />
+        <span>Now Playing</span>
+      </Pressable>
+
+      {/* Bass, sleep timer, inputs — real but occasional, so one tap away
+          rather than on the screen somebody uses while standing here. */}
+      <Pressable
+        class="browse-button p-sm"
+        onPress={() => setTuning(true)}
+        ariaLabel="Speaker settings"
+      >
+        <Icon name="settings" size="1.1rem" weight={1.9} />
+      </Pressable>
+    </div>
+  );
+
+  // Where the sound is coming from, and the way into changing it. One
+  // control does both jobs, because "which rooms?" and "add a room" are
+  // the same thought.
+  const groupBar = player.canGroup ? (
+    <Pressable class="group-bar" onPress={() => setGrouping(true)} ariaLabel="Group players">
+      <Icon name="speaker" size="1.1rem" weight={1.8} />
+      <span class="group-bar-label">Playing on</span>
+      <span class="group-bar-rooms truncate">{describeGroup(player, all)}</span>
+      <Icon name="next" size="1rem" weight={2} />
+    </Pressable>
+  ) : null;
+
+  const nowPlaying = (
+    <div class="screen-body scroll">
+      <NowPlaying player={player} queue={queue} />
+    </div>
+  );
+
+  // The queue gets its own entry rather than living inside Now Playing:
+  // it is a list you go into and act on, not a readout.
+  const queueBar = player.queueId ? (
+    <Pressable
+      class="queue-bar"
+      onPress={() => setQueueOpen(true)}
+      ariaLabel="Open the queue"
+      disabled={!queue || queue.count === 0}
+    >
+      <Icon name="list" size="1.1rem" weight={1.9} />
+      <span class="queue-bar-label">Queue</span>
+      <span class="queue-bar-count">
+        {!queue || queue.count === 0
+          ? 'Empty'
+          : queue.count === 1
+            ? '1 track'
+            : `${queue.count} tracks`}
+      </span>
+      <Icon name="next" size="1rem" weight={2} />
+    </Pressable>
+  ) : null;
+
+  /* The screen's pieces, for the layout editor. The sheets below stay
+     outside it: they cover the screen, they are not on it. */
+  const elements: LayoutElement[] = [
+    { id: 'media.player', label: 'Player and browse', render: () => playerBar },
+    ...(groupBar ? [{ id: 'media.group', label: 'Playing on', render: () => groupBar }] : []),
+    { id: 'media.now', label: 'Now playing', fill: true, render: () => nowPlaying },
+    ...(queueBar ? [{ id: 'media.queue', label: 'Queue', render: () => queueBar }] : []),
+  ];
+
   return (
     <div class="screen screen-enter">
-      <div class="player-select-bar">
-        <Pressable
-          class="player-select"
-          onPress={() => setPicking(true)}
-          ariaLabel="Choose a player"
-        >
-          <Icon name="speaker" size="1.2rem" weight={1.8} />
-          <span class="player-select-name truncate">{player.name}</span>
-          <Icon name="chevronDown" size="1rem" weight={2.2} />
-        </Pressable>
-
-        <Pressable class="browse-button" onPress={() => setBrowseView('search')} ariaLabel="Search music">
-          <Icon name="search" size="1.1rem" weight={1.9} />
-          <span>Search</span>
-        </Pressable>
-
-        <Pressable
-          class="browse-button"
-          onPress={() => setBrowseView('library')}
-          ariaLabel="Recently played music"
-        >
-          <Icon name="clock" size="1.1rem" weight={1.9} />
-          <span>Recent</span>
-        </Pressable>
-
-        <Pressable class="browse-button" onPress={() => setHandoffOpen(true)} ariaLabel="Move playback">
-          <Icon name="next" size="1.1rem" weight={1.9} />
-          <span>Move</span>
-        </Pressable>
-
-        <Pressable
-          class="browse-button"
-          onPress={() => {
-            markActivity();
-            screensaverActive.value = true;
-          }}
-          disabled={!canShowNowPlaying}
-          ariaLabel="Show Now Playing screen"
-        >
-          <Icon name="expand" size="1.1rem" weight={1.9} />
-          <span>Now Playing</span>
-        </Pressable>
-
-        {/* Bass, sleep timer, inputs — real but occasional, so one tap away
-            rather than on the screen somebody uses while standing here. */}
-        <Pressable
-          class="browse-button p-sm"
-          onPress={() => setTuning(true)}
-          ariaLabel="Speaker settings"
-        >
-          <Icon name="settings" size="1.1rem" weight={1.9} />
-        </Pressable>
-      </div>
-
-      {/* Where the sound is coming from, and the way into changing it. One
-          control does both jobs, because "which rooms?" and "add a room" are
-          the same thought. */}
-      {player.canGroup ? (
-        <Pressable class="group-bar" onPress={() => setGrouping(true)} ariaLabel="Group players">
-          <Icon name="speaker" size="1.1rem" weight={1.8} />
-          <span class="group-bar-label">Playing on</span>
-          <span class="group-bar-rooms truncate">{describeGroup(player, all)}</span>
-          <Icon name="next" size="1rem" weight={2} />
-        </Pressable>
-      ) : null}
-
-      <div class="screen-body scroll">
-        <NowPlaying player={player} queue={queue} />
-      </div>
-
-      {/* The queue gets its own entry rather than living inside Now Playing:
-          it is a list you go into and act on, not a readout. */}
-      {player.queueId ? (
-        <Pressable
-          class="queue-bar"
-          onPress={() => setQueueOpen(true)}
-          ariaLabel="Open the queue"
-          disabled={!queue || queue.count === 0}
-        >
-          <Icon name="list" size="1.1rem" weight={1.9} />
-          <span class="queue-bar-label">Queue</span>
-          <span class="queue-bar-count">
-            {!queue || queue.count === 0
-              ? 'Empty'
-              : queue.count === 1
-                ? '1 track'
-                : `${queue.count} tracks`}
-          </span>
-          <Icon name="next" size="1rem" weight={2} />
-        </Pressable>
-      ) : null}
+      <Arrange
+        layoutKey="media"
+        label="Media"
+        elements={elements}
+        beforeMeasure={(container) =>
+          tagFlow(container, {
+            'media.player': '.player-select-bar',
+            'media.group': '.group-bar',
+            'media.now': '.screen-body',
+            'media.queue': '.queue-bar',
+          })
+        }
+        flow={
+          <>
+            {playerBar}
+            {groupBar}
+            {nowPlaying}
+            {queueBar}
+          </>
+        }
+      />
 
       {picking ? (
         <PlayerPicker

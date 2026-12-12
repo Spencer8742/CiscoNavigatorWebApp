@@ -9,7 +9,7 @@ import { displayStateOf, keyLightFor, liveLabelOf, pressed, roomosStateOf } from
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
 import { KEY_LIGHT_MAX_KELVIN, KEY_LIGHT_MIN_KELVIN } from '@shared/protocol.ts';
 import { DeviceTile } from '~/components/DeviceTile.tsx';
-import { Arrange, type LayoutElement } from '~/layout/Arrange.tsx';
+import { Arrange, layoutIdOf, type LayoutElement } from '~/layout/Arrange.tsx';
 import type {
   ControlButton,
   ControlDevice,
@@ -105,16 +105,6 @@ export function Controls() {
       />
     </div>
   );
-}
-
-/**
- * An id from dashboard.yaml, made safe to use as a layout key or element id.
- *
- * The server only keeps ids of letters, digits and `_ . : -`; anything else
- * would be dropped there and the element would quietly fall off the page.
- */
-function layoutIdOf(id: string): string {
-  return id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80) || '_';
 }
 
 /** Every item on a page, as an element the layout editor can place on its own. */

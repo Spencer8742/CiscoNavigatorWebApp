@@ -276,7 +276,7 @@ export function Settings() {
           <OverlayToggle pref="layoutEditing" what="layout editor" label="Layout editing" />
         </div>
         <p class="settings-note">
-          Rearrange Home and Controls by hand. With this on, open this panel's own
+          Rearrange any page by hand. With this on, open this panel's own
           address{getPanelId() ? <> (the one ending <code>?panel={getPanelId()}</code>)</> : null}{' '}
           in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag
           an element to move it, drag a corner to resize it, and Save. This panel
