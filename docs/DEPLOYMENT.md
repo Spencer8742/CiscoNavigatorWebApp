@@ -1055,7 +1055,7 @@ Run this before declaring any performance work finished.
 | Check | How | Pass |
 |---|---|---|
 | Cold load | Network tab, disable cache, reload | Interactive < 1.5 s |
-| Bundle size | Network tab, transferred | JS < 50 KB, CSS < 12 KB gz |
+| Bundle size | Network tab, transferred | JS < 120 KB, CSS < 24 KB gz (CI's budget) |
 | Touch latency | Performance tab, record a tap | Visual change within 1 frame |
 | Screen transition | Performance tab, record a nav tap | No long tasks > 50 ms |
 | Idle CPU | Performance monitor, leave it alone 60 s | ~0% between clock ticks |

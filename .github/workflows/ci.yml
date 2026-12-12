@@ -40,6 +40,12 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      # The panel's Chromium 102 floor, in the source: ESLint for Web APIs
+      # and Stylelint for CSS. ES built-ins are held by panel/tsconfig.json's
+      # `lib`, which the typecheck above already enforces.
+      - name: Lint
+        run: npm run lint
+
       # Integration tests: a real backend process against a mock Home
       # Assistant speaking the real protocol. This is the job that matters —
       # the compressed-diff handling is where a silent regression would
@@ -51,6 +57,11 @@ jobs:
         run: npm run build
         env:
           APP_VERSION: ci-${{ github.sha }}
+
+      # The same floor, checked against the bundle that actually ships, with
+      # MDN's compatibility data — ESLint's compat data misses newer Web APIs.
+      - name: Browser API floor
+        run: npm run check:browser-apis
 
       # A self-imposed budget, NOT a device limit -- worth being exact about,
       # because the previous comment here claimed otherwise and the number

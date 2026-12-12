@@ -38,7 +38,7 @@ Full detail, with citations: **[`docs/ROOMOS.md`](docs/ROOMOS.md)**.
 ```
 Room Navigator ──── one origin, HTTPS ────▶ navigator-panel (Node)
   Preact + signals                            │  holds ALL credentials
-  ~17 KB gz                                   ├──▶ Home Assistant  (WebSocket)
+  ~92 KB gz                                   ├──▶ Home Assistant  (WebSocket)
   no credentials                              ├──▶ Sonos           (SOAP + events)
                                               ├──▶ Immich          (REST)
                                               ├──▶ Plex            (REST + Companion)
@@ -398,7 +398,7 @@ shared/     types and helpers used verbatim by both ends
 panel/      frontend (Preact + signals, Vite, target chrome102)
   domains/    ← add a Home Assistant domain here, nowhere else
               registry.tsx = how it looks · controls.tsx = how it works
-server/     backend  (Node 22, deps: ws + yaml)
+server/     backend  (Node 22; ws, yaml, ssh2 + two small parsers)
   ha/         WebSocket client · state store · service allow-list
   sonos/      Sonos, direct on the LAN · topology, events, control, browsing
   immich/     REST client · playlist · image proxy (originals unreachable)
