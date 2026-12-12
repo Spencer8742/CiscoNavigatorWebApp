@@ -1,5 +1,6 @@
 import { signal, type Signal } from '@preact/signals';
-import type { EntityState, StatePatch } from '@shared/protocol.ts';
+import type { EntityDiff, EntityState, StatePatch } from '@shared/protocol.ts';
+import { Unconfirmed } from '~/state/unconfirmed.ts';
 
 /**
  * The entity store: one signal per entity.
@@ -21,6 +22,13 @@ import type { EntityState, StatePatch } from '@shared/protocol.ts';
 
 const store = new Map<string, Signal<EntityState | null>>();
 
+/**
+ * Entities showing an optimistic value, each with the state Home Assistant
+ * last sent for it underneath. See state/unconfirmed.ts.
+ */
+const unconfirmed = new Unconfirmed<string, EntityState | null>((id, base) => {
+  entity(id).value = base;
+});
 
 /**
  * Get (or lazily create) the signal for an entity.
@@ -47,6 +55,9 @@ export function peekEntity(id: string): EntityState | null {
 
 /** Replace the whole world. Used on `hello`, including after a reconnect. */
 export function applySnapshot(states: Record<string, EntityState>): void {
+  // Every optimistic value is replaced below, and a request sent on the old
+  // connection will never be answered.
+  unconfirmed.clear();
   // Null out anything that has vanished, rather than deleting the signal —
   // components holding a reference keep working and just render unavailable.
   for (const [id, sig] of store) {
@@ -68,7 +79,9 @@ export function applyPatch(patch: StatePatch): void {
   if (patch.add) {
     for (const id in patch.add) {
       const next = patch.add[id];
-      if (next) entity(id).value = next;
+      if (!next) continue;
+      entity(id).value = next;
+      unconfirmed.rebase(id, () => next);
     }
   }
 
@@ -80,22 +93,11 @@ export function applyPatch(patch: StatePatch): void {
       const prev = sig.peek();
       if (!prev) continue; // a change for an entity we never saw added
 
-      // Attributes are copied rather than mutated: signals compare by
-      // reference, and mutating in place would silently skip the update.
-      let attrs = prev.a;
-      if (diff.a || diff.r) {
-        attrs = { ...prev.a };
-        if (diff.a) Object.assign(attrs, diff.a);
-        if (diff.r) for (const key of diff.r) delete attrs[key];
-      }
-
-      sig.value = {
-        id,
-        s: diff.s ?? prev.s,
-        a: attrs,
-        lc: diff.lc ?? prev.lc,
-        lu: diff.lu ?? prev.lu,
-      };
+      sig.value = merge(id, prev, diff);
+      // The same change, applied under any optimistic value as well, so that
+      // undoing the guess lands on what Home Assistant says now rather than
+      // on what it said before the tap.
+      unconfirmed.rebase(id, (base) => base && merge(id, base, diff));
     }
   }
 
@@ -103,9 +105,27 @@ export function applyPatch(patch: StatePatch): void {
     for (const id of patch.del) {
       const sig = store.get(id);
       if (sig && sig.peek() !== null) sig.value = null;
+      unconfirmed.rebase(id, () => null);
     }
   }
+}
 
+function merge(id: string, prev: EntityState, diff: EntityDiff): EntityState {
+  // Attributes are copied rather than mutated: signals compare by
+  // reference, and mutating in place would silently skip the update.
+  let attrs = prev.a;
+  if (diff.a || diff.r) {
+    attrs = { ...prev.a };
+    if (diff.a) Object.assign(attrs, diff.a);
+    if (diff.r) for (const key of diff.r) delete attrs[key];
+  }
+  return {
+    id,
+    s: diff.s ?? prev.s,
+    a: attrs,
+    lc: diff.lc ?? prev.lc,
+    lu: diff.lu ?? prev.lu,
+  };
 }
 
 /**
@@ -114,12 +134,16 @@ export function applyPatch(patch: StatePatch): void {
  * When a finger moves a brightness slider we update the signal immediately so
  * the thumb tracks the finger in the same frame, then send the command. Home
  * Assistant's real state arrives ~20 ms later and overwrites this — normally
- * with the same value, so nothing visibly changes. If the command failed, HA's
- * state is authoritative and the control snaps back, which is the correct
- * behaviour: the UI must never claim a light is on when it isn't.
+ * with the same value, so nothing visibly changes.
+ *
+ * A failed command produces no state at all, so the write is also tracked:
+ * an `error` for the request that carried it (`trackCall`, `failCall`), or
+ * eight seconds without confirmation, puts back what Home Assistant last
+ * said. The UI must never keep claiming a light is on when it isn't.
  */
 export function optimistic(id: string, s: string, attrs?: Record<string, unknown>): void {
   const sig = entity(id);
+  unconfirmed.wrote(id, () => sig.peek());
   const prev = sig.peek();
   const now = Date.now();
   sig.value = {
@@ -129,6 +153,16 @@ export function optimistic(id: string, s: string, attrs?: Record<string, unknown
     lc: prev?.s === s ? (prev?.lc ?? now) : now,
     lu: now,
   };
+}
+
+/** Request `ref` carried the optimistic write to `id`, if there is one. */
+export function trackCall(ref: number, id: string): void {
+  unconfirmed.sent(ref, [id]);
+}
+
+/** Request `ref` was refused: undo the optimistic write it carried. */
+export function failCall(ref: number): boolean {
+  return unconfirmed.failed(ref);
 }
 
 /** Diagnostics only (Settings screen). */

@@ -1,6 +1,6 @@
 import { callService, musicCommand } from '~/net/socket.ts';
-import { optimistic, peekEntity } from '~/state/entities.ts';
-import { players } from '~/state/players.ts';
+import { optimistic, peekEntity, trackCall } from '~/state/entities.ts';
+import { holdPlayer, players, trackMusic } from '~/state/players.ts';
 import { markActivity, showToast } from '~/state/ui.ts';
 import { domainOf } from '~/lib/format.ts';
 import type { Enqueue, Player, MusicCommand } from '@shared/protocol.ts';
@@ -15,9 +15,10 @@ import type { Enqueue, Player, MusicCommand } from '@shared/protocol.ts';
  * command leaves, so the tile flips and the slider thumb moves in the same
  * frame as the finger. Home Assistant's authoritative state arrives ~20 ms
  * later and overwrites it — normally with the identical value, so nothing
- * visibly changes. If the command failed, HA's state wins and the control
- * snaps back, which is correct: the UI must never keep claiming a light is on
- * when it isn't.
+ * visibly changes. A failed command brings no state back at all, so each
+ * request is tied to the write it carried, and an `error` for it (or eight
+ * seconds of silence) snaps the control back to what HA last said. The UI
+ * must never keep claiming a light is on when it isn't (state/unconfirmed.ts).
  *
  * **2. Rate-limit drags, but never lose the final value.** A three-second
  * slider drag fires ~180 pointermove events. Sending 180 `call_service`
@@ -94,9 +95,9 @@ function send(
   data?: Record<string, unknown>,
 ): void {
   markActivity();
-  if (!callService(domain, service, entityId, data)) {
-    showToast('Not connected', 'error');
-  }
+  const ref = callService(domain, service, entityId, data);
+  if (ref) trackCall(ref, entityId);
+  else showToast('Not connected', 'error');
 }
 
 /* ── Generic on/off ───────────────────────────────────────────────────────*/
@@ -354,11 +355,15 @@ export function setEntityOption(entityId: string, option: string): void {
    Volume here is 0-100. Both systems use that scale; converting anywhere is
    exactly how a slider ends up setting a speaker to 1% of what was asked. */
 
-function music(cmd: MusicCommand): void {
+/**
+ * `overlaid` names the speakers whose optimistic writes ride on this command,
+ * so a refusal can put them back. Nearly always just the one addressed.
+ */
+function music(cmd: MusicCommand, overlaid: readonly string[] = [cmd.player]): void {
   markActivity();
-  if (!musicCommand(cmd)) {
-    showToast('Not connected', 'error');
-  }
+  const ref = musicCommand(cmd);
+  if (ref) trackMusic(ref, overlaid);
+  else showToast('Not connected', 'error');
 }
 
 function player(playerId: string): Player | undefined {
@@ -367,6 +372,7 @@ function player(playerId: string): Player | undefined {
 
 /** Optimistically patch one player, so a tap moves the UI in the same frame. */
 function patchPlayer(playerId: string, changes: Partial<Player>): void {
+  holdPlayer(playerId);
   players.value = players.value.map((p) => (p.id === playerId ? { ...p, ...changes } : p));
 }
 
@@ -506,20 +512,22 @@ export function setInput(playerId: string, source: 'tv' | 'line' | 'queue'): voi
 export function setGroupMembers(leader: string, members: string[]): void {
   const wanted = members.includes(leader) ? members : [leader, ...members];
   regroup(leader, wanted);
-  music({ verb: 'group', player: leader, members: wanted });
+  music({ verb: 'group', player: leader, members: wanted }, wanted);
 }
 
 /** Take one speaker out of whatever group it is in. */
 export function unjoinPlayer(playerId: string): void {
   const current = player(playerId);
+  const touched = [playerId];
   if (current) {
     // Everyone else keeps playing together; this one stands alone.
     const rest = current.members.filter((id) => id !== playerId);
     const leader = current.syncedTo ?? rest[0];
     if (leader) regroup(leader, rest);
     regroup(playerId, []);
+    touched.push(...rest);
   }
-  music({ verb: 'ungroup', player: playerId });
+  music({ verb: 'ungroup', player: playerId }, touched);
 }
 
 /**
@@ -531,6 +539,7 @@ export function unjoinPlayer(playerId: string): void {
 function regroup(leader: string, members: string[]): void {
   const group = members.length > 1 ? members : [];
 
+  for (const id of members) holdPlayer(id);
   players.value = players.value.map((p) => {
     if (!members.includes(p.id)) return p;
     return {

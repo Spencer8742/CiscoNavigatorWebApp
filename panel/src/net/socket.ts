@@ -1,8 +1,8 @@
 import { batch } from '@preact/signals';
 import { Backoff } from '@shared/backoff.ts';
 import { authHeaders, reloadPanel, socketUrl } from '~/net/auth.ts';
-import { applyPatch, applySnapshot } from '~/state/entities.ts';
-import { setPlayers, sources } from '~/state/players.ts';
+import { applyPatch, applySnapshot, failCall } from '~/state/entities.ts';
+import { failMusic, setPlayers, sources } from '~/state/players.ts';
 import {
   appleTvs,
   clearPressed,
@@ -388,6 +388,9 @@ function handle(msg: ServerMessage): void {
       if (msg.ref !== undefined) {
         const button = pendingControls.get(msg.ref);
         if (button !== undefined) clearPressed(button);
+        // A refused call or music command: no state will follow to correct
+        // the optimistic write, so undo it here.
+        if (!failCall(msg.ref)) failMusic(msg.ref);
       }
       // Everything else: a transient toast, never a blocking dialog.
       showToast(msg.message, 'error');
@@ -489,16 +492,18 @@ function send(msg: ClientMessage): boolean {
  * the authoritative result arrives as a normal state push. Waiting for an ack
  * would add latency to every tap for no user-visible benefit.
  *
- * Returns false if the socket is down, so the caller can show a hint rather
- * than pretending the command landed.
+ * Returns the request id, which a refusal quotes back as `ref` so the
+ * optimistic write can be undone, or 0 if the socket is down, so the caller
+ * can show a hint rather than pretending the command landed.
  */
 export function callService(
   domain: string,
   service: string,
   entity: string,
   data?: Record<string, unknown>,
-): boolean {
-  return send({ t: 'call', id: nextId(), domain, service, entity, data });
+): number {
+  const id = nextId();
+  return send({ t: 'call', id, domain, service, entity, data }) ? id : 0;
 }
 
 /**
@@ -506,10 +511,12 @@ export function callService(
  *
  * Fire-and-forget for the same reason `callService` is: the UI has already
  * moved, and the speakers push the authoritative state a moment later.
- * Waiting for the ack would add a round trip to every tap.
+ * Waiting for the ack would add a round trip to every tap. Returns the
+ * request id, or 0 when not sent, as `callService` does.
  */
-export function musicCommand(cmd: MusicCommand): boolean {
-  return send({ t: 'music', id: nextId(), cmd });
+export function musicCommand(cmd: MusicCommand): number {
+  const id = nextId();
+  return send({ t: 'music', id, cmd }) ? id : 0;
 }
 
 /* ── Macro pages ──────────────────────────────────────────────────────────
