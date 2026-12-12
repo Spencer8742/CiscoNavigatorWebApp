@@ -35,6 +35,7 @@ export { endpointsFor, failureOf, inputOfAppId, inputsOf } from '~/tv/protocol.t
 export { magicPacket, parseMac, wakeTargets } from '~/tv/wol.ts';
 export { ConfigStore } from '~/config/load.ts';
 export { MeetingRefresher } from '~/ha/meetings.ts';
+export { HaClient } from '~/ha/client.ts';
 export { swipeBridgeRequest } from '~/apple-tv/index.ts';
 
 /*

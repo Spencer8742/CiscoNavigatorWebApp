@@ -63,6 +63,9 @@ export class MockHomeAssistant {
   /** Set to true to reject the token instead of accepting it. */
   rejectAuth = false;
 
+  /** Every `auth` message received, accepted or not — each is a login attempt. */
+  authAttempts = 0;
+
   /** Set false to send messages individually even when coalescing is on. */
   coalesce = true;
 
@@ -137,6 +140,7 @@ export class MockHomeAssistant {
     }
 
     if (msg.type === 'auth') {
+      this.authAttempts += 1;
       if (this.rejectAuth) {
         ws.send(JSON.stringify({ type: 'auth_invalid', message: 'invalid access token' }));
         return;
@@ -553,6 +557,11 @@ export class MockHomeAssistant {
 
   get connectionCount() {
     return this.#sockets.size;
+  }
+
+  /** The port actually listened on: the one given, or the one chosen for 0. */
+  get port() {
+    return this.#http?.address()?.port ?? this.#port;
   }
 
   async stop() {
