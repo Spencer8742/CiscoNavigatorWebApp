@@ -9,7 +9,7 @@ import { openEntity, markActivity, prefs } from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { activate } from '~/state/actions.ts';
 import { HomeSide } from '~/components/HomeSide.tsx';
-import { Arrange, type LayoutElement } from '~/layout/Arrange.tsx';
+import { Arrange, layoutIdOf, tagFlow, type LayoutElement } from '~/layout/Arrange.tsx';
 
 /**
  * Home — the panel's resting face.
@@ -87,13 +87,17 @@ export function Home() {
       </div>
     ) : null;
 
+  const favoritesTitle = (
+    <div class="section-head" data-layout-id="home.favorites.title">
+      <h2 class="section-title">Favorites</h2>
+    </div>
+  );
+
   const favoritesEl =
     favs.length > 0 ? (
       <>
-        <div class="section-head" data-layout-id="home.favorites">
-          <h2 class="section-title">Favorites</h2>
-        </div>
-        <div class={favs.length <= 4 ? 'tile-grid tile-grid-roomy' : 'tile-grid'} data-layout-id="home.favorites">
+        {favoritesTitle}
+        <div class={favs.length <= 4 ? 'tile-grid tile-grid-roomy' : 'tile-grid'}>
           {favs.map((item) => (
             <EntityTile key={item.id} item={item} size="lg" />
           ))}
@@ -101,30 +105,34 @@ export function Home() {
       </>
     ) : null;
 
+  const sceneChip = (item: (typeof scenes)[number]) => (
+    <Pressable
+      key={item.id}
+      class="scene-chip"
+      onPress={() => activate(item.id)}
+      onLongPress={() => {
+        openEntity.value = item.id;
+        markActivity();
+      }}
+      ariaLabel={item.name}
+      disabled={item.unavailable}
+    >
+      <Icon name={item.icon} size="1.25rem" weight={1.7} />
+      <span class="truncate">{item.name}</span>
+    </Pressable>
+  );
+
+  const scenesTitle = (
+    <div class="section-head" data-layout-id="home.scenes.title">
+      <h2 class="section-title">Scenes</h2>
+    </div>
+  );
+
   const scenesEl =
     scenes.length > 0 ? (
       <>
-        <div class="section-head" data-layout-id="home.scenes">
-          <h2 class="section-title">Scenes</h2>
-        </div>
-        <div class="scene-row" data-layout-id="home.scenes">
-          {scenes.map((item) => (
-            <Pressable
-              key={item.id}
-              class="scene-chip"
-              onPress={() => activate(item.id)}
-              onLongPress={() => {
-                openEntity.value = item.id;
-                markActivity();
-              }}
-              ariaLabel={item.name}
-              disabled={item.unavailable}
-            >
-              <Icon name={item.icon} size="1.25rem" weight={1.7} />
-              <span class="truncate">{item.name}</span>
-            </Pressable>
-          ))}
-        </div>
+        {scenesTitle}
+        <div class="scene-row">{scenes.map(sceneChip)}</div>
       </>
     ) : null;
 
@@ -139,10 +147,29 @@ export function Home() {
     ...(prefs.value.homeWeather ? [{ id: 'home.weather', label: 'Weather', render: () => weatherEl }] : []),
     ...(cfg.alerts.length > 0 ? [{ id: 'home.alerts', label: 'Alerts', render: () => alertsEl }] : []),
     ...(cfg.status.length > 0 ? [{ id: 'home.status', label: 'Status', render: () => statusEl }] : []),
-    ...(cfg.favorites.length > 0
-      ? [{ id: 'home.favorites', label: 'Favorites', render: () => favoritesEl }]
+    /*
+     * Each favourite and each scene is its own element, with the two
+     * headings as elements of their own beside them: a favourite is a
+     * button, and a button is the thing somebody wants to put somewhere.
+     */
+    ...(favs.length > 0
+      ? [{ id: 'home.favorites.title', label: 'Favorites heading', render: () => favoritesTitle }]
       : []),
-    ...(cfg.scenes.length > 0 ? [{ id: 'home.scenes', label: 'Scenes', render: () => scenesEl }] : []),
+    ...favs.map((item) => ({
+      id: favoriteId(item.id),
+      label: item.name,
+      fill: true,
+      render: () => <EntityTile item={item} size="lg" />,
+    })),
+    ...(scenes.length > 0
+      ? [{ id: 'home.scenes.title', label: 'Scenes heading', render: () => scenesTitle }]
+      : []),
+    ...scenes.map((item) => ({
+      id: sceneId(item.id),
+      label: item.name,
+      fill: true,
+      render: () => sceneChip(item),
+    })),
     { id: 'home.side', label: 'Side card', render: () => <HomeSide />, fill: true },
   ];
 
@@ -152,6 +179,12 @@ export function Home() {
         layoutKey="home"
         label="Home"
         elements={elements}
+        beforeMeasure={(container) =>
+          tagFlow(container, {}, {
+            '.home-col .tile-grid': favs.map((item) => favoriteId(item.id)),
+            '.home-col .scene-row': scenes.map((item) => sceneId(item.id)),
+          })
+        }
         flow={
           <>
             <div class="home-hero">
@@ -192,4 +225,14 @@ export function Home() {
       />
     </div>
   );
+}
+
+/** Layout ids for one favourite and one scene. Distinct prefixes, because an
+    entity can be listed as both. */
+function favoriteId(entity: string): string {
+  return layoutIdOf(`home.fav.${entity}`);
+}
+
+function sceneId(entity: string): string {
+  return layoutIdOf(`home.scene.${entity}`);
 }

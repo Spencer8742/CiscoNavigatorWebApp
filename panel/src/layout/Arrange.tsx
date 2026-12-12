@@ -394,7 +394,8 @@ function FreeItem({
       element.id,
       !d.corner
         ? moveBox(d.box, dx, dy)
-        : // Any shape by default; Shift keeps the proportions it has.
+        : // A plain drag changes the shape and leaves text the size it is;
+          // Shift scales the whole element, text included.
           (e.shiftKey ? resizeBox : reshapeBox)(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize),
     );
   }

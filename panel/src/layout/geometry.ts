@@ -41,12 +41,14 @@ export function moveBox(box: LayoutBox, dx: number, dy: number): LayoutBox {
 }
 
 /**
- * The box with one handle dragged by (dx, dy), KEEPING its shape.
+ * The box with one handle dragged by (dx, dy), SCALING the element.
  *
  * The opposite corner (or side) stays where it is and the box grows or
- * shrinks by one factor in both directions. The factor follows whichever
- * direction the pointer has moved further, and is held to what fits on the
- * page. This is the Shift-drag; a plain drag is `reshapeBox`.
+ * shrinks by one factor in both directions, with the natural size left
+ * alone — so the whole element, text and icons included, gets bigger or
+ * smaller. The factor follows whichever direction the pointer has moved
+ * further, and is held to what fits on the page. This is the Shift-drag,
+ * and the way to make a clock larger; a plain drag is `reshapeBox`.
  */
 export function resizeBox(box: LayoutBox, corner: Corner, dx: number, dy: number, min = 2): LayoutBox {
   const west = corner.includes('w');
@@ -74,18 +76,15 @@ export function resizeBox(box: LayoutBox, corner: Corner, dx: number, dy: number
 /**
  * The box with one handle dragged freely, to any shape.
  *
- * Width and height mean different things to an element, and this follows
- * that rather than stretching it like a photograph:
+ * The element changes SHAPE, not size: text and icons stay exactly as big as
+ * they were, and the element — a key's face, a card, a tile — stretches or
+ * shrinks around them to fill the new box. That is what resizing a button
+ * means to somebody arranging a control surface: a wider or taller button,
+ * with the same label on it.
  *
- * - **Height sets the size.** A taller box is a bigger element — text,
- *   icons, padding and all — and a shorter one a smaller element.
- * - **Width sets the room.** A wider box is the same element with more
- *   width to lay itself out in: a wider key, a longer slider, a row of
- *   tiles with one more across.
- *
- * So the natural height never changes, and the natural width becomes
- * whatever makes the content exactly fill the new box at the new size.
- * Nothing is distorted and the box is always the element's real outline.
+ * So the natural size simply follows the box in both directions, which
+ * leaves the scale where it was. Scaling the whole element, text included,
+ * is `resizeBox` — the Shift-drag.
  */
 export function reshapeBox(box: LayoutBox, corner: Corner, dx: number, dy: number, min = 2): LayoutBox {
   let left = box.x;
@@ -103,8 +102,8 @@ export function reshapeBox(box: LayoutBox, corner: Corner, dx: number, dy: numbe
   const h = bottom - top;
   const out: LayoutBox = { ...box, x: left, y: top, w, h };
   if (box.bw && box.bh) {
-    out.bh = box.bh;
-    out.bw = (box.bw * (w / box.w)) / (h / box.h);
+    out.bw = (box.bw * w) / box.w;
+    out.bh = (box.bh * h) / box.h;
   }
   return clampBox(out, min);
 }
