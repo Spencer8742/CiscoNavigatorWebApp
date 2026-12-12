@@ -304,3 +304,38 @@ html[data-layout-frame] .shell-nav {
 .macro-grid-free .macro-btn.is-wide {
   grid-column: auto;
 }
+
+/* Side handles: one direction only. */
+.free-handle[data-corner='n'],
+.free-handle[data-corner='s'] {
+  left: 50%;
+  width: 1.5rem;
+  height: 0.5rem;
+  margin-left: -0.75rem;
+  cursor: ns-resize;
+}
+
+.free-handle[data-corner='n'] {
+  top: -0.25rem;
+}
+
+.free-handle[data-corner='s'] {
+  bottom: -0.25rem;
+}
+
+.free-handle[data-corner='e'],
+.free-handle[data-corner='w'] {
+  top: 50%;
+  width: 0.5rem;
+  height: 1.5rem;
+  margin-top: -0.75rem;
+  cursor: ew-resize;
+}
+
+.free-handle[data-corner='e'] {
+  right: -0.25rem;
+}
+
+.free-handle[data-corner='w'] {
+  left: -0.25rem;
+}
