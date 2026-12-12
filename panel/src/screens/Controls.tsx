@@ -9,6 +9,7 @@ import { displayStateOf, keyLightFor, liveLabelOf, pressed, roomosStateOf } from
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
 import { KEY_LIGHT_MAX_KELVIN, KEY_LIGHT_MIN_KELVIN } from '@shared/protocol.ts';
 import { DeviceTile } from '~/components/DeviceTile.tsx';
+import { Arrange, type LayoutElement } from '~/layout/Arrange.tsx';
 import type {
   ControlButton,
   ControlDevice,
@@ -91,11 +92,82 @@ export function Controls() {
           anyone wander off to Lights, which is most of what the lock is for. */}
       {pages.length > 1 && !kiosk.value ? <PageTabs pages={pages} active={active.id} /> : null}
 
-      <div class="screen-body scroll">
-        <Page page={active} />
-      </div>
+      <Arrange
+        layoutKey={`controls:${layoutIdOf(active.id)}`}
+        label={active.name}
+        elements={pageElements(active)}
+        beforeMeasure={(container) => tagPage(container, active)}
+        flow={
+          <div class="screen-body scroll">
+            <Page page={active} />
+          </div>
+        }
+      />
     </div>
   );
+}
+
+/**
+ * An id from dashboard.yaml, made safe to use as a layout key or element id.
+ *
+ * The server only keeps ids of letters, digits and `_ . : -`; anything else
+ * would be dropped there and the element would quietly fall off the page.
+ */
+function layoutIdOf(id: string): string {
+  return id.replace(/[^A-Za-z0-9_.:-]/g, '_').slice(0, 80) || '_';
+}
+
+/** Every item on a page, as an element the layout editor can place on its own. */
+function pageElements(page: ControlPage): LayoutElement[] {
+  const keys = page.items.filter(isGridItem);
+  const lights = page.items.filter(isLight);
+  const compact = keys.length > 0 || lights.length > 0;
+  const large = page.size === 'lg';
+
+  return page.items.map((item): LayoutElement => {
+    const id = layoutIdOf(item.id);
+    const label = item.name || item.id;
+    switch (item.type) {
+      case 'device':
+        return { id, label, fill: true, render: () => <DeviceTile item={item} compact={compact} /> };
+      case 'light':
+        return { id, label, fill: true, render: () => <KeyLightCard item={item} /> };
+      case 'sources':
+        return { id, label, fill: true, render: () => <SourcesButton item={item} /> };
+      case 'display':
+        return { id, label, fill: true, render: () => <DisplayCard item={item} span={0} large={large} /> };
+      case 'volume':
+        return { id, label, fill: true, render: () => <VolumeCard item={item} span={0} large={large} /> };
+      default:
+        return { id, label, fill: true, render: () => <MacroButton button={item} /> };
+    }
+  });
+}
+
+/**
+ * Tag the page's flow layout so the editor can measure where each item is.
+ *
+ * Done at measure time, on the DOM, rather than by threading an attribute
+ * through every card component: `Page` renders device tiles, then one key
+ * grid, then key lights, in that order, and that order is all this needs.
+ */
+function tagPage(container: HTMLElement, page: ControlPage): void {
+  const body = container.querySelector('.screen-body');
+  if (!body) return;
+  const keys = page.items.filter(isGridItem);
+  const lights = page.items.filter(isLight);
+  const devices = page.items.filter((i): i is ControlDevice => i.type === 'device');
+
+  const children = Array.from(body.children);
+  let at = 0;
+  const tag = (node: Element | undefined, id: string) => node?.setAttribute('data-layout-id', layoutIdOf(id));
+
+  for (const item of devices) tag(children[at++], item.id);
+  if (keys.length > 0) {
+    const grid = children[at++];
+    keys.forEach((item, i) => tag(grid?.children[i], item.id));
+  }
+  for (const item of lights) tag(children[at++], item.id);
 }
 
 /**
@@ -177,9 +249,7 @@ function Page({ page }: { page: ControlPage }) {
   // Volume controls sit in the grid too, filling the rest of their row — so
   // a card beside the last key uses the space instead of leaving a gap and
   // adding another block below.
-  const keys = page.items.filter((i): i is GridItem =>
-    i.type === 'button' || i.type === 'sources' || i.type === 'volume' || i.type === 'display',
-  );
+  const keys = page.items.filter(isGridItem);
   const spans = volumeSpans(keys, page.columns);
   const lights = page.items.filter(isLight);
   const devices = page.items.filter((i): i is ControlDevice => i.type === 'device');
@@ -468,6 +538,10 @@ function SourcesButton({ item }: { item: ControlSources }) {
  * the page has no fixed column count, so where a row ends is not known.
  */
 type GridItem = ControlButton | ControlSources | ControlVolume | ControlDisplay;
+
+function isGridItem(i: ControlPage['items'][number]): i is GridItem {
+  return i.type === 'button' || i.type === 'sources' || i.type === 'volume' || i.type === 'display';
+}
 
 function volumeSpans(keys: GridItem[], columns: number): Map<string, number> {
   const spans = new Map<string, number>();

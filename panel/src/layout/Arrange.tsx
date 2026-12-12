@@ -1,0 +1,416 @@
+import { signal } from '@preact/signals';
+import { useEffect, useRef } from 'preact/hooks';
+import type { ComponentChildren, JSX } from 'preact';
+import type { LayoutBox, PageLayout } from '@shared/protocol.ts';
+import { PAGE_LAYOUT_LIMITS } from '@shared/protocol.ts';
+import { Icon } from '~/components/Icon.tsx';
+import { markActivity, narrow, prefs, showToast } from '~/state/ui.ts';
+import { setPageLayout } from '~/net/socket.ts';
+import { deviceInfo } from '~/lib/device.ts';
+import { clampBox, measureBoxes, moveBox, resizeBox, type Corner } from '~/layout/geometry.ts';
+
+/**
+ * Free placement of a page's elements, and the editor that arranges them.
+ *
+ * A page that has never been arranged renders exactly as it always has: the
+ * `flow` children, untouched. Arranging is opt-in twice over — the Settings
+ * switch has to be on for this panel, and somebody has to press Edit.
+ *
+ * Once a page has a saved layout, its elements are placed absolutely, each in
+ * a box given as percentages of this container. Percentages, not pixels, so a
+ * layout made in a desktop Chrome window lands in the same place on the
+ * Navigator's own screen. The editor frames the page at the Navigator's
+ * 16:10 shape while it is open (see `data-layout-frame` in screens.css), so
+ * what you arrange is what the wall will show.
+ *
+ * A phone-width screen ignores saved layouts and keeps the stacked flow:
+ * boxes sized for a 10-inch landscape panel do not fit a portrait phone.
+ */
+
+export interface LayoutElement {
+  /** Stable id, unique within the page. Saved to disk — never change one lightly. */
+  id: string;
+  /** What the editor calls it. */
+  label: string;
+  /** The element's content when the page is free-placed. */
+  render: () => ComponentChildren;
+  /** Stretch the content to fill its box (keys, cards) rather than sit at the top. */
+  fill?: boolean;
+}
+
+interface EditState {
+  key: string;
+  draft: PageLayout;
+  selected: string | null;
+}
+
+/** The page being edited, if any. Only one at a time, on purpose. */
+export const layoutEdit = signal<EditState | null>(null);
+
+/** Where an element goes when it is added back from the tray with no box of its own. */
+const NEW_BOX: LayoutBox = { x: 5, y: 5, w: 30, h: 20 };
+
+function setFrame(on: boolean): void {
+  const root = document.documentElement;
+  if (on) root.setAttribute('data-layout-frame', '');
+  else root.removeAttribute('data-layout-frame');
+}
+
+function nextFrame(): Promise<void> {
+  return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+}
+
+function boxStyle(box: LayoutBox): JSX.CSSProperties {
+  return { left: `${box.x}%`, top: `${box.y}%`, width: `${box.w}%`, height: `${box.h}%` };
+}
+
+/** Whether this panel should offer the Edit button at all. */
+function editorAvailable(): boolean {
+  // The Navigator itself is the wrong place to arrange anything: it has no
+  // pointer precision and nobody to read the toolbar from arm's length. The
+  // switch is per panel, so the same panel opened in Chrome gets the button.
+  return prefs.value.layoutEditing && !narrow.value && !deviceInfo().isRoomNavigator;
+}
+
+export function Arrange({
+  layoutKey,
+  label,
+  elements,
+  flow,
+  beforeMeasure,
+  class: className,
+}: {
+  layoutKey: string;
+  label: string;
+  elements: LayoutElement[];
+  flow: ComponentChildren;
+  /** Tag flow nodes with `data-layout-id` that the page could not tag in JSX. */
+  beforeMeasure?: (container: HTMLElement) => void;
+  class?: string;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const edit = layoutEdit.value?.key === layoutKey ? layoutEdit.value : null;
+  const saved = narrow.value ? undefined : prefs.value.pageLayouts[layoutKey];
+  const layout = edit?.draft ?? saved;
+
+  // Leaving the page, or switching Controls pages, abandons an edit rather
+  // than leaving the frame and a draft behind for a page that is gone.
+  useEffect(
+    () => () => {
+      if (layoutEdit.value?.key === layoutKey) {
+        layoutEdit.value = null;
+        setFrame(false);
+      }
+    },
+    [layoutKey],
+  );
+
+  // Editing is activity. Without this the screensaver would take the screen
+  // — and unmount the page, and the draft with it — while somebody is
+  // thinking about where the clock should go.
+  useEffect(() => {
+    if (!edit) return;
+    const timer = setInterval(markActivity, 20_000);
+    return () => clearInterval(timer);
+  }, [!!edit]);
+
+  async function begin() {
+    markActivity();
+    setFrame(true);
+    // Measure AFTER the frame has applied: the flow reflows into the 16:10
+    // box, and the boxes have to describe that, not the window it was in.
+    await nextFrame();
+    let draft: PageLayout = {};
+    if (saved) draft = structuredCloneLayout(saved);
+    else if (ref.current) {
+      beforeMeasure?.(ref.current);
+      draft = measureBoxes(ref.current, elements.map((e) => e.id));
+    }
+    layoutEdit.value = { key: layoutKey, draft, selected: null };
+  }
+
+  const editButton =
+    !edit && editorAvailable() ? (
+      <button type="button" class="arrange-edit" onClick={() => void begin()}>
+        <Icon name="grid" size="1.125rem" weight={1.8} />
+        <span>Edit layout</span>
+      </button>
+    ) : null;
+
+  if (!layout) {
+    return (
+      <div class={className ? `arrange ${className}` : 'arrange'} ref={ref}>
+        {flow}
+        {editButton}
+      </div>
+    );
+  }
+
+  return (
+    <div
+      class={className ? `arrange ${className}` : 'arrange'}
+      data-free=""
+      data-editing={edit ? '' : undefined}
+      ref={ref}
+      onPointerDown={(e) => {
+        // A press on empty canvas clears the selection.
+        if (edit && e.target === e.currentTarget) select(null);
+      }}
+    >
+      {elements.map((element) => {
+        const box = layout[element.id];
+        if (!box || box.hidden) return null;
+        return (
+          <FreeItem
+            key={element.id}
+            element={element}
+            box={box}
+            editing={!!edit}
+            selected={edit?.selected === element.id}
+            canvas={ref}
+          />
+        );
+      })}
+      {editButton}
+      {edit ? <Toolbar label={label} elements={elements} edit={edit} /> : null}
+    </div>
+  );
+}
+
+function structuredCloneLayout(layout: PageLayout): PageLayout {
+  const out: PageLayout = {};
+  for (const [id, box] of Object.entries(layout)) out[id] = { ...box };
+  return out;
+}
+
+function select(id: string | null): void {
+  const edit = layoutEdit.value;
+  if (edit && edit.selected !== id) layoutEdit.value = { ...edit, selected: id };
+}
+
+function updateBox(id: string, box: LayoutBox | null): void {
+  const edit = layoutEdit.value;
+  if (!edit) return;
+  const draft = { ...edit.draft };
+  if (box) draft[id] = box;
+  else delete draft[id];
+  layoutEdit.value = { ...edit, draft };
+}
+
+interface Drag {
+  pointer: number;
+  corner: Corner | null;
+  startX: number;
+  startY: number;
+  width: number;
+  height: number;
+  box: LayoutBox;
+}
+
+function FreeItem({
+  element,
+  box,
+  editing,
+  selected,
+  canvas,
+}: {
+  element: LayoutElement;
+  box: LayoutBox;
+  editing: boolean;
+  selected: boolean;
+  canvas: { current: HTMLDivElement | null };
+}) {
+  const drag = useRef<Drag | null>(null);
+
+  function start(e: PointerEvent, corner: Corner | null) {
+    if (e.button !== 0 || !canvas.current) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = canvas.current.getBoundingClientRect();
+    drag.current = {
+      pointer: e.pointerId,
+      corner,
+      startX: e.clientX,
+      startY: e.clientY,
+      width: rect.width,
+      height: rect.height,
+      box,
+    };
+    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+    select(element.id);
+    markActivity();
+  }
+
+  function move(e: PointerEvent) {
+    const d = drag.current;
+    if (!d || d.pointer !== e.pointerId) return;
+    const dx = ((e.clientX - d.startX) / d.width) * 100;
+    const dy = ((e.clientY - d.startY) / d.height) * 100;
+    updateBox(
+      element.id,
+      d.corner ? resizeBox(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize) : moveBox(d.box, dx, dy),
+    );
+  }
+
+  function end(e: PointerEvent) {
+    if (drag.current?.pointer === e.pointerId) drag.current = null;
+  }
+
+  const handlers = {
+    onPointerMove: move,
+    onPointerUp: end,
+    onPointerCancel: end,
+  };
+
+  return (
+    <div
+      class={element.fill ? 'free-item free-fill' : 'free-item'}
+      data-selected={selected ? '' : undefined}
+      style={boxStyle(box)}
+    >
+      <div class="free-item-body">{element.render()}</div>
+      {editing ? (
+        <div
+          class="free-grab"
+          onPointerDown={(e) => start(e, null)}
+          {...handlers}
+          aria-label={`Move ${element.label}`}
+        >
+          <span class="free-label truncate">{element.label}</span>
+          <button
+            type="button"
+            class="free-hide"
+            aria-label={`Hide ${element.label}`}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              updateBox(element.id, { ...box, hidden: true });
+              select(null);
+            }}
+          >
+            <Icon name="minus" size="0.875rem" weight={2.4} />
+          </button>
+          {(['nw', 'ne', 'sw', 'se'] as const).map((corner) => (
+            <span
+              key={corner}
+              class="free-handle"
+              data-corner={corner}
+              onPointerDown={(e) => start(e, corner)}
+              {...handlers}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Toolbar({
+  label,
+  elements,
+  edit,
+}: {
+  label: string;
+  elements: LayoutElement[];
+  edit: EditState;
+}) {
+  // Keyboard nudging for the selected element: arrows move it by half a
+  // percent, Shift by two; Delete hides it; Escape lets go of it.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const current = layoutEdit.value;
+      const id = current?.selected;
+      if (!current || !id) return;
+      const box = current.draft[id];
+      if (!box) return;
+      const step = e.shiftKey ? 2 : 0.5;
+      const delta: Record<string, [number, number]> = {
+        ArrowLeft: [-step, 0],
+        ArrowRight: [step, 0],
+        ArrowUp: [0, -step],
+        ArrowDown: [0, step],
+      };
+      const d = delta[e.key];
+      if (d) {
+        e.preventDefault();
+        updateBox(id, moveBox(box, d[0], d[1]));
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        updateBox(id, { ...box, hidden: true });
+        select(null);
+      } else if (e.key === 'Escape') {
+        select(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const offPage = elements.filter((el) => {
+    const box = edit.draft[el.id];
+    return !box || box.hidden;
+  });
+
+  const finish = () => {
+    layoutEdit.value = null;
+    setFrame(false);
+    markActivity();
+  };
+
+  return (
+    <div class="layout-bar" role="toolbar" aria-label={`Arrange ${label}`}>
+      <span class="layout-bar-title truncate">Arranging {label}</span>
+
+      {offPage.length > 0 ? (
+        <div class="layout-bar-tray" aria-label="Not on the page">
+          {offPage.map((el) => (
+            <button
+              type="button"
+              key={el.id}
+              class="layout-chip"
+              onClick={() => {
+                const box = edit.draft[el.id];
+                updateBox(el.id, box ? { ...box, hidden: undefined } : clampBox(NEW_BOX));
+                select(el.id);
+              }}
+            >
+              <Icon name="plus" size="0.875rem" weight={2.4} />
+              <span class="truncate">{el.label}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div class="layout-bar-actions">
+        <button
+          type="button"
+          class="layout-btn"
+          onClick={() => {
+            setPageLayout(edit.key, null);
+            finish();
+            showToast(`${label} is back to its default layout`);
+          }}
+        >
+          <Icon name="refresh" size="1rem" weight={2} />
+          <span>Reset page</span>
+        </button>
+        <button type="button" class="layout-btn" onClick={finish}>
+          <Icon name="close" size="1rem" weight={2} />
+          <span>Cancel</span>
+        </button>
+        <button
+          type="button"
+          class="layout-btn is-primary"
+          onClick={() => {
+            setPageLayout(edit.key, edit.draft);
+            finish();
+            showToast(`${label} layout saved`);
+          }}
+        >
+          <Icon name="check" size="1rem" weight={2.2} />
+          <span>Save</span>
+        </button>
+      </div>
+    </div>
+  );
+}

@@ -1159,18 +1159,8 @@ export type ClientMessage =
     }
   | { t: 'pref'; id: number; key: 'theme'; value: PanelPrefs['theme'] }
   | { t: 'pref'; id: number; key: 'visiblePages'; value: PanelPage[] }
-  | { t: 'pref'; id: number; key: 'homeTime'; value: boolean }
-  | { t: 'pref'; id: number; key: 'photoScreensaverTime'; value: boolean }
-  | { t: 'pref'; id: number; key: 'nowPlayingScreensaverTime'; value: boolean }
-  | { t: 'pref'; id: number; key: 'homeDate'; value: boolean }
-  | { t: 'pref'; id: number; key: 'photoScreensaverDate'; value: boolean }
-  | { t: 'pref'; id: number; key: 'nowPlayingScreensaverDate'; value: boolean }
-  | { t: 'pref'; id: number; key: 'homeWeather'; value: boolean }
-  | { t: 'pref'; id: number; key: 'photoScreensaverWeather'; value: boolean }
-  | { t: 'pref'; id: number; key: 'showSettings'; value: boolean }
-  | { t: 'pref'; id: number; key: 'rememberPage'; value: boolean }
-  | { t: 'pref'; id: number; key: 'meetingPromptEverywhere'; value: boolean }
-  | { t: 'pref'; id: number; key: 'alwaysListening'; value: boolean }
+  /** Every on/off preference — see `BOOLEAN_PREFS` for the list. */
+  | { t: 'pref'; id: number; key: (typeof BOOLEAN_PREFS)[number]; value: boolean }
   /**
    * Not a setting anybody taps — the panel noting where it is, so it can
    * come back here after a reload. Sent on navigation rather than on a
@@ -1187,6 +1177,14 @@ export type ClientMessage =
    * one simply wins, which is the right outcome for a display preference.
    */
   | { t: 'layout'; id: number; layout: PlayerLayout }
+  /**
+   * Replace one page's free-placed layout, or clear it with `null` so the
+   * page goes back to its built-in arrangement.
+   *
+   * One page at a time and always complete, for the same reason as the
+   * player layout: idempotent, and two editors cannot interleave.
+   */
+  | { t: 'page-layout'; id: number; key: string; layout: PageLayout | null }
   /**
    * Ask the backend to tell every panel to reload.
    *
@@ -1361,7 +1359,47 @@ export interface PanelPrefs {
   lastControlPage: string | null;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
+  /**
+   * Whether this panel offers the visual layout editor.
+   *
+   * Off by default: it is a setup tool, meant to be used from desktop Chrome
+   * on the panel's own URL, and a wall panel should not grow an Edit button
+   * nobody asked for.
+   */
+  layoutEditing: boolean;
+  /** Free-placed page layouts, by layout key. See `PageLayouts`. */
+  pageLayouts: PageLayouts;
 }
+
+/**
+ * One element's box on a free-placed page.
+ *
+ * Every number is a PERCENTAGE of the page area — not pixels — so a layout
+ * made in a desktop Chrome window lands in the same place on the Navigator's
+ * own screen. `hidden` keeps the box, so showing the element again puts it
+ * back where it was.
+ */
+export interface LayoutBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  hidden?: boolean;
+}
+
+/** Element id → its box. An element with no box is not on the page. */
+export type PageLayout = Record<string, LayoutBox>;
+
+/**
+ * Layout key → that page's layout.
+ *
+ * Keys are `home`, or `controls:<page id>` for one Controls page. A page with
+ * no entry uses its built-in arrangement, which is how every page starts.
+ */
+export type PageLayouts = Record<string, PageLayout>;
+
+/** Caps, so a client cannot write unbounded layout data to disk. */
+export const PAGE_LAYOUT_LIMITS = { pages: 64, elements: 200, keyMax: 96, idMax: 96, minSize: 2 } as const;
 
 /**
  * Cap on a remembered id from dashboard.yaml — a room, a control page.
@@ -1441,6 +1479,8 @@ export const DEFAULT_PREFS: PanelPrefs = {
   lastRoom: null,
   lastControlPage: null,
   players: { sections: {}, hidden: [] },
+  layoutEditing: false,
+  pageLayouts: {},
 };
 
 /** Caps, so a compromised panel cannot write unbounded data to disk. */
@@ -1479,6 +1519,7 @@ export const BOOLEAN_PREFS = [
   'rememberPage',
   'meetingPromptEverywhere',
   'alwaysListening',
+  'layoutEditing',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

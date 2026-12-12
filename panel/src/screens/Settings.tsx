@@ -270,6 +270,30 @@ export function Settings() {
         </p>
 
         <div class="section-head">
+          <h2 class="section-title">Page layout</h2>
+        </div>
+        <div class="settings-page-grid" role="group" aria-label="Page layout">
+          <OverlayToggle pref="layoutEditing" what="layout editor" label="Layout editing" />
+        </div>
+        <p class="settings-note">
+          Rearrange Home and Controls by hand. With this on, open this panel's own
+          address{getPanelId() ? <> (the one ending <code>?panel={getPanelId()}</code>)</> : null}{' '}
+          in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag
+          an element to move it, drag a corner to resize it, and Save. This panel
+          picks the new layout up straight away. The button never appears on the
+          Navigator itself.
+          {Object.keys(prefs.value.pageLayouts).length > 0 ? (
+            <>
+              {' '}
+              {Object.keys(prefs.value.pageLayouts).length === 1
+                ? '1 page is arranged'
+                : `${Object.keys(prefs.value.pageLayouts).length} pages are arranged`}{' '}
+              on this panel; <strong>Reset page</strong> in the editor puts one back.
+            </>
+          ) : null}
+        </p>
+
+        <div class="section-head">
           <h2 class="section-title">Finish this panel</h2>
         </div>
         <div class="settings-page-grid" role="group" aria-label="Settings visibility">
