@@ -65,6 +65,8 @@ export class CastKeeper {
 
   #timer: ReturnType<typeof setInterval> | null = null;
   #busy = false;
+  /** A forced sweep was asked for while one was running; see `sweep`. */
+  #forceQueued = false;
   #started = false;
   /** The `cast:` section as last seen, so an unrelated config edit is ignored. */
   #signature = '';
@@ -136,7 +138,14 @@ export class CastKeeper {
    * badly.
    */
   async sweep(force = false): Promise<VisitResult[]> {
-    if (this.#busy) return [];
+    if (this.#busy) {
+      // An ordinary sweep can be skipped: the one running does the same job.
+      // A forced one cannot. It comes from a config change, and the sweep
+      // already running read the OLD config — dropping this one left every
+      // display on the old pane until something else happened to recast it.
+      if (force) this.#forceQueued = true;
+      return [];
+    }
     const cast = this.#deps.getConfig().cast;
     const base = cast.baseUrl.trim();
     if (cast.displays.length === 0 || !base) return [];
@@ -150,6 +159,10 @@ export class CastKeeper {
       }
     } finally {
       this.#busy = false;
+      if (this.#forceQueued) {
+        this.#forceQueued = false;
+        if (this.#started) void this.sweep(true);
+      }
     }
     return results;
   }

@@ -154,6 +154,29 @@ describe('MdcClient', () => {
     }
   });
 
+  test('a poll is not stacked on a read still in flight', async () => {
+    // A display that takes the whole timeout to fail each read, polled every
+    // second: without the guard the reads queued faster than they drained.
+    const display = new MockMdc(PORT, { silentReadsInStandby: true });
+    await display.start();
+    const client = new MdcClient({
+      id: 'room', host: `127.0.0.1:${PORT}`, displayId: 0, timing: { requestTimeoutMs: 300 },
+    });
+    try {
+      const polls = [client.poll(), client.poll(), client.poll()];
+      assert.deepEqual((await Promise.all(polls)).slice(1), [false, false], 'the later ticks stood aside');
+      const reads = display.frames.filter((f) => f.cmd === 0x00 && f.data.length === 0);
+      assert.equal(reads.length, 1, `one status read, not ${reads.length}`);
+
+      // And the guard lifts once that read is over.
+      await client.poll();
+      assert.equal(display.frames.filter((f) => f.cmd === 0x00 && f.data.length === 0).length, 2);
+    } finally {
+      client.stop();
+      await display.stop();
+    }
+  });
+
   test('a display that never comes back after power on ends up unreachable', async () => {
     const display = new MockMdc(PORT, { bootMs: 60_000 });
     await display.start();
