@@ -10,11 +10,56 @@
 const dtCache = new Map<string, Intl.DateTimeFormat>();
 const numCache = new Map<string, Intl.NumberFormat>();
 
+/** Used when the configured locale is rejected; the one theme.ts uses too. */
+const FALLBACK_LOCALE = 'en-GB';
+
+/** Each bad locale/zone is reported once, not once per formatter shape. */
+const warned = new Set<string>();
+
+/**
+ * Build a formatter, degrading instead of throwing.
+ *
+ * `ui.locale` and `ui.timezone` come straight from config, and Chromium 102
+ * rejects things a newer engine accepts: `en_GB` (underscore) is a
+ * RangeError, and so is a zone its older tzdata lacks (`Europe/Kyiv`). The
+ * Home clock formats on every render, so a throw here reaches the
+ * ErrorBoundary, which reloads, which throws again -- a reload loop on every
+ * panel that nobody at the wall can break. A clock in the wrong locale or in
+ * the device's own zone is a far better failure than no panel at all.
+ *
+ * Tries, in order: as configured; the fallback locale (the locale was bad);
+ * no `timeZone`, so the device's own clock, as theme.ts does (the zone was
+ * bad); both. The result is cached under the caller's key, so a bad config
+ * costs these attempts once, not once a second.
+ */
+function build<O extends object, F>(make: (locale: string, opts: O) => F, locale: string, opts: O): F {
+  try {
+    return make(locale, opts);
+  } catch (err) {
+    const zone = (opts as { timeZone?: string }).timeZone;
+    const noZone: O = { ...opts, timeZone: undefined };
+    const attempts: [string, O][] = [[FALLBACK_LOCALE, opts], [locale, noZone], [FALLBACK_LOCALE, noZone]];
+    for (const [l, o] of attempts) {
+      try {
+        const f = make(l, o);
+        if (!warned.has(`${locale}|${zone}`)) {
+          warned.add(`${locale}|${zone}`);
+          console.warn('[panel] locale or timezone rejected:', locale, zone, err);
+        }
+        return f;
+      } catch {
+        // Try the next, safer combination.
+      }
+    }
+    throw err;
+  }
+}
+
 function dtf(locale: string, opts: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
   const key = locale + '|' + JSON.stringify(opts);
   let f = dtCache.get(key);
   if (!f) {
-    f = new Intl.DateTimeFormat(locale, opts);
+    f = build((l, o) => new Intl.DateTimeFormat(l, o), locale, opts);
     dtCache.set(key, f);
   }
   return f;
@@ -24,7 +69,7 @@ function nf(locale: string, opts: Intl.NumberFormatOptions): Intl.NumberFormat {
   const key = locale + '|' + JSON.stringify(opts);
   let f = numCache.get(key);
   if (!f) {
-    f = new Intl.NumberFormat(locale, opts);
+    f = build((l, o) => new Intl.NumberFormat(l, o), locale, opts);
     numCache.set(key, f);
   }
   return f;
