@@ -104,6 +104,19 @@ test('every input a television lists is a key of its own', () => {
   assert.deepEqual(option('@tv:office_lg:toggle').actions, [{ kind: 'tv', tv: 'office_lg', op: 'toggle' }]);
 });
 
+test('a television can be added as its power card, which presses nothing itself', () => {
+  const card = option('@tv:office_lg:card');
+  assert.deepEqual(card.card, { type: 'tv', tv: 'office_lg' });
+  assert.deepEqual(card.actions, [], 'a card runs no steps of its own');
+  assert.equal(card.label, 'Power card');
+  // Offered beside the power keys, before them.
+  const ids = options().map((o) => o.id);
+  assert.ok(ids.indexOf('@tv:office_lg:card') < ids.indexOf('@tv:office_lg:toggle'));
+  // Its power button presses the television's own on and off, never the card.
+  assert.equal(findDerivedAction(CONFIG, '@tv:office_lg:card'), null);
+  assert.ok(findDerivedAction(CONFIG, '@tv:office_lg:on'));
+});
+
 test('the backend finds a derived action by its id, and nothing else', () => {
   assert.deepEqual(findDerivedAction(CONFIG, '@tv:office_lg:input:HDMI_2').actions, [
     { kind: 'tv', tv: 'office_lg', op: 'input', input: 'HDMI_2' },

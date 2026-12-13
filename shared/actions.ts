@@ -67,6 +67,19 @@ export interface ActionOption {
   tone?: ControlTone;
   /** The steps it runs. Only the backend's copy is ever run. */
   actions: ControlAction[];
+  /**
+   * Set when what is added is a CARD rather than a key: a television's power
+   * card, the same card `{ tv: office_lg }` draws from the YAML. A card is
+   * not pressed — its power button presses the television's own `on` and
+   * `off` — so it runs no steps, and the backend will not press its id.
+   */
+  card?: ActionCard;
+}
+
+/** What a card option draws. */
+export interface ActionCard {
+  type: 'tv';
+  tv: string;
 }
 
 export interface ActionGroup {
@@ -102,7 +115,8 @@ export function findDerivedAction(cfg: DashboardConfig, id: string): ActionOptio
   if (!id.startsWith(DERIVED_ACTION_PREFIX)) return null;
   for (const group of derivedGroups(cfg, {})) {
     const found = group.options.find((o) => o.id === id);
-    if (found) return found;
+    // A card has nothing to press: its own power button presses `on`/`off`.
+    if (found) return found.card ? null : found;
   }
   return null;
 }
@@ -163,6 +177,17 @@ function derivedGroups(cfg: DashboardConfig, opts: CatalogOptions): ActionGroup[
               },
             ]
           : []),
+        // The card first: a power button lit while the set IS on, like a
+        // display's card, where the keys below only say they were pressed.
+        {
+          id: id('card'),
+          label: 'Power card',
+          detail: "Lit while the TV is on, with its input, like a display's card",
+          name: tv.name,
+          icon: 'power',
+          actions: [],
+          card: { type: 'tv', tv: tv.id },
+        },
         { id: id('toggle'), label: 'Power', detail: 'On or off', name: `${tv.name} Power`, icon: 'power', actions: act('toggle') },
         { id: id('on'), label: 'Turn on', name: `${tv.name} On`, icon: 'power', actions: act('on') },
         { id: id('off'), label: 'Turn off', name: `${tv.name} Off`, icon: 'power', actions: act('off') },
