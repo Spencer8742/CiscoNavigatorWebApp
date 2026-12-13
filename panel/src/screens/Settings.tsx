@@ -250,7 +250,7 @@ export function Settings() {
           <h2 class="section-title">Visible pages</h2>
         </div>
         <div class="settings-page-grid" role="group" aria-label="Visible pages">
-          {PANEL_PAGES.filter((page) => page !== 'plex' || h?.plex === true).map((page) => (
+          {PANEL_PAGES.filter((page) => (page !== 'plex' || h?.plex === true) && (page !== 'hermes' || h?.hermes === true)).map((page) => (
             <PageToggle key={page} page={page} />
           ))}
         </div>
@@ -455,6 +455,7 @@ const PAGE_LABELS: Record<PanelPage, string> = {
   plex: 'Plex',
   media: 'Media',
   photos: 'Photos',
+  hermes: 'Hermes',
 };
 
 function PageToggle({ page }: { page: PanelPage }) {

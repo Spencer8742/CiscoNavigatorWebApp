@@ -67,6 +67,9 @@ const TRANSIENT = [
   // Only while something is still loading — the boot spinner, and the same
   // spinner reused inside sheets that are waiting on a reply.
   '.spinner',
+  // Only until Hermes's first words of an answer arrive; the run's end
+  // removes it whatever happens.
+  '.hermes-thinking span',
 ];
 
 test('no element animates forever on a screen the panel sits on', () => {

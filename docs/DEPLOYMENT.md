@@ -381,6 +381,32 @@ third-party local controllers. Search covers Sonos Favourites and an indexed
 local music library. Streaming providers remain available through content
 saved in Sonos.
 
+## Hermes Agent — chat with your agent from the panel
+
+Set `HERMES_URL` and `HERMES_API_KEY` and the panel gets a **Hermes** page:
+a chat with your [Hermes Agent](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server)
+whose answers appear as they are written. Tool calls show as they run. When
+Hermes asks permission for something, Allow and Deny buttons appear, and a
+Stop button interrupts it. Each panel keeps its own conversation until you
+tap **New chat**.
+
+On the Hermes side, in `~/.hermes/.env`:
+
+```
+API_SERVER_ENABLED=true
+API_SERVER_KEY=<a long random string>
+API_SERVER_HOST=0.0.0.0
+```
+
+then run `hermes gateway`. It listens on port 8642, so publish that port if
+Hermes runs in a container. `HERMES_URL` is then, for example,
+`http://192.168.1.200:8642`, and `HERMES_API_KEY` is the same key. The key
+never leaves this backend: panels talk to `/api/hermes/*` with the panel
+token, and the backend talks to Hermes.
+
+Typing on a Room Navigator is slow, so `hermes.prompts` in `dashboard.yaml`
+puts one-tap prompts above the message box.
+
 ## Plex — browse on the panel, play on an Apple TV
 
 Set `PLEX_URL` and `PLEX_TOKEN` and the Apple TV screen gets a **Remote /

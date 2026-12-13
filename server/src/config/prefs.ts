@@ -19,7 +19,7 @@ import {
 } from '@shared/protocol.ts';
 
 const log = logger('prefs');
-const PREFS_SCHEMA = 3;
+const PREFS_SCHEMA = 4;
 
 /**
  * The handful of settings a panel can change by tapping.
@@ -392,11 +392,14 @@ function readScope(
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
-    // Apple TV became a first-class page in schema 2, and Plex in schema 3.
+    // Apple TV became a first-class page in schema 2, Plex in schema 3 and
+    // Hermes in schema 4.
     // Existing panels should see each once; later user choices are stored
     // with the current version and are respected, including deliberately
     // hiding them.
-    const added = new Set<PanelPage>(version < 2 ? ['apple-tv', 'plex'] : ['plex']);
+    const added = new Set<PanelPage>(
+      version < 2 ? ['apple-tv', 'plex', 'hermes'] : version < 3 ? ['plex', 'hermes'] : ['hermes'],
+    );
     visiblePages = PANEL_PAGES.filter(
       (page) => added.has(page) || visiblePages!.includes(page),
     );

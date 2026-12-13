@@ -115,3 +115,4 @@ export { Hub } from '~/hub/index.ts';
 export { MdcClient, encodeFrame as mdcEncode, decodeFrame as mdcDecode, sourceName as mdcSourceName } from '~/display/mdc.ts';
 export { DdcClient, ddcSourceName } from '~/display/ddc.ts';
 export { PrefsStore } from '~/config/prefs.ts';
+export { HermesClient, SseParser, translate as translateHermesEvent } from '~/hermes/client.ts';

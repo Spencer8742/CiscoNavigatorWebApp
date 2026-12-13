@@ -38,6 +38,7 @@ const LABELS: Record<Route, string> = {
   plex: 'Plex',
   media: 'Media',
   photos: 'Photos',
+  hermes: 'Hermes',
   settings: 'Settings',
 };
 
@@ -49,6 +50,7 @@ const ICONS: Record<Route, string> = {
   plex: 'plex',
   media: 'media',
   photos: 'photos',
+  hermes: 'chat',
   settings: 'settings',
 };
 

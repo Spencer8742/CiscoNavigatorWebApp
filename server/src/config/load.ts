@@ -101,6 +101,7 @@ export const FALLBACK_CONFIG: DashboardConfig = {
   home: { favorites: [], scenes: [], status: [], alerts: [] },
   media: { players: [], default: 'active', volumeStep: 0.05, sections: ['Speakers', 'TVs'] },
   assist: { wakePhrases: ['okay nabu', 'ok nabu'] },
+  hermes: { prompts: [] },
   cast: {
     baseUrl: '',
     displays: [],
@@ -276,6 +277,22 @@ function phraseList(v: unknown, fallback: string[], path: string): string[] {
   return out.length ? out : fallback;
 }
 
+/** Up to twelve short prompts, as written: case matters to a reader, unlike a wake phrase. */
+function promptList(v: unknown, path: string): string[] {
+  if (v === undefined || v === null) return [];
+  if (!Array.isArray(v)) {
+    warn(path, 'list of prompts', v);
+    return [];
+  }
+  const out: string[] = [];
+  for (const item of v) {
+    if (typeof item !== 'string') continue;
+    const prompt = item.trim().replace(/\s+/g, ' ').slice(0, 300);
+    if (prompt && !out.includes(prompt) && out.length < 12) out.push(prompt);
+  }
+  return out;
+}
+
 function warn(path: string, expected: string, got: unknown): void {
   log.warn(`${path}: expected ${expected}, got ${JSON.stringify(got)} — using default`);
 }
@@ -312,6 +329,7 @@ function validate(raw: unknown): DashboardConfig {
   const homeRaw = obj(root['home']);
   const mediaRaw = obj(root['media']);
   const assistRaw = obj(root['assist']);
+  const hermesRaw = obj(root['hermes']);
   const castRaw = obj(root['cast']);
   const controlsRaw = obj(root['controls']);
 
@@ -405,6 +423,10 @@ function validate(raw: unknown): DashboardConfig {
 
     assist: {
       wakePhrases: phraseList(assistRaw['wakePhrases'], d.assist.wakePhrases, 'assist.wakePhrases'),
+    },
+
+    hermes: {
+      prompts: promptList(hermesRaw['prompts'], 'hermes.prompts'),
     },
 
     cast: {

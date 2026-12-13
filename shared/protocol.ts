@@ -104,6 +104,11 @@ export interface BackendHealth {
    * so on that page, not make the page disappear.
    */
   plex: boolean;
+  /**
+   * HERMES_URL and HERMES_API_KEY are set, so the panel has a Hermes page.
+   * Configured rather than reachable, for the same reason as `plex`.
+   */
+  hermes: boolean;
   /** ISO timestamp of the backend's last successful HA message. */
   haLastMessage: string | null;
   /** Backend uptime in seconds — useful for spotting container restarts. */
@@ -845,6 +850,33 @@ export interface KeyLightState {
 export const KEY_LIGHT_MIN_KELVIN = 2900;
 export const KEY_LIGHT_MAX_KELVIN = 7000;
 
+/* ── Hermes Agent ─────────────────────────────────────────────────────── */
+
+/**
+ * One line of `POST /api/hermes/chat`'s reply, which is newline-delimited
+ * JSON: the run's id first, then what Hermes does, then exactly one of
+ * `done`, `error` or `stopped`. Translated from Hermes's own run events on
+ * the backend (server/src/hermes/client.ts).
+ */
+export type HermesEvent =
+  | { type: 'run'; runId: string }
+  /** More of the answer. Shown as it arrives; `done` has the final text. */
+  | { type: 'delta'; text: string }
+  | { type: 'tool'; tool: string; state: 'started' | 'done'; preview: string; error?: boolean }
+  /** Hermes wants permission before running something. Answered with `/api/hermes/approval`. */
+  | {
+      type: 'approval';
+      requestId: string | null;
+      generation: number | null;
+      command: string;
+      description: string;
+      choices: string[];
+    }
+  | { type: 'approved'; choice: string }
+  | { type: 'done'; text: string }
+  | { type: 'error'; message: string }
+  | { type: 'stopped' };
+
 /* ── Plex ──────────────────────────────────────────────────────────────── */
 
 /** What a Plex row is. Plex's own `type`, narrowed to what the panel draws. */
@@ -1224,7 +1256,7 @@ export type ClientMessage =
  * real keyboard exists — the RoomOS soft keyboard has no numeric, date or
  * colour modes (docs/ROOMOS.md §6). These are things you pick by tapping.
  */
-export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'] as const;
+export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos', 'hermes'] as const;
 export type PanelPage = (typeof PANEL_PAGES)[number];
 
 export interface PanelPrefs {

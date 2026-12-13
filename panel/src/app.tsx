@@ -11,6 +11,7 @@ import { Media } from '~/screens/Media.tsx';
 import { TimerSheet } from '~/components/TimerSheet.tsx';
 import { TimerAlerts } from '~/components/TimerAlerts.tsx';
 import { Photos } from '~/screens/Photos.tsx';
+import { Hermes } from '~/screens/Hermes.tsx';
 import { Settings } from '~/screens/Settings.tsx';
 import { ConnectionHelp } from '~/screens/ConnectionHelp.tsx';
 import { Screensaver } from '~/screens/Screensaver.tsx';
@@ -196,6 +197,8 @@ function Screen() {
       return <Media />;
     case 'photos':
       return <Photos />;
+    case 'hermes':
+      return <Hermes />;
     case 'settings':
       return <Settings />;
     default:

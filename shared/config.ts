@@ -174,6 +174,12 @@ export interface AssistConfig {
   wakePhrases: string[];
 }
 
+/** The Hermes page. The connection itself is HERMES_URL / HERMES_API_KEY in the environment. */
+export interface HermesConfig {
+  /** One-tap prompts shown above the message box, because the soft keyboard is slow. */
+  prompts: string[];
+}
+
 /**
  * Cast mode: what a Google Nest Hub shows.
  *
@@ -1091,6 +1097,7 @@ export interface DashboardConfig {
   home: HomeConfig;
   media: MediaConfig;
   assist: AssistConfig;
+  hermes: HermesConfig;
   cast: CastConfig;
   controls: ControlsConfig;
   notifications: NotificationsConfig;

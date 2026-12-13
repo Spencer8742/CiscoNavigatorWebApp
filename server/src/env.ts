@@ -104,6 +104,18 @@ export interface Env {
   };
 
   /**
+   * Hermes Agent's API server (Nous Research), for the Hermes page.
+   *
+   * The key can make Hermes do anything Hermes can do, so it stays here: the
+   * panel talks to this server's /api/hermes routes with its own token.
+   */
+  hermes: {
+    url: string;
+    apiKey: string;
+    enabled: boolean;
+  };
+
+  /**
    * Web Push to home-screen devices. Always on: with no keys given, the
    * backend makes a pair and keeps it beside the config. See push/index.ts.
    */
@@ -177,6 +189,8 @@ export function loadEnv(): Env {
   const immichKey = str('IMMICH_API_KEY');
   const plexUrl = normalizeUrl(str('PLEX_URL'));
   const plexToken = str('PLEX_TOKEN').trim();
+  const hermesUrl = normalizeUrl(str('HERMES_URL'));
+  const hermesKey = str('HERMES_API_KEY').trim();
   // A bare address, not a URL: the port and paths are fixed by Sonos.
   const sonosHost = str('SONOS_HOST').trim();
   const sonosDiscovery = bool('SONOS_DISCOVERY');
@@ -228,6 +242,13 @@ export function loadEnv(): Env {
       url: plexUrl,
       token: plexToken,
       enabled: Boolean(plexUrl && plexToken),
+    },
+
+    hermes: {
+      url: hermesUrl,
+      apiKey: hermesKey,
+      // Hermes refuses every request without its key, loopback included.
+      enabled: Boolean(hermesUrl && hermesKey),
     },
 
     push: {

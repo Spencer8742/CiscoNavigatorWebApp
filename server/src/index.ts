@@ -35,12 +35,13 @@ import { AppleTvBridge } from '~/apple-tv/index.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
+import { HermesClient, HermesError, HERMES_MAX_INPUT } from '~/hermes/client.ts';
 import { Iina } from '~/iina/index.ts';
 import { ImmichImages } from '~/immich/images.ts';
 import { Playlist } from '~/immich/playlist.ts';
 import { PushNotifier, PushRequestError } from '~/push/index.ts';
 import { NotificationRules } from '~/push/rules.ts';
-import { MUSIC_VERBS } from '@shared/protocol.ts';
+import { MUSIC_VERBS, panelIdOf } from '@shared/protocol.ts';
 import type {
   BackendHealth,
   MusicSource,
@@ -58,6 +59,8 @@ const ASSIST_AUDIO_SAMPLE_RATE = 16_000;
 const MAX_ASSIST_AUDIO_BYTES = ASSIST_AUDIO_SAMPLE_RATE * 2 * 20;
 /** A subscription is ~500 bytes and a notification is capped well under this. */
 const MAX_PUSH_BODY_BYTES = 16 * 1024;
+/** A Hermes message plus its JSON wrapping. */
+const MAX_HERMES_BODY_BYTES = 32 * 1024;
 
 /** One second of 8 kHz mono silence, as a WAV. See the /silence.wav route. */
 const SILENCE = silentWav(8000);
@@ -242,6 +245,7 @@ async function main(): Promise<void> {
     immich: env.immich.enabled ? (immichReachable ? 'connected' : 'disconnected') : 'disconnected',
     immichError: env.immich.enabled ? (immich.lastError?.message ?? null) : null,
     plex: env.plex.enabled,
+    hermes: env.hermes.enabled,
     sonos: env.sonos.enabled ? sonosClient.state : 'disabled',
     // A household we can reach but whose events never arrive is a specific,
     // actionable problem, and it outranks a stale connection error.
@@ -470,6 +474,8 @@ async function main(): Promise<void> {
     stream: (host, command, onLine, signal) => controls.streamSsh(host, command, onLine, signal),
     onChange: (players) => hub?.broadcastIina(players),
   });
+
+  const hermes = new HermesClient(env.hermes);
 
   const plex = new PlexClient(env.plex, {
     art: mediaArt,
@@ -827,6 +833,100 @@ async function main(): Promise<void> {
     }
 
     /*
+     * Hermes Agent. `chat` answers with newline-delimited JSON, one
+     * `HermesEvent` a line, for as long as the run goes on; the rest are
+     * small JSON requests. The panel's id scopes the conversation, so two
+     * panels do not talk over each other.
+     */
+    if (req.method === 'POST' && path.startsWith('/api/hermes/')) {
+      if (!auth.check(req)) {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: 'unauthorized' }));
+        return;
+      }
+
+      const reply = (status: number, body: unknown): void => {
+        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(body));
+      };
+      if (!hermes.enabled) {
+        reply(404, { error: 'Hermes is not set up on the server' });
+        return;
+      }
+
+      let body: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse((await readLimitedBody(req, MAX_HERMES_BODY_BYTES)).toString('utf8') || '{}');
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Expected a JSON object');
+        body = parsed as Record<string, unknown>;
+      } catch (err) {
+        const tooLarge = err instanceof Error && err.message === 'Request body too large';
+        reply(tooLarge ? 413 : 400, { error: tooLarge ? err.message : 'Expected a JSON body' });
+        return;
+      }
+      const panelId = panelIdOf(query.get('panel')) ?? 'default';
+      const runId = typeof body['runId'] === 'string' ? body['runId'] : '';
+
+      try {
+        switch (path) {
+          case '/api/hermes/chat': {
+            const text = typeof body['text'] === 'string' ? body['text'].trim() : '';
+            if (!text) {
+              reply(400, { error: 'Say something first' });
+              return;
+            }
+            if (text.length > HERMES_MAX_INPUT) {
+              reply(413, { error: `Keep it under ${HERMES_MAX_INPUT} characters` });
+              return;
+            }
+            res.writeHead(200, {
+              'content-type': 'application/x-ndjson; charset=utf-8',
+              'cache-control': 'no-store',
+              // A reverse proxy must pass each line on as it comes.
+              'x-accel-buffering': 'no',
+            });
+            res.flushHeaders();
+            const gone = new AbortController();
+            res.on('close', () => gone.abort());
+            await hermes.chat(panelId, text, (event) => {
+              if (!res.writableEnded && !res.destroyed) res.write(`${JSON.stringify(event)}\n`);
+            }, gone.signal);
+            res.end();
+            return;
+          }
+          case '/api/hermes/approval': {
+            const choice = typeof body['choice'] === 'string' ? body['choice'] : '';
+            const requestId = typeof body['requestId'] === 'string' ? body['requestId'].slice(0, 256) : null;
+            const generation = typeof body['generation'] === 'number' && Number.isInteger(body['generation'])
+              ? body['generation'] : null;
+            await hermes.approve(runId, choice, requestId, generation);
+            reply(200, { ok: true });
+            return;
+          }
+          case '/api/hermes/stop':
+            await hermes.stop(runId);
+            reply(200, { ok: true });
+            return;
+          case '/api/hermes/reset':
+            hermes.reset(panelId);
+            reply(200, { ok: true });
+            return;
+          default:
+            reply(404, { error: 'not found' });
+            return;
+        }
+      } catch (err) {
+        if (res.headersSent) {
+          res.end();
+          return;
+        }
+        const status = err instanceof HermesError ? err.status : 502;
+        reply(status, { error: err instanceof Error ? err.message : 'Hermes did not respond' });
+      }
+      return;
+    }
+
+    /*
      * Push notifications: subscribe, unsubscribe and test from the panel's
      * Settings, and `/api/notify` for anything outside this process — a Home
      * Assistant `rest_command` with the panel token as its bearer — to send
@@ -1133,6 +1233,7 @@ async function main(): Promise<void> {
     log.info(`Home Assistant: ${env.ha.enabled ? env.ha.url : 'not configured'}`);
     log.info(`Immich: ${env.immich.enabled ? env.immich.url : 'not configured'}`);
     log.info(`Plex: ${env.plex.enabled ? env.plex.url : 'not configured'}`);
+    log.info(`Hermes: ${env.hermes.enabled ? env.hermes.url : 'not configured'}`);
     log.info(`Push notifications: ${push.info().enabled ? `${push.count} device(s)` : 'unavailable'}`);
     log.info(
       `Sonos: ${env.sonos.host || (env.sonos.discovery ? 'discovering' : 'not configured')}`,

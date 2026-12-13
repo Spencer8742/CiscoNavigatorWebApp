@@ -244,6 +244,28 @@
     Mask="true"/>
 
   <Config
+    Name="Hermes URL"
+    Target="HERMES_URL"
+    Default=""
+    Mode=""
+    Description="Your Hermes Agent API server, for example http://192.168.1.200:8642. Adds a Hermes page for chatting with your agent. Hermes must listen on the LAN (API_SERVER_HOST=0.0.0.0)."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"/>
+
+  <Config
+    Name="Hermes API Key"
+    Target="HERMES_API_KEY"
+    Default=""
+    Mode=""
+    Description="The API_SERVER_KEY from Hermes's .env. It stays on this server; panels never see it."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"/>
+
+  <Config
     Name="PUID"
     Target="PUID"
     Default="99"

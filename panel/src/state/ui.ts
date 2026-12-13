@@ -208,8 +208,12 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.
   const plexEnabled = health.value?.plex === true;
+  // Hermes the same way: only where the backend has one to talk to.
+  const hermesEnabled = health.value?.hermes === true;
   const pages = PANEL_PAGES.filter(
-    (page) => prefs.value.visiblePages.includes(page) && (page !== 'plex' || plexEnabled),
+    (page) => prefs.value.visiblePages.includes(page)
+      && (page !== 'plex' || plexEnabled)
+      && (page !== 'hermes' || hermesEnabled),
   );
   const routes: Route[] =
     prefs.value.showSettings || revealed.value ? [...pages, 'settings'] : [...pages];

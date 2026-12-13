@@ -303,6 +303,15 @@ assist:
     - okay nabu
     - ok nabu
 
+# ─── Hermes Agent ──────────────────────────────────────────────────────────
+# Needs HERMES_URL and HERMES_API_KEY in .env. Typing on the Navigator is
+# slow, so the Hermes page shows these as one-tap prompts above the keyboard.
+hermes:
+  prompts:
+    - What's on my calendar today?
+    - Summarize my unread email
+    - What's the weather this afternoon?
+
 # ─── How the controls behave ───────────────────────────────────────────────
 #
 #  Tap a tile           does the obvious thing:

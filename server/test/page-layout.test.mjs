@@ -79,6 +79,16 @@ test('bad keys and non-objects are refused', async () => {
   });
 });
 
+test('panels saved before Hermes existed see its page once', async () => {
+  await withStore(async (dir, open) => {
+    await writeFile(
+      join(dir, 'panel-prefs.json'),
+      JSON.stringify({ version: 3, default: {}, panels: { office: { visiblePages: ['home', 'plex'] } } }),
+    );
+    assert.deepEqual(open().for('office').visiblePages, ['home', 'plex', 'hermes']);
+  });
+});
+
 test('a hand-edited prefs file with a broken layout still loads', async () => {
   await withStore(async (dir, open) => {
     await writeFile(
