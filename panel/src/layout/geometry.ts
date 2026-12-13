@@ -365,3 +365,60 @@ function guidesOf(x: number | null, y: number | null): Guide[] {
   if (y !== null) guides.push({ axis: 'y', at: round(y) });
   return guides;
 }
+
+/** The part of the page a search for room is held to, in percent. */
+export interface Region {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * The first place, reading left to right and top to bottom, where a `w` x
+ * `h` box fits without touching any other — with `gap` clear around it, so a
+ * new key does not land flush against its neighbour.
+ *
+ * Looked for inside `within` first: the margins the page's own elements
+ * keep, so a new key lines up with them rather than with the bare edge of
+ * the page. Then anywhere. Null when the page is too full; the caller then
+ * puts it somewhere and lets it overlap.
+ */
+export function freeSpot(
+  others: readonly LayoutBox[],
+  w: number,
+  h: number,
+  { gap = 1, step = 0.5, within }: { gap?: number; step?: number; within?: Region } = {},
+): { x: number; y: number } | null {
+  const shown = others.filter((o) => !o.hidden);
+  const fits = (x: number, y: number) =>
+    !shown.some((o) => x < o.x + o.w + gap && x + w + gap > o.x && y < o.y + o.h + gap && y + h + gap > o.y);
+  const search = (r: Region) => {
+    // Whole steps, counted rather than accumulated, so 0.5 never drifts to
+    // 0.49999 and lets a box hang a hair off the page.
+    for (let j = 0; r.top + j * step + h <= r.bottom; j++) {
+      for (let i = 0; r.left + i * step + w <= r.right; i++) {
+        const x = r.left + i * step;
+        const y = r.top + j * step;
+        if (fits(x, y)) return { x: round(x), y: round(y) };
+      }
+    }
+    return null;
+  };
+  return (within && search(within)) || search({ left: 0, top: 0, right: 100, bottom: 100 });
+}
+
+/**
+ * The margins the page's elements keep: from the leftmost, topmost and
+ * rightmost of them to the bottom of the page. Undefined with nothing shown.
+ */
+export function contentRegion(boxes: readonly LayoutBox[]): Region | undefined {
+  const shown = boxes.filter((b) => !b.hidden);
+  if (shown.length === 0) return undefined;
+  return {
+    left: Math.min(...shown.map((b) => b.x)),
+    top: Math.min(...shown.map((b) => b.y)),
+    right: Math.max(...shown.map((b) => b.x + b.w)),
+    bottom: 100,
+  };
+}

@@ -666,6 +666,39 @@ describe('panel preferences', () => {
     await second.stop();
   });
 
+  test('keys added in the layout editor travel with the page layout, to that panel only', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const t = await isolated();
+    // The editor in desktop Chrome and the Navigator on the wall share one
+    // panel id — that is how a key added at a desk reaches the wall.
+    const editor = new PhotoPanel(t.panel.port, 'office');
+    const wall = new PhotoPanel(t.panel.port, 'office');
+    const kitchen = new PhotoPanel(t.panel.port, 'kitchen');
+    await editor.connect();
+    await wall.connect();
+    await kitchen.connect();
+
+    const key = { id: 'added-1', action: '@tv:office_lg:input:HDMI_2', name: 'Laptop', icon: 'input' };
+    editor.send({
+      t: 'page-layout',
+      id: 1,
+      key: 'controls:desk',
+      layout: { 'added-1': { x: 0, y: 0, w: 10, h: 10 } },
+      buttons: [key],
+    });
+    await waitFor(() => wall.prefs.pageButtons['controls:desk']?.length === 1, 'the wall to be given the key');
+    assert.deepEqual(wall.prefs.pageButtons['controls:desk'], [key]);
+    assert.deepEqual(kitchen.prefs.pageButtons, {}, 'another panel is not');
+
+    editor.send({ t: 'page-layout', id: 2, key: 'controls:desk', layout: null });
+    await waitFor(() => !('controls:desk' in wall.prefs.pageButtons), 'Reset page to take it away again');
+
+    editor.close();
+    wall.close();
+    kitchen.close();
+    await t.stop();
+  });
+
   /*
    * Where the panel was left.
    *
@@ -1142,6 +1175,7 @@ media:
         'meetingPromptEverywhere',
         'nowPlayingScreensaverDate',
         'nowPlayingScreensaverTime',
+        'pageButtons',
         'pageLayouts',
         'photoScreensaverDate',
         'photoScreensaverTime',

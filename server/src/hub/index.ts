@@ -101,8 +101,13 @@ export interface HubDeps {
   onDeviceEnabled?: (device: string, enabled: boolean, kind: 'roomos' | 'display') => string | null;
   /** Apply a player-layout change, for the panel that asked. */
   onLayout?: (layout: unknown, panelId: string | null) => string | null;
-  /** Save or clear one page's free-placed layout, for the panel that asked. */
-  onPageLayout?: (key: unknown, layout: unknown, panelId: string | null) => string | null;
+  /** Save or clear one page's free-placed layout and added keys, for the panel that asked. */
+  onPageLayout?: (
+    key: unknown,
+    layout: unknown,
+    panelId: string | null,
+    buttons?: unknown,
+  ) => string | null;
   /** Current Elgato Key Light states, sent in `hello`. */
   getKeyLights: () => KeyLightState[];
   getTvs: () => TvState[];
@@ -332,7 +337,7 @@ export class Hub {
 
       case 'page-layout': {
         if (!this.#deps.onPageLayout) return;
-        const problem = this.#deps.onPageLayout(msg.key, msg.layout, panel.panelId);
+        const problem = this.#deps.onPageLayout(msg.key, msg.layout, panel.panelId, msg.buttons);
         if (problem) {
           this.#send(panel, { t: 'error', ref: msg.id, code: 'layout_rejected', message: problem });
         }

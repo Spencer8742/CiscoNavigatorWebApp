@@ -281,9 +281,12 @@ export function Settings() {
           in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag
           an element to move it, drag a corner or a side to change its shape — text stays the same size (hold
           Shift to scale the whole thing, text included) — and Save. Elements pull onto nearby grid lines and
-          each other's edges; hold Alt, or turn Snap off, to place them freely. This panel
-          picks the new layout up straight away. The button never appears on the
-          Navigator itself.
+          each other's edges; hold Alt, or turn Snap off, to place them freely. On a
+          Controls page, <strong>Add key</strong> puts a new key on it — any input or power
+          setting of a television, display or Cisco device, a key light, an Apple TV key, a
+          scene or light on the dashboard, or a key from another page — and the ✕ on an
+          added key takes it off again. This panel picks the new layout up straight
+          away. The button never appears on the Navigator itself.
           {Object.keys(prefs.value.pageLayouts).length > 0 ? (
             <>
               {' '}

@@ -1,16 +1,18 @@
 import type { ComponentChildren } from 'preact';
-import { controlPages, controlsConfig } from '~/config/index.ts';
+import { computed } from '@preact/signals';
+import { config, controlPages, controlsConfig } from '~/config/index.ts';
 import { Empty } from '~/components/Empty.tsx';
 import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
-import { controlPage, kiosk, markActivity, openEntity, openSources } from '~/state/ui.ts';
-import { entity } from '~/state/entities.ts';
+import { controlPage, kiosk, markActivity, openEntity, openSources, prefs } from '~/state/ui.ts';
+import { entity, peekEntity } from '~/state/entities.ts';
 import { displayStateOf, keyLightFor, liveLabelOf, pressed, roomosStateOf } from '~/state/controls.ts';
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
 import { KEY_LIGHT_MAX_KELVIN, KEY_LIGHT_MIN_KELVIN } from '@shared/protocol.ts';
 import { DeviceTile } from '~/components/DeviceTile.tsx';
-import { Arrange, layoutIdOf, type LayoutElement } from '~/layout/Arrange.tsx';
+import { Arrange, layoutIdOf, type AddableKeys, type LayoutElement } from '~/layout/Arrange.tsx';
+import { actionCatalog, buttonOf, type ActionGroup, type ActionOption } from '@shared/actions.ts';
 import type {
   ControlButton,
   ControlDevice,
@@ -20,7 +22,7 @@ import type {
   ControlSources,
   ControlVolume,
 } from '@shared/config.ts';
-import type { KeyLightState } from '@shared/protocol.ts';
+import type { KeyLightState, PageButton } from '@shared/protocol.ts';
 
 /**
  * Controls — the macro pages.
@@ -75,6 +77,10 @@ export function Controls() {
   // A page that has been deleted from the config leaves the signal pointing at
   // nothing; fall back to the first rather than showing an empty screen.
   const active = pages.find((p) => p.id === controlPage.value) ?? pages[0]!;
+  const layoutKey = `controls:${layoutIdOf(active.id)}`;
+  // Keys added to this page in the layout editor. Drawn in the flow too, so
+  // a phone, which ignores the arrangement, still has them.
+  const added = prefs.value.pageButtons[layoutKey] ?? [];
 
   return (
     <div class="screen screen-enter">
@@ -94,16 +100,31 @@ export function Controls() {
       {pages.length > 1 && !kiosk.value ? <PageTabs pages={pages} active={active.id} /> : null}
 
       <Arrange
-        layoutKey={`controls:${layoutIdOf(active.id)}`}
+        layoutKey={layoutKey}
         label={active.name}
         elements={pageElements(active)}
-        beforeMeasure={(container) => tagPage(container, active)}
+        beforeMeasure={(container) => tagPage(container, active, added)}
+        addable={addableKeys(active)}
         flow={
           <div class="screen-body scroll">
-            <Page page={active} />
+            <Page page={active} added={added} />
           </div>
         }
       />
+    </div>
+  );
+}
+
+/*
+ * Each key keeps the parent it has in the flow: a one-cell `.macro-grid`
+ * with the page's size on it. The key face's height, the icon size and the
+ * volume card's whole layout are written against that parent in
+ * screens.css, so a key lifted out of it is a different, smaller key.
+ */
+function inGrid(node: ComponentChildren, large: boolean) {
+  return (
+    <div class="macro-grid macro-grid-free" data-size={large ? 'lg' : undefined}>
+      {node}
     </div>
   );
 }
@@ -115,18 +136,6 @@ function pageElements(page: ControlPage): LayoutElement[] {
   const compact = keys.length > 0 || lights.length > 0;
   const large = page.size === 'lg';
 
-  /*
-   * Each key keeps the parent it has in the flow: a one-cell `.macro-grid`
-   * with the page's size on it. The key face's height, the icon size and the
-   * volume card's whole layout are written against that parent in
-   * screens.css, so a key lifted out of it is a different, smaller key.
-   */
-  const inGrid = (node: ComponentChildren) => (
-    <div class="macro-grid macro-grid-free" data-size={large ? 'lg' : undefined}>
-      {node}
-    </div>
-  );
-
   return page.items.map((item): LayoutElement => {
     const id = layoutIdOf(item.id);
     const label = item.name || item.id;
@@ -136,15 +145,75 @@ function pageElements(page: ControlPage): LayoutElement[] {
       case 'light':
         return { id, label, fill: true, render: () => <KeyLightCard item={item} /> };
       case 'sources':
-        return { id, label, fill: true, render: () => inGrid(<SourcesButton item={item} />) };
+        return { id, label, fill: true, render: () => inGrid(<SourcesButton item={item} />, large) };
       case 'display':
-        return { id, label, fill: true, render: () => inGrid(<DisplayCard item={item} span={0} large={large} />) };
+        return { id, label, fill: true, render: () => inGrid(<DisplayCard item={item} span={0} large={large} />, large) };
       case 'volume':
-        return { id, label, fill: true, render: () => inGrid(<VolumeCard item={item} span={0} large={large} />) };
+        return { id, label, fill: true, render: () => inGrid(<VolumeCard item={item} span={0} large={large} />, large) };
       default:
-        return { id, label, fill: true, render: () => inGrid(<MacroButton button={item} />) };
+        return { id, label, fill: true, render: () => inGrid(<MacroButton button={item} />, large) };
     }
   });
+}
+
+/**
+ * Every action a key can carry, by id — the derived ones and every key
+ * written in the YAML — for drawing an added key. Names from Home Assistant
+ * are not needed here (the key keeps its own), so this follows the config
+ * and nothing else.
+ */
+const actionIndex = computed(() => {
+  const map = new Map<string, ActionOption>();
+  for (const group of actionCatalog(config.value)) for (const o of group.options) map.set(o.id, o);
+  return map;
+});
+
+/**
+ * What the layout editor may add to this page: the whole catalog, less the
+ * keys this page already has — those are on it, or waiting in the tray.
+ */
+function addableKeys(page: ControlPage): AddableKeys {
+  const large = page.size === 'lg';
+  const own = new Set(page.items.map((i) => i.id));
+  return {
+    catalog: (): ActionGroup[] =>
+      actionCatalog(config.value, {
+        entityName: (id) => {
+          const name = peekEntity(id)?.a['friendly_name'];
+          return typeof name === 'string' && name ? name : undefined;
+        },
+      })
+        .map((group) => ({ ...group, options: group.options.filter((o) => !own.has(o.id)) }))
+        .filter((group) => group.options.length > 0),
+    render: (button) => inGrid(<AddedKey button={button} />, large),
+    like: page.items.filter((i) => i.type === 'button' || i.type === 'sources').map((i) => layoutIdOf(i.id)),
+    size: large ? { w: 9, h: 13.5 } : { w: 9, h: 7 },
+  };
+}
+
+/**
+ * A key added in the layout editor: the same key a YAML one is, built from
+ * the action it carries — same face, same tick, same live second line on a
+ * `next` key, same long press into a light's sheet.
+ *
+ * Its action can stop existing — the television renamed, the scene dropped
+ * from the dashboard. Then it says so and does nothing, rather than sending a
+ * press the backend will refuse.
+ */
+function AddedKey({ button }: { button: PageButton }) {
+  const option = actionIndex.value.get(button.action);
+  if (!option) {
+    return (
+      <Pressable class="macro-btn p-lg" ariaLabel={`${button.name}: no longer available`} disabled>
+        <span class="macro-btn-face">
+          <Icon name={hasIcon(button.icon) ? button.icon : 'grid'} size="1.75rem" weight={1.6} class="macro-btn-icon" />
+        </span>
+        <span class="macro-btn-name truncate">{button.name}</span>
+        <span class="macro-btn-sub truncate">Unavailable</span>
+      </Pressable>
+    );
+  }
+  return <MacroButton button={buttonOf(option, button.name || option.name, button.icon)} />;
 }
 
 /**
@@ -154,10 +223,12 @@ function pageElements(page: ControlPage): LayoutElement[] {
  * through every card component: `Page` renders device tiles, then one key
  * grid, then key lights, in that order, and that order is all this needs.
  */
-function tagPage(container: HTMLElement, page: ControlPage): void {
+function tagPage(container: HTMLElement, page: ControlPage, added: readonly PageButton[]): void {
   const body = container.querySelector('.screen-body');
   if (!body) return;
-  const keys = page.items.filter(isGridItem);
+  // Added keys follow the written ones in the same grid, so they are tagged
+  // as more of its cells.
+  const keys: { id: string }[] = [...page.items.filter(isGridItem), ...added];
   const lights = page.items.filter(isLight);
   const devices = page.items.filter((i): i is ControlDevice => i.type === 'device');
 
@@ -238,8 +309,8 @@ function PageTabs({ pages, active }: { pages: ControlPage[]; active: string }) {
   );
 }
 
-function Page({ page }: { page: ControlPage }) {
-  if (page.items.length === 0) {
+function Page({ page, added }: { page: ControlPage; added: readonly PageButton[] }) {
+  if (page.items.length === 0 && added.length === 0) {
     return (
       <Empty icon="grid" title={`${page.name} has no buttons`}>
         Add an <code>items:</code> list to this page in{' '}
@@ -280,7 +351,7 @@ function Page({ page }: { page: ControlPage }) {
         />
       ))}
 
-      {keys.length > 0 ? (
+      {keys.length > 0 || added.length > 0 ? (
         <div
           class="macro-grid"
           data-size={page.size === 'lg' ? 'lg' : undefined}
@@ -317,6 +388,9 @@ function Page({ page }: { page: ControlPage }) {
               <MacroButton key={item.id} button={item} />
             ),
           )}
+          {added.map((button) => (
+            <AddedKey key={button.id} button={button} />
+          ))}
         </div>
       ) : null}
 

@@ -1184,7 +1184,19 @@ export type ClientMessage =
    * One page at a time and always complete, for the same reason as the
    * player layout: idempotent, and two editors cannot interleave.
    */
-  | { t: 'page-layout'; id: number; key: string; layout: PageLayout | null }
+  | {
+      t: 'page-layout';
+      id: number;
+      key: string;
+      layout: PageLayout | null;
+      /**
+       * The keys added to this page in the editor. Saved with the layout,
+       * because their boxes are in it: one Save, one Cancel. Absent from an
+       * older panel, which leaves the page's added keys as they were; ignored
+       * with a `null` layout, which clears both.
+       */
+      buttons?: PageButton[];
+    }
   /**
    * Ask the backend to tell every panel to reload.
    *
@@ -1369,6 +1381,8 @@ export interface PanelPrefs {
   layoutEditing: boolean;
   /** Free-placed page layouts, by layout key. See `PageLayouts`. */
   pageLayouts: PageLayouts;
+  /** Keys added in the layout editor, by layout key. See `PageButton`. */
+  pageButtons: PageButtons;
 }
 
 /**
@@ -1407,6 +1421,36 @@ export type PageLayout = Record<string, LayoutBox>;
  * no entry uses its built-in arrangement, which is how every page starts.
  */
 export type PageLayouts = Record<string, PageLayout>;
+
+/**
+ * A key added to a page in the layout editor, rather than written in
+ * dashboard.yaml.
+ *
+ * It carries the id of an action from the catalog in shared/actions.ts —
+ * never the action itself. The backend rebuilds that catalog from the config
+ * when the key is pressed and runs what IT finds, so storing a key here
+ * grants nothing a panel could not already press; see `actionCatalog`.
+ */
+export interface PageButton {
+  /** The element id in the page's layout. Unique on its page. */
+  id: string;
+  /** What it presses: a derived `@…` action id, or a configured key's id. */
+  action: string;
+  /** What it says. Defaults to the action's name, and can be changed. */
+  name: string;
+  icon: string;
+}
+
+/** Layout key → the keys added to that page, in the order they were added. */
+export type PageButtons = Record<string, PageButton[]>;
+
+/** Caps on added keys, for the same reason as the layout caps. */
+export const PAGE_BUTTON_LIMITS = {
+  perPage: 48,
+  actionMax: 200,
+  nameMax: 40,
+  iconMax: 32,
+} as const;
 
 /** Caps, so a client cannot write unbounded layout data to disk. */
 export const PAGE_LAYOUT_LIMITS = {
@@ -1500,6 +1544,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
+  pageButtons: {},
 };
 
 /** Caps, so a compromised panel cannot write unbounded data to disk. */

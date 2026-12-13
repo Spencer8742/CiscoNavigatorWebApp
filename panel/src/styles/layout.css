@@ -435,3 +435,209 @@ html[data-layout-frame] .shell-nav {
   border-color: var(--accent);
   color: var(--accent);
 }
+
+/* ── Added keys ───────────────────────────────────────────────────────────
+   A key added in the editor rather than written in dashboard.yaml: its name
+   in the toolbar while it is selected, and the list of actions it can carry. */
+
+.layout-name {
+  display: flex;
+  flex: 0 1 13rem;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 8rem;
+}
+
+.layout-name-label {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.layout-name-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--s-1) var(--s-3);
+  border: 1px solid var(--accent);
+  border-radius: var(--r-full);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+
+.layout-name-input:focus {
+  outline: none;
+  border-width: 2px;
+  padding: calc(var(--s-1) - 1px) calc(var(--s-3) - 1px);
+}
+
+/* Covers the frame, above the page and below nothing but the toolbar, so a
+   press outside the list closes it rather than grabbing an element. */
+.key-picker-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--s-4) var(--s-4) 4.5rem;
+  background: rgba(0, 0, 0, 0.45);
+}
+
+.key-picker {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 30rem;
+  max-height: 100%;
+  min-height: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-lg);
+  background: var(--surface-2);
+  color: var(--text);
+  overflow: hidden;
+}
+
+.key-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s-3) var(--s-3) 0 var(--s-4);
+}
+
+.key-picker-title {
+  font-size: 1rem;
+  font-weight: 680;
+}
+
+.key-picker-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 2rem;
+  height: 2rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.key-picker-close:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.key-picker-filter {
+  flex: 0 0 auto;
+  margin: var(--s-3) var(--s-4);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+.key-picker-filter:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.key-picker-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--s-2) var(--s-3);
+  overflow-y: auto;
+}
+
+.key-picker-group + .key-picker-group {
+  margin-top: var(--s-3);
+}
+
+.key-picker-group-name {
+  margin: 0;
+  padding: var(--s-1) var(--s-2);
+  color: var(--text-faint);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.key-picker-option {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-width: 0;
+  padding: var(--s-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.key-picker-option:hover,
+.key-picker-option:focus-visible {
+  outline: none;
+  background: var(--surface-3);
+}
+
+.key-picker-icon {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: var(--r-sm);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+
+.key-picker-option:hover .key-picker-icon {
+  background: var(--surface-4);
+  color: var(--text);
+}
+
+.key-picker-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.key-picker-label {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.key-picker-detail {
+  color: var(--text-dim);
+  font-size: 0.75rem;
+}
+
+.key-picker-badge {
+  flex: 0 0 auto;
+  padding: 0.125rem var(--s-2);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text-dim);
+  font-size: 0.6875rem;
+  font-weight: 600;
+}
+
+.key-picker-empty {
+  padding: var(--s-5) var(--s-4);
+  color: var(--text-dim);
+  font-size: 0.875rem;
+  text-align: center;
+}

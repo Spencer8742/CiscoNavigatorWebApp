@@ -564,7 +564,7 @@ async function main(): Promise<void> {
     onDeviceEnabled: (device, enabled, kind) => config.setDeviceEnabled(device, enabled, kind),
     onLayout: (layout, panelId) =>
       prefs.setLayout(layout, config.current.media.sections, panelId),
-    onPageLayout: (key, layout, panelId) => prefs.setPageLayout(key, layout, panelId),
+    onPageLayout: (key, layout, panelId, buttons) => prefs.setPageLayout(key, layout, panelId, buttons),
 
     getPlayers: () => {
       const [players, queues] = musicSnapshot();

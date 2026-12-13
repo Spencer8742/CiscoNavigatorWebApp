@@ -1,17 +1,20 @@
 import { signal } from '@preact/signals';
-import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { ComponentChildren, JSX } from 'preact';
-import type { LayoutBox, PageLayout } from '@shared/protocol.ts';
-import { PAGE_LAYOUT_LIMITS } from '@shared/protocol.ts';
-import { Icon } from '~/components/Icon.tsx';
+import type { LayoutBox, PageButton, PageLayout } from '@shared/protocol.ts';
+import { PAGE_BUTTON_LIMITS, PAGE_LAYOUT_LIMITS } from '@shared/protocol.ts';
+import type { ActionGroup, ActionOption } from '@shared/actions.ts';
+import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { markActivity, narrow, prefs, showToast } from '~/state/ui.ts';
 import { setPageLayout } from '~/net/socket.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import {
   PAGE_BOX_ID,
   clampBox,
+  contentRegion,
   contentScale,
   fitPage,
+  freeSpot,
   pageBox,
   measureBoxes,
   moveBox,
@@ -43,6 +46,11 @@ import {
  *
  * A phone-width screen ignores saved layouts and keeps the stacked flow:
  * boxes sized for a 10-inch landscape panel do not fit a portrait phone.
+ *
+ * A page can also take KEYS that are not in its config — see `AddableKeys`.
+ * They are part of the draft like the boxes are: added, renamed and removed
+ * in the editor, and saved or thrown away with everything else by one Save
+ * or Cancel.
  */
 
 export interface LayoutElement {
@@ -54,6 +62,29 @@ export interface LayoutElement {
   render: () => ComponentChildren;
   /** Stretch the content to fill its box (keys, cards) rather than sit at the top. */
   fill?: boolean;
+  /**
+   * A key added in the editor rather than written in the config. Removing
+   * one deletes it; anything else is only hidden, and waits in the tray.
+   */
+  added?: boolean;
+}
+
+/**
+ * Keys a page lets the editor add: the actions on offer, and how to draw a
+ * key carrying one. A page that passes nothing gets no Add key button.
+ */
+export interface AddableKeys {
+  /** Everything that can be put on a key, grouped. Called as the picker opens. */
+  catalog: () => ActionGroup[];
+  /** Draw one added key. */
+  render: (button: PageButton) => ComponentChildren;
+  /**
+   * The page's own keys, by element id. A new key takes the size of one of
+   * these (or of the last key added) so it matches the keys beside it.
+   */
+  like?: readonly string[];
+  /** A new key's natural size in rem, for a page with no key to copy. */
+  size?: { w: number; h: number };
 }
 
 /**
@@ -95,6 +126,8 @@ interface EditState {
   selected: string | null;
   /** The lines the element being dragged is held to, while it is. */
   guides?: Guide[];
+  /** The page's added keys, as edited. Absent on a page that takes none. */
+  buttons?: PageButton[];
 }
 
 /**
@@ -106,6 +139,9 @@ const snapping = signal(true);
 
 /** The page being edited, if any. Only one at a time, on purpose. */
 export const layoutEdit = signal<EditState | null>(null);
+
+/** Whether the Add key picker is open. Only ever while editing. */
+const picking = signal(false);
 
 /**
  * The arranged AREA's size in pixels, and what one rem is, right now.
@@ -144,10 +180,14 @@ const SNAP_REACH_PX = 8;
 /** Where an element goes when it is added back from the tray with no box of its own. */
 const NEW_BOX: LayoutBox = { x: 5, y: 5, w: 30, h: 20 };
 
+/** A new key's natural size in rem when the page has no key to copy: one md key. */
+const KEY_SIZE = { w: 9, h: 7 };
+
 function setFrame(on: boolean): void {
   const root = document.documentElement;
   if (on) root.setAttribute('data-layout-frame', '');
   else root.removeAttribute('data-layout-frame');
+  if (!on) picking.value = false;
 }
 
 function nextFrame(): Promise<void> {
@@ -202,6 +242,7 @@ export function Arrange({
   elements,
   flow,
   beforeMeasure,
+  addable,
   class: className,
 }: {
   layoutKey: string;
@@ -210,6 +251,8 @@ export function Arrange({
   flow: ComponentChildren;
   /** Tag flow nodes with `data-layout-id` that the page could not tag in JSX. */
   beforeMeasure?: (container: HTMLElement) => void;
+  /** Let the editor add keys to this page. */
+  addable?: AddableKeys;
   class?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -217,6 +260,14 @@ export function Arrange({
   const edit = layoutEdit.value?.key === layoutKey ? layoutEdit.value : null;
   const saved = narrow.value ? undefined : prefs.value.pageLayouts[layoutKey];
   const layout = edit?.draft ?? saved;
+  const savedButtons = prefs.value.pageButtons[layoutKey] ?? [];
+  // The draft's keys while editing — including none, once the last is
+  // removed — and the saved ones otherwise.
+  const buttons = addable ? (edit ? (edit.buttons ?? []) : savedButtons) : [];
+  const all =
+    addable && buttons.length > 0
+      ? [...elements, ...buttons.map((b) => addedElement(b, addable))]
+      : elements;
 
   // Before paint, so a scaled page never shows one frame at the wrong size.
   const free = !!layout;
@@ -269,11 +320,16 @@ export function Arrange({
       }
     } else if (ref.current) {
       beforeMeasure?.(ref.current);
-      draft = measureBoxes(ref.current, elements.map((e) => e.id));
+      draft = measureBoxes(ref.current, all.map((e) => e.id));
     }
     // The shape of the page this layout is a picture of.
     if (!draft[PAGE_BOX_ID]) draft[PAGE_BOX_ID] = pageBox(area.width, area.height, area.rem);
-    layoutEdit.value = { key: layoutKey, draft, selected: null };
+    layoutEdit.value = {
+      key: layoutKey,
+      draft,
+      selected: null,
+      ...(addable ? { buttons: savedButtons.map((b) => ({ ...b })) } : {}),
+    };
   }
 
   const editButton =
@@ -318,7 +374,7 @@ export function Arrange({
           if (edit && e.target === e.currentTarget) select(null);
         }}
       >
-        {elements.map((element) => {
+        {all.map((element) => {
           const box = layout[element.id];
           if (!box || box.hidden) return null;
           return (
@@ -343,9 +399,25 @@ export function Arrange({
         ))}
       </div>
       {editButton}
-      {edit ? <Toolbar label={label} elements={elements} edit={edit} canvas={canvas} /> : null}
+      {edit ? (
+        <Toolbar label={label} elements={all} edit={edit} canvas={canvas} addable={addable} />
+      ) : null}
+      {edit && addable && picking.value ? (
+        <KeyPicker addable={addable} buttons={buttons} onPick={(option) => addKey(option, addable, all, canvas)} />
+      ) : null}
     </div>
   );
+}
+
+/** An added key, as an element the editor can place like any other. */
+function addedElement(button: PageButton, addable: AddableKeys): LayoutElement {
+  return {
+    id: button.id,
+    label: button.name || 'Unnamed key',
+    fill: true,
+    added: true,
+    render: () => addable.render(button),
+  };
 }
 
 function select(id: string | null): void {
@@ -365,6 +437,84 @@ function updateBox(id: string, box: LayoutBox | null, guides?: Guide[]): void {
 function clearGuides(): void {
   const edit = layoutEdit.value;
   if (edit?.guides?.length) layoutEdit.value = { ...edit, guides: undefined };
+}
+
+/**
+ * Put a new key carrying `option` on the page being edited, and select it.
+ *
+ * It takes the size of the last key added, or else of a key the page
+ * already has, so it arrives looking like its neighbours — and the first
+ * free spot big enough, so it does not land on top of one of them.
+ */
+function addKey(option: ActionOption, addable: AddableKeys, elements: LayoutElement[], canvas: Canvas): void {
+  const edit = layoutEdit.value;
+  if (!edit) return;
+  const buttons = edit.buttons ?? [];
+  if (buttons.length >= PAGE_BUTTON_LIMITS.perPage) {
+    showToast(`A page can take ${PAGE_BUTTON_LIMITS.perPage} added keys`, 'error');
+    return;
+  }
+
+  // An id nothing on the page has, written or added: the box is keyed by it.
+  const taken = new Set([...elements.map((e) => e.id), ...Object.keys(edit.draft)]);
+  let n = buttons.length + 1;
+  while (taken.has(`added-${n}`)) n += 1;
+  const id = `added-${n}`;
+
+  const template = [...buttons.map((b) => b.id).reverse(), ...(addable.like ?? [])]
+    .map((other) => edit.draft[other])
+    .find((box): box is LayoutBox => !!box && !box.hidden);
+  const natural = addable.size ?? KEY_SIZE;
+  const size: LayoutBox = template
+    ? { x: 0, y: 0, w: template.w, h: template.h, ...(template.bw && template.bh ? { bw: template.bw, bh: template.bh } : {}) }
+    : {
+        x: 0,
+        y: 0,
+        w: canvas.width > 0 ? ((natural.w * canvas.rem) / canvas.width) * 100 : 15,
+        h: canvas.height > 0 ? ((natural.h * canvas.rem) / canvas.height) * 100 : 15,
+      };
+  const others = Object.entries(edit.draft)
+    .filter(([other]) => other !== PAGE_BOX_ID)
+    .map(([, box]) => box);
+  const spot = freeSpot(others, size.w, size.h, { within: contentRegion(others) }) ?? { x: NEW_BOX.x, y: NEW_BOX.y };
+  const box = withBase(clampBox({ ...size, ...spot }), canvas.width, canvas.height, canvas.rem);
+
+  layoutEdit.value = {
+    ...edit,
+    draft: { ...edit.draft, [id]: box },
+    buttons: [...buttons, { id, action: option.id, name: option.name, icon: option.icon }],
+    selected: id,
+    guides: undefined,
+  };
+  picking.value = false;
+  markActivity();
+}
+
+/** Take an added key off the page for good: its box goes with it. */
+function removeKey(id: string): void {
+  const edit = layoutEdit.value;
+  if (!edit?.buttons) return;
+  const draft = { ...edit.draft };
+  delete draft[id];
+  layoutEdit.value = {
+    ...edit,
+    draft,
+    buttons: edit.buttons.filter((b) => b.id !== id),
+    selected: edit.selected === id ? null : edit.selected,
+  };
+}
+
+function renameKey(id: string, name: string): void {
+  const edit = layoutEdit.value;
+  if (!edit?.buttons) return;
+  layoutEdit.value = {
+    ...edit,
+    buttons: edit.buttons.map((b) => (b.id === id ? { ...b, name: name.slice(0, PAGE_BUTTON_LIMITS.nameMax) } : b)),
+  };
+}
+
+function isAdded(id: string): boolean {
+  return layoutEdit.value?.buttons?.some((b) => b.id === id) ?? false;
 }
 
 /** Every other element on the page that is showing: what a drag can line up with. */
@@ -482,18 +632,25 @@ function FreeItem({
         >
           <span class="free-tag">
             <span class="free-label truncate">{element.label}</span>
+            {/* A written element is hidden, and waits in the tray; an added
+                key is removed, because the tray has nothing to put back. */}
             <button
               type="button"
               class="free-hide"
-              aria-label={`Hide ${element.label}`}
+              aria-label={element.added ? `Remove ${element.label}` : `Hide ${element.label}`}
+              title={element.added ? 'Remove this key' : 'Hide — it waits in the toolbar'}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={(e) => {
                 e.stopPropagation();
-                updateBox(element.id, { ...box, hidden: true });
-                select(null);
+                if (element.added) {
+                  removeKey(element.id);
+                } else {
+                  updateBox(element.id, { ...box, hidden: true });
+                  select(null);
+                }
               }}
             >
-              <Icon name="minus" size="0.75rem" weight={2.6} />
+              <Icon name={element.added ? 'close' : 'minus'} size="0.75rem" weight={2.6} />
             </button>
           </span>
           {(['n', 'e', 's', 'w', 'nw', 'ne', 'sw', 'se'] as const).map((corner) => (
@@ -516,16 +673,27 @@ function Toolbar({
   elements,
   edit,
   canvas,
+  addable,
 }: {
   label: string;
   elements: LayoutElement[];
   edit: EditState;
   canvas: Canvas;
+  addable: AddableKeys | undefined;
 }) {
   // Keyboard nudging for the selected element: arrows move it by half a
-  // percent, Shift by two; Delete hides it; Escape lets go of it.
+  // percent, Shift by two; Delete hides it (or removes an added key);
+  // Escape lets go of it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Typing a key's name is typing, not nudging: Backspace there must
+      // delete a letter, not the key.
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (picking.value) {
+        if (e.key === 'Escape') picking.value = false;
+        return;
+      }
       const current = layoutEdit.value;
       const id = current?.selected;
       if (!current || !id) return;
@@ -544,8 +712,12 @@ function Toolbar({
         updateBox(id, moveBox(box, d[0], d[1]));
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         e.preventDefault();
-        updateBox(id, { ...box, hidden: true });
-        select(null);
+        if (isAdded(id)) {
+          removeKey(id);
+        } else {
+          updateBox(id, { ...box, hidden: true });
+          select(null);
+        }
       } else if (e.key === 'Escape') {
         select(null);
       }
@@ -565,9 +737,43 @@ function Toolbar({
     markActivity();
   };
 
+  const selectedKey = edit.buttons?.find((b) => b.id === edit.selected) ?? null;
+
+  /**
+   * The keys as they will be saved. A name cleared and left empty gets its
+   * action's own name back rather than saving a key with no label.
+   */
+  const keysToSave = (): PageButton[] | undefined => {
+    if (!edit.buttons) return undefined;
+    if (edit.buttons.every((b) => b.name.trim())) return edit.buttons;
+    const names = new Map<string, string>();
+    for (const group of addable?.catalog() ?? []) for (const o of group.options) names.set(o.id, o.name);
+    return edit.buttons.map((b) => (b.name.trim() ? b : { ...b, name: names.get(b.action) ?? 'Key' }));
+  };
+
   return (
     <div class="layout-bar" role="toolbar" aria-label={`Arrange ${label}`}>
       <span class="layout-bar-title truncate">Arranging {label}</span>
+
+      {selectedKey ? (
+        <label class="layout-name">
+          <span class="layout-name-label">Name</span>
+          <input
+            type="text"
+            class="layout-name-input"
+            value={selectedKey.name}
+            maxLength={PAGE_BUTTON_LIMITS.nameMax}
+            spellcheck={false}
+            aria-label="Key name"
+            onInput={(e) => renameKey(selectedKey.id, (e.currentTarget as HTMLInputElement).value)}
+            onKeyDown={(e) => {
+              // Enter is done; Escape is done too, and lets go of the key.
+              if (e.key === 'Enter' || e.key === 'Escape') (e.currentTarget as HTMLInputElement).blur();
+              if (e.key === 'Escape') select(null);
+            }}
+          />
+        </label>
+      ) : null}
 
       {offPage.length > 0 ? (
         <div class="layout-bar-tray" aria-label="Not on the page">
@@ -594,6 +800,21 @@ function Toolbar({
       ) : null}
 
       <div class="layout-bar-actions">
+        {addable ? (
+          <button
+            type="button"
+            class="layout-btn"
+            aria-haspopup="dialog"
+            aria-expanded={picking.value}
+            onClick={() => {
+              picking.value = !picking.value;
+              markActivity();
+            }}
+          >
+            <Icon name="plus" size="1rem" weight={2.2} />
+            <span>Add key</span>
+          </button>
+        ) : null}
         <button
           type="button"
           class="layout-btn"
@@ -626,7 +847,7 @@ function Toolbar({
           type="button"
           class="layout-btn is-primary"
           onClick={() => {
-            setPageLayout(edit.key, edit.draft);
+            setPageLayout(edit.key, edit.draft, keysToSave());
             finish();
             showToast(`${label} layout saved`);
           }}
@@ -634,6 +855,121 @@ function Toolbar({
           <Icon name="check" size="1rem" weight={2.2} />
           <span>Save</span>
         </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The list of everything a new key can do, grouped by the device or page it
+ * belongs to, with a filter on top — a config with a television, a Desk Pro,
+ * two key lights and a dozen scenes offers well over fifty.
+ *
+ * Built when it opens rather than kept up to date: the catalog only changes
+ * with the config, and names read from Home Assistant once are fine for the
+ * length of one visit to this list.
+ */
+function KeyPicker({
+  addable,
+  buttons,
+  onPick,
+}: {
+  addable: AddableKeys;
+  buttons: readonly PageButton[];
+  onPick: (option: ActionOption) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const groups = useMemo(() => addable.catalog(), [addable]);
+  const filter = useRef<HTMLInputElement>(null);
+  // Straight into the filter. The `autofocus` attribute would not do it: a
+  // browser honours that once per page load, not for a dialog opened later.
+  useEffect(() => filter.current?.focus(), []);
+  const onPage = new Set(buttons.map((b) => b.action));
+
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = groups
+    .map((group) => {
+      if (words.length === 0) return group;
+      // Every word somewhere in the option or its group: "lg laptop" finds
+      // the LG's Laptop input without knowing which field says which.
+      const options = group.options.filter((o) => {
+        const text = `${group.name} ${o.label} ${o.detail ?? ''} ${o.name}`.toLowerCase();
+        return words.every((w) => text.includes(w));
+      });
+      return { ...group, options };
+    })
+    .filter((group) => group.options.length > 0);
+
+  const close = () => {
+    picking.value = false;
+  };
+
+  return (
+    <div
+      class="key-picker-scrim"
+      onPointerDown={(e) => {
+        if (e.target === e.currentTarget) close();
+      }}
+    >
+      <div class="key-picker" role="dialog" aria-label="Add a key">
+        <div class="key-picker-head">
+          <span class="key-picker-title">Add a key</span>
+          <button type="button" class="key-picker-close" aria-label="Close" onClick={close}>
+            <Icon name="close" size="1rem" weight={2.2} />
+          </button>
+        </div>
+        <input
+          type="search"
+          class="key-picker-filter"
+          placeholder="Filter — a device, an input, a scene…"
+          value={query}
+          spellcheck={false}
+          ref={filter}
+          aria-label="Filter actions"
+          onInput={(e) => setQuery((e.currentTarget as HTMLInputElement).value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') {
+              e.stopPropagation();
+              close();
+            }
+            // Enter takes the first match, so typing "laptop" + Enter is the
+            // whole gesture.
+            const first = shown[0]?.options[0];
+            if (e.key === 'Enter' && first) onPick(first);
+          }}
+        />
+        <div class="key-picker-list">
+          {shown.length === 0 ? (
+            <div class="key-picker-empty">
+              {groups.length === 0
+                ? 'Nothing to add yet. Keys come from the devices, scenes and keys in dashboard.yaml.'
+                : 'Nothing matches that.'}
+            </div>
+          ) : (
+            shown.map((group) => (
+              <section key={group.id} class="key-picker-group">
+                <h3 class="key-picker-group-name">{group.name}</h3>
+                {group.options.map((option) => (
+                  <button
+                    type="button"
+                    key={option.id}
+                    class="key-picker-option"
+                    onClick={() => onPick(option)}
+                  >
+                    <span class="key-picker-icon">
+                      <Icon name={hasIcon(option.icon) ? option.icon : 'grid'} size="1.125rem" weight={1.8} />
+                    </span>
+                    <span class="key-picker-text">
+                      <span class="key-picker-label truncate">{option.label}</span>
+                      {option.detail ? <span class="key-picker-detail truncate">{option.detail}</span> : null}
+                    </span>
+                    {onPage.has(option.id) ? <span class="key-picker-badge">On page</span> : null}
+                  </button>
+                ))}
+              </section>
+            ))
+          )}
+        </div>
       </div>
     </div>
   );
