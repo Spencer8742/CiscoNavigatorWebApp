@@ -410,3 +410,28 @@ html[data-layout-frame] .shell-nav {
   max-width: none;
   justify-content: center;
 }
+
+/* A line the dragged element is held to: a neighbour's edge or centre. */
+.arrange-guide {
+  position: absolute;
+  z-index: 5;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.arrange-guide[data-axis='x'] {
+  top: 0;
+  bottom: 0;
+  width: 1px;
+}
+
+.arrange-guide[data-axis='y'] {
+  right: 0;
+  left: 0;
+  height: 1px;
+}
+
+.layout-btn[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}

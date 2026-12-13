@@ -249,3 +249,119 @@ export function measureBoxes(container: HTMLElement, ids: string[]): PageLayout 
 export function rootRem(): number {
   return parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 }
+
+/** A line the dragged element is held to, drawn across the page while it is. */
+export interface Guide {
+  axis: 'x' | 'y';
+  /** Where, as a percentage of the page's width (x) or height (y). */
+  at: number;
+}
+
+export interface SnapOptions {
+  /** The other elements on the page: their edges and centres attract. */
+  others: readonly LayoutBox[];
+  /** How close, in percent of the width, an edge has to come to be caught. */
+  thresholdX?: number;
+  /** The same for the height. */
+  thresholdY?: number;
+  /** The spacing of the grid lines that also attract, in percent. 0 for none. */
+  grid?: number;
+}
+
+/** The grid the editor draws: a line every 5% of the page, each way. */
+export const SNAP_GRID = 5;
+const SNAP_THRESHOLD = 0.75;
+
+/** The lines one axis offers: the page's edges and middle, and each neighbour's. */
+function linesOf(others: readonly LayoutBox[], axis: 'x' | 'y'): number[] {
+  const lines = [0, 50, 100];
+  for (const o of others) {
+    if (o.hidden) continue;
+    const start = axis === 'x' ? o.x : o.y;
+    const size = axis === 'x' ? o.w : o.h;
+    lines.push(start, start + size / 2, start + size);
+  }
+  return lines;
+}
+
+/**
+ * How far to shift so one of `values` lands on a line — or not at all.
+ *
+ * Magnetic, not a lattice: a value is only caught when it comes within
+ * `threshold` of a neighbour's edge or centre, the page's, or a drawn grid
+ * line. Anywhere else the element stays exactly where it was put. The
+ * nearest catch wins and comes back as the guide to draw.
+ */
+function snapAxis(
+  values: readonly number[],
+  lines: readonly number[],
+  threshold: number,
+  grid: number,
+): { delta: number; at: number | null } {
+  let best: { delta: number; at: number } | null = null;
+  const offer = (value: number, line: number) => {
+    const delta = line - value;
+    if (Math.abs(delta) <= threshold && (!best || Math.abs(delta) < Math.abs(best.delta))) {
+      best = { delta, at: line };
+    }
+  };
+  for (const value of values) {
+    for (const line of lines) offer(value, line);
+    if (grid > 0) offer(value, Math.round(value / grid) * grid);
+  }
+  return best ?? { delta: 0, at: null };
+}
+
+/**
+ * `moveBox`, with a gentle pull: toward the edges and centres of the other
+ * elements and of the page, and the drawn grid lines, when one is within
+ * reach. The guides are the lines it was caught by, for the editor to draw.
+ */
+export function snapMove(
+  box: LayoutBox,
+  dx: number,
+  dy: number,
+  options: SnapOptions,
+): { box: LayoutBox; guides: Guide[] } {
+  const { others, thresholdX = SNAP_THRESHOLD, thresholdY = SNAP_THRESHOLD, grid = SNAP_GRID } = options;
+  const moved = moveBox(box, dx, dy);
+  const sx = snapAxis([moved.x, moved.x + moved.w / 2, moved.x + moved.w], linesOf(others, 'x'), thresholdX, grid);
+  const sy = snapAxis([moved.y, moved.y + moved.h / 2, moved.y + moved.h], linesOf(others, 'y'), thresholdY, grid);
+  const out = moveBox(moved, sx.delta, sy.delta);
+  return { box: out, guides: guidesOf(sx.at, sy.at) };
+}
+
+/**
+ * `reshapeBox`, with the same pull applied to the edge or edges being dragged.
+ * The edges that are not moving stay exactly where they were.
+ */
+export function snapReshape(
+  box: LayoutBox,
+  corner: Corner,
+  dx: number,
+  dy: number,
+  options: SnapOptions,
+  min = 2,
+): { box: LayoutBox; guides: Guide[] } {
+  const { others, thresholdX = SNAP_THRESHOLD, thresholdY = SNAP_THRESHOLD, grid = SNAP_GRID } = options;
+  const shaped = reshapeBox(box, corner, dx, dy, min);
+  let sx: { delta: number; at: number | null } = { delta: 0, at: null };
+  let sy: { delta: number; at: number | null } = { delta: 0, at: null };
+  if (corner.includes('w')) sx = snapAxis([shaped.x], linesOf(others, 'x'), thresholdX, grid);
+  else if (corner.includes('e')) sx = snapAxis([shaped.x + shaped.w], linesOf(others, 'x'), thresholdX, grid);
+  if (corner.includes('n')) sy = snapAxis([shaped.y], linesOf(others, 'y'), thresholdY, grid);
+  else if (corner.includes('s')) sy = snapAxis([shaped.y + shaped.h], linesOf(others, 'y'), thresholdY, grid);
+  // Measured from the box as it now is, so a drag stopped by the page edge or
+  // the minimum size is not pushed past it.
+  const edgeDx = corner.includes('w') ? shaped.x - box.x : shaped.x + shaped.w - (box.x + box.w);
+  const edgeDy = corner.includes('n') ? shaped.y - box.y : shaped.y + shaped.h - (box.y + box.h);
+  const out = reshapeBox(box, corner, edgeDx + sx.delta, edgeDy + sy.delta, min);
+  return { box: out, guides: guidesOf(sx.at, sy.at) };
+}
+
+function guidesOf(x: number | null, y: number | null): Guide[] {
+  const guides: Guide[] = [];
+  if (x !== null) guides.push({ axis: 'x', at: round(x) });
+  if (y !== null) guides.push({ axis: 'y', at: round(y) });
+  return guides;
+}

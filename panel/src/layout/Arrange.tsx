@@ -18,8 +18,11 @@ import {
   reshapeBox,
   resizeBox,
   rootRem,
+  snapMove,
+  snapReshape,
   withBase,
   type Corner,
+  type Guide,
 } from '~/layout/geometry.ts';
 
 /**
@@ -90,7 +93,16 @@ interface EditState {
   key: string;
   draft: PageLayout;
   selected: string | null;
+  /** The lines the element being dragged is held to, while it is. */
+  guides?: Guide[];
 }
+
+/**
+ * Whether dragging pulls toward nearby neighbours and grid lines. On by default;
+ * the toolbar switches it, and holding Alt suspends it for one drag. Kept for
+ * the visit only — it is a way of working, not part of a layout.
+ */
+const snapping = signal(true);
 
 /** The page being edited, if any. Only one at a time, on purpose. */
 export const layoutEdit = signal<EditState | null>(null);
@@ -125,6 +137,9 @@ function readPage(node: HTMLElement): void {
   const now = page.peek();
   if (now.width !== next.width || now.height !== next.height || now.rem !== next.rem) page.value = next;
 }
+
+/** How near, in screen pixels, an edge has to come to a line to be caught by it. */
+const SNAP_REACH_PX = 8;
 
 /** Where an element goes when it is added back from the tray with no box of its own. */
 const NEW_BOX: LayoutBox = { x: 5, y: 5, w: 30, h: 20 };
@@ -318,6 +333,14 @@ export function Arrange({
             />
           );
         })}
+        {edit?.guides?.map((guide) => (
+          <span
+            key={`${guide.axis}${guide.at}`}
+            class="arrange-guide"
+            data-axis={guide.axis}
+            style={guide.axis === 'x' ? { left: `${guide.at}%` } : { top: `${guide.at}%` }}
+          />
+        ))}
       </div>
       {editButton}
       {edit ? <Toolbar label={label} elements={elements} edit={edit} canvas={canvas} /> : null}
@@ -330,13 +353,26 @@ function select(id: string | null): void {
   if (edit && edit.selected !== id) layoutEdit.value = { ...edit, selected: id };
 }
 
-function updateBox(id: string, box: LayoutBox | null): void {
+function updateBox(id: string, box: LayoutBox | null, guides?: Guide[]): void {
   const edit = layoutEdit.value;
   if (!edit) return;
   const draft = { ...edit.draft };
   if (box) draft[id] = box;
   else delete draft[id];
-  layoutEdit.value = { ...edit, draft };
+  layoutEdit.value = { ...edit, draft, guides };
+}
+
+function clearGuides(): void {
+  const edit = layoutEdit.value;
+  if (edit?.guides?.length) layoutEdit.value = { ...edit, guides: undefined };
+}
+
+/** Every other element on the page that is showing: what a drag can line up with. */
+function neighbours(id: string): LayoutBox[] {
+  const draft = layoutEdit.value?.draft ?? {};
+  return Object.entries(draft)
+    .filter(([other, box]) => other !== id && other !== PAGE_BOX_ID && !box.hidden)
+    .map(([, box]) => box);
 }
 
 interface Drag {
@@ -390,18 +426,33 @@ function FreeItem({
     if (!d || d.pointer !== e.pointerId) return;
     const dx = ((e.clientX - d.startX) / d.width) * 100;
     const dy = ((e.clientY - d.startY) / d.height) * 100;
-    updateBox(
-      element.id,
-      !d.corner
-        ? moveBox(d.box, dx, dy)
-        : // A plain drag changes the shape and leaves text the size it is;
-          // Shift scales the whole element, text included.
-          (e.shiftKey ? resizeBox : reshapeBox)(d.box, d.corner, dx, dy, PAGE_LAYOUT_LIMITS.minSize),
-    );
+    const min = PAGE_LAYOUT_LIMITS.minSize;
+    // Shift scales the whole element, text included, and is left alone: a
+    // scale that jumped to meet a line would change both directions at once.
+    if (d.corner && e.shiftKey) {
+      updateBox(element.id, resizeBox(d.box, d.corner, dx, dy, min));
+      return;
+    }
+    // Alt lets go of the snapping for as long as it is held.
+    if (!snapping.value || e.altKey) {
+      updateBox(element.id, d.corner ? reshapeBox(d.box, d.corner, dx, dy, min) : moveBox(d.box, dx, dy));
+      return;
+    }
+    // The reach is the same distance on screen in both directions.
+    const thresholdX = (SNAP_REACH_PX / d.width) * 100;
+    const thresholdY = (SNAP_REACH_PX / d.height) * 100;
+    const options = { others: neighbours(element.id), thresholdX, thresholdY };
+    // A plain drag changes the shape and leaves text the size it is.
+    const snapped = d.corner
+      ? snapReshape(d.box, d.corner, dx, dy, options, min)
+      : snapMove(d.box, dx, dy, options);
+    updateBox(element.id, snapped.box, snapped.guides);
   }
 
   function end(e: PointerEvent) {
-    if (drag.current?.pointer === e.pointerId) drag.current = null;
+    if (drag.current?.pointer !== e.pointerId) return;
+    drag.current = null;
+    clearGuides();
   }
 
   const handlers = {
@@ -543,6 +594,18 @@ function Toolbar({
       ) : null}
 
       <div class="layout-bar-actions">
+        <button
+          type="button"
+          class="layout-btn"
+          aria-pressed={snapping.value}
+          title="Pull elements onto nearby grid lines and each other's edges. Hold Alt while dragging to place freely."
+          onClick={() => {
+            snapping.value = !snapping.value;
+          }}
+        >
+          <Icon name="grid" size="1rem" weight={2} />
+          <span>Snap</span>
+        </button>
         <button
           type="button"
           class="layout-btn"
