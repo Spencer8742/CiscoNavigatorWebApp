@@ -5,6 +5,7 @@ import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
   LAYOUT_LIMITS,
+  PAGE_BUTTON_LIMITS,
   PAGE_LAYOUT_LIMITS,
   PANEL_PAGES,
   PREF_VALUES,
@@ -12,6 +13,8 @@ import {
   panelIdOf,
   type PanelPrefs,
   type LayoutBox,
+  type PageButton,
+  type PageButtons,
   type PanelPage,
   type PageLayout,
   type PageLayouts,
@@ -296,19 +299,32 @@ export class PrefsStore {
    * The whole map is written into this panel's own scope, built from what
    * the panel currently SEES — so a panel saving its first page keeps any
    * pages it was inheriting from the shared block, rather than losing them.
+   *
+   * `buttons` are the keys added to the page in the editor, saved with the
+   * layout their boxes are in. Left as they were when absent (an older
+   * panel), and cleared with the layout by `null`: a page put back to its
+   * built-in arrangement has nowhere to draw a key the YAML does not have.
+   *
+   * Their actions are NOT checked against the config here — this store does
+   * not read it, and a key whose device was renamed should survive to be
+   * noticed rather than vanish. Pressing one is what checks it.
    */
   setPageLayout(
     key: unknown,
     raw: unknown,
     panelId: string | null = null,
+    buttons?: unknown,
   ): string | null {
     const id = layoutKeyOf(key);
     if (!id) return 'Invalid layout key';
 
-    const next: PageLayouts = { ...this.for(panelId).pageLayouts };
+    const current = this.for(panelId);
+    const next: PageLayouts = { ...current.pageLayouts };
+    const nextButtons: PageButtons = { ...current.pageButtons };
     if (raw === null) {
-      if (!(id in next)) return null;
+      if (!(id in next) && !(id in nextButtons)) return null;
       delete next[id];
+      delete nextButtons[id];
     } else {
       const layout = sanitizePageLayout(raw);
       if (!layout) return 'Invalid page layout';
@@ -316,10 +332,21 @@ export class PrefsStore {
         return 'Too many page layouts';
       }
       next[id] = layout;
+      if (buttons !== undefined) {
+        const list = sanitizePageButtonList(buttons);
+        if (!list) return 'Invalid page buttons';
+        if (list.length > 0) nextButtons[id] = list;
+        else delete nextButtons[id];
+      }
     }
 
-    this.#apply(panelId, { pageLayouts: next });
-    log.info(`Page layout ${id} ${raw === null ? 'reset' : 'saved'} (${panelId ?? 'all panels'})`);
+    this.#apply(panelId, { pageLayouts: next, pageButtons: nextButtons });
+    const added = nextButtons[id]?.length ?? 0;
+    log.info(
+      `Page layout ${id} ${raw === null ? 'reset' : 'saved'}` +
+        (added ? ` with ${added} added key(s)` : '') +
+        ` (${panelId ?? 'all panels'})`,
+    );
     return null;
   }
 
@@ -413,6 +440,9 @@ function readScope(
 
   const pageLayouts = sanitizePageLayouts(stored['pageLayouts']);
   if (pageLayouts) scope.pageLayouts = pageLayouts;
+
+  const pageButtons = sanitizePageButtons(stored['pageButtons']);
+  if (pageButtons) scope.pageButtons = pageButtons;
 
   return { scope, changed };
 }
@@ -599,6 +629,68 @@ function sanitizePageLayouts(raw: unknown): PageLayouts | null {
     const layout = key ? sanitizePageLayout(value) : null;
     if (!key || !layout) continue;
     out[key] = layout;
+    count += 1;
+  }
+  return out;
+}
+
+const ICON_PATTERN = /^[A-Za-z0-9_-]+$/;
+const CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * One added key, or null when it is not one.
+ *
+ * The action is bounded and free of control characters but otherwise taken
+ * as written: it names an input or an entity out of the user's YAML, and is
+ * only ever compared, never run, until the backend finds it in the catalog.
+ * A name that is too long is cut rather than refused, like a box dragged a
+ * hair off the page.
+ */
+function sanitizePageButton(raw: unknown): PageButton | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const input = raw as Record<string, unknown>;
+  const id = typeof input['id'] === 'string' ? elementIdOf(input['id']) : null;
+  const action = typeof input['action'] === 'string' ? input['action'].trim() : '';
+  if (!id || !action || action.length > PAGE_BUTTON_LIMITS.actionMax || CONTROL_CHARS.test(action)) {
+    return null;
+  }
+  const name =
+    typeof input['name'] === 'string'
+      ? input['name'].replace(new RegExp(CONTROL_CHARS.source, 'g'), ' ').trim().slice(0, PAGE_BUTTON_LIMITS.nameMax)
+      : '';
+  const icon =
+    typeof input['icon'] === 'string' &&
+    input['icon'].length <= PAGE_BUTTON_LIMITS.iconMax &&
+    ICON_PATTERN.test(input['icon'])
+      ? input['icon']
+      : 'grid';
+  return { id, action, name, icon };
+}
+
+/** One page's added keys, or null when it is not a list at all. */
+function sanitizePageButtonList(raw: unknown): PageButton[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: PageButton[] = [];
+  for (const entry of raw) {
+    const button = sanitizePageButton(entry);
+    // Two keys with one element id would share one box.
+    if (!button || out.some((b) => b.id === button.id)) continue;
+    out.push(button);
+    if (out.length >= PAGE_BUTTON_LIMITS.perPage) break;
+  }
+  return out;
+}
+
+function sanitizePageButtons(raw: unknown): PageButtons | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const out: PageButtons = {};
+  let count = 0;
+  for (const [name, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (count >= PAGE_LAYOUT_LIMITS.pages) break;
+    const key = layoutKeyOf(name);
+    const list = key ? sanitizePageButtonList(value) : null;
+    if (!key || !list || list.length === 0) continue;
+    out[key] = list;
     count += 1;
   }
   return out;

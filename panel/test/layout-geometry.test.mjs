@@ -9,7 +9,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { boxesFromRects, clampBox, contentScale, fitPage, moveBox, pageBox, reshapeBox, resizeBox, snapMove, snapReshape, withBase } = await import(
+const { boxesFromRects, clampBox, contentRegion, contentScale, fitPage, freeSpot, moveBox, pageBox, reshapeBox, resizeBox, snapMove, snapReshape, withBase } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -139,4 +139,39 @@ test('snapping is magnetic: it catches near a line and leaves the rest free', ()
   // And a free one stays free.
   out = snapReshape(box, 'se', 3.1, 2.2, options);
   assert.deepEqual(out, { box: { x: 10, y: 10, w: 23.1, h: 13.2 }, guides: [] });
+});
+
+test('a new key goes in the first free spot, clear of its neighbours', () => {
+  assert.deepEqual(freeSpot([], 20, 20), { x: 0, y: 0 }, 'an empty page starts at the top left');
+  // Beside a key, with the gap kept, before going down a row.
+  assert.deepEqual(freeSpot([{ x: 0, y: 0, w: 50, h: 50 }], 20, 20), { x: 51, y: 0 });
+  // A hidden element takes no room.
+  assert.deepEqual(freeSpot([{ x: 0, y: 0, w: 100, h: 100, hidden: true }], 20, 20), { x: 0, y: 0 });
+  // The top row is full: the next one down.
+  assert.deepEqual(freeSpot([{ x: 0, y: 0, w: 100, h: 30 }], 20, 20), { x: 0, y: 31 });
+  // Never off the page.
+  const spot = freeSpot([{ x: 0, y: 0, w: 85, h: 100 }], 14, 20);
+  assert.deepEqual(spot, { x: 86, y: 0 });
+  assert.ok(spot.x + 14 <= 100);
+});
+
+test('a full page has no free spot', () => {
+  assert.equal(freeSpot([{ x: 0, y: 0, w: 100, h: 100 }], 10, 10), null);
+});
+
+test("a new key keeps the margins the page's own keys keep", () => {
+  const keys = [
+    { x: 2.5, y: 0, w: 23, h: 15 },
+    { x: 26.5, y: 0, w: 23, h: 18 },
+    { x: 74.5, y: 0, w: 23, h: 15 },
+  ];
+  const within = contentRegion(keys);
+  assert.deepEqual(within, { left: 2.5, top: 0, right: 97.5, bottom: 100 });
+  // Under the first key, lined up with it — not at the bare page edge, and
+  // not in the gap beside the third, which is clear of the margin too.
+  assert.deepEqual(freeSpot(keys, 23, 15, { within }), { x: 50.5, y: 0 });
+  assert.deepEqual(freeSpot([...keys, { x: 50.5, y: 0, w: 23, h: 15 }], 23, 15, { within }), { x: 2.5, y: 16 });
+  // Too wide for the margins: anywhere on the page will do.
+  assert.deepEqual(freeSpot(keys, 99, 10, { within }), { x: 0, y: 19 });
+  assert.equal(contentRegion([{ x: 0, y: 0, w: 5, h: 5, hidden: true }]), undefined);
 });

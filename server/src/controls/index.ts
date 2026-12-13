@@ -13,6 +13,7 @@ import type {
   DashboardConfig,
   KeyLightOp,
 } from '@shared/config.ts';
+import { findDerivedAction } from '@shared/actions.ts';
 import type {
   DisplayState,
   EntityState,
@@ -487,21 +488,29 @@ export class Controls {
 
   /* ── Running a button ──────────────────────────────────────────────────*/
 
+  /** Whether this id names a key that can be pressed — for the HTTP route. */
+  isButton(buttonId: string): boolean {
+    return this.#find(buttonId)?.type === 'button';
+  }
+
   /**
    * Run the button with this id. Resolves to an error for the panel, or null.
    *
    * An unknown id is refused rather than ignored: it means the panel is
    * showing a page the backend no longer has, which the person tapping it
    * should be told about rather than left to tap harder.
+   *
+   * A key added in the layout editor presses an `@` id instead — an action
+   * derived from the devices this config lists (see shared/actions.ts). It is
+   * looked up in a catalog rebuilt from the config right now, so the panel
+   * still only names something; what runs is what the config allows. A
+   * written key with the same id wins, so the YAML stays in charge.
    */
-  /** Whether this id names a key that can be pressed — for the HTTP route. */
-  isButton(buttonId: string): boolean {
-    return this.#find(buttonId)?.type === 'button';
-  }
-
   async press(buttonId: string): Promise<string | null> {
     const item = this.#find(buttonId);
     if (!item) {
+      const derived = findDerivedAction(this.#deps.getConfig(), buttonId);
+      if (derived) return this.#runAll(derived.actions, derived.name);
       log.warn(`Refused control "${buttonId}": not in dashboard.yaml`);
       return 'Unknown button';
     }

@@ -433,6 +433,76 @@ describe('Home Assistant buttons', () => {
   });
 });
 
+/* ── Keys added in the layout editor ──────────────────────────────────────*/
+
+describe('keys added in the layout editor', () => {
+  /*
+   * An added key presses an `@` id from the catalog in shared/actions.ts.
+   * The backend rebuilds that catalog from dashboard.yaml at press time, so
+   * the rule at the top of this file still holds: the panel names an action
+   * the config derives, and nothing it could compose.
+   */
+
+  test('run an action derived from a configured device', async () => {
+    left.writes.length = 0;
+    right.writes.length = 0;
+    panel.press('@keylight:key_left:on');
+
+    const write = await waitFor(() => left.writes[0], 'a PUT to the left light');
+    assert.equal(write.lights[0].on, 1);
+    assert.equal(right.writes.length, 0, 'only the light it names');
+
+    // And back off, as the key light tests below expect to find it — once
+    // the panel has heard it went on, so the wait below cannot be satisfied
+    // by the state from before.
+    await waitFor(() => panel.light('key_left')?.on === true, 'the panel to be told it is on');
+    panel.press('@keylight:key_left:off');
+    await waitFor(() => panel.light('key_left')?.on === false, 'the left light to be off again');
+    assert.equal(right.writes.length, 0);
+  });
+
+  test('call a dashboard scene through the same guard as a tile', async () => {
+    ha.serviceCalls.length = 0;
+    panel.press('@ha:scene.movie_night');
+
+    const call = await waitFor(() => ha.serviceCalls[0], 'a call_service');
+    assert.equal(call.domain, 'scene');
+    assert.equal(call.service, 'turn_on');
+    assert.equal(call.target.entity_id, 'scene.movie_night');
+  });
+
+  test('refuse anything the config does not derive', async () => {
+    ha.webhooks.length = 0;
+    ha.serviceCalls.length = 0;
+    for (const id of [
+      // An input the television does not list.
+      '@tv:room_tv:input:HDMI_9',
+      // A television that does not exist.
+      '@tv:other_tv:on',
+      // Not derived, ever: these only exist as keys written in the YAML.
+      '@webhook:deskpro_join',
+      '@ssh:mac:rm -rf /',
+      // An entity the dashboard never references — and one it refuses.
+      '@ha:light.anywhere',
+      '@ha:light.living_room',
+      // A real op the catalog does not offer for this kind of device.
+      '@keylight:key_left:brightness',
+    ]) {
+      const error = await panel.errorFor(panel.press(id));
+      assert.equal(error.message, 'Unknown button', id);
+    }
+    assert.equal(ha.webhooks.length, 0);
+    assert.equal(ha.serviceCalls.length, 0);
+  });
+
+  test('a written key is still pressed by its own id', async () => {
+    // What an added copy of a key from another page sends.
+    ha.webhooks.length = 0;
+    panel.press('desk.blinds');
+    await waitFor(() => ha.webhooks.some((w) => w.id === 'desk_blinds'), 'the written key to run');
+  });
+});
+
 /* ── Source pickers ───────────────────────────────────────────────────────*/
 
 describe('media player keys', () => {

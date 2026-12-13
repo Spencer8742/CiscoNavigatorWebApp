@@ -28,6 +28,7 @@ import {
   type ClientMessage,
   type MusicCommand,
   type PanelPrefs,
+  type PageButton,
   type PageLayout,
   type PlayerLayout,
   type PlexRequest,
@@ -767,20 +768,30 @@ export function setPlayerLayout(layout: PlayerLayout): boolean {
 }
 
 /**
- * Save one page's free-placed layout, or `null` to put the page back to its
- * built-in arrangement.
+ * Save one page's free-placed layout, with the keys added to it in the
+ * editor, or `null` to put the page back to its built-in arrangement — which
+ * takes the added keys away with it.
  *
  * Optimistic like the player layout, so Save lands on screen at once; the
  * backend's prefs broadcast then confirms it on this panel and every other
  * panel with the same id — which is how a layout made in desktop Chrome
  * reaches the Navigator on the wall.
  */
-export function setPageLayout(key: string, layout: PageLayout | null): boolean {
+export function setPageLayout(key: string, layout: PageLayout | null, buttons?: PageButton[]): boolean {
   const pageLayouts = { ...prefs.value.pageLayouts };
-  if (layout) pageLayouts[key] = layout;
-  else delete pageLayouts[key];
-  prefs.value = { ...prefs.value, pageLayouts };
-  return send({ t: 'page-layout', id: nextId(), key, layout });
+  const pageButtons = { ...prefs.value.pageButtons };
+  if (layout) {
+    pageLayouts[key] = layout;
+    // Undefined leaves the page's added keys alone, as the backend does.
+    if (buttons?.length) pageButtons[key] = buttons;
+    else if (buttons) delete pageButtons[key];
+  } else {
+    // Back to the built-in arrangement, which has nowhere to put them.
+    delete pageLayouts[key];
+    delete pageButtons[key];
+  }
+  prefs.value = { ...prefs.value, pageLayouts, pageButtons };
+  return send({ t: 'page-layout', id: nextId(), key, layout, ...(buttons ? { buttons } : {}) });
 }
 
 /**

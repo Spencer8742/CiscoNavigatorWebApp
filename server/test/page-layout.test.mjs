@@ -114,3 +114,101 @@ test('a natural size is kept when both halves are sane, and dropped otherwise', 
     });
   });
 });
+
+/* ── Keys added in the editor ─────────────────────────────────────────────*/
+
+const BOX = { x: 0, y: 0, w: 10, h: 10 };
+const LAPTOP = { id: 'added-1', action: '@tv:office_lg:input:HDMI_2', name: 'Laptop', icon: 'input' };
+
+test('added keys are saved with the layout their boxes are in, per panel, and survive a restart', async () => {
+  await withStore(async (dir, open) => {
+    const store = open();
+    assert.deepEqual(store.for('office').pageButtons, {}, 'none by default');
+
+    const problem = store.setPageLayout('controls:desk', { 'added-1': BOX }, 'office', [LAPTOP]);
+    assert.equal(problem, null);
+    assert.deepEqual(store.for('office').pageButtons, { 'controls:desk': [LAPTOP] });
+    assert.deepEqual(store.for('kitchen').pageButtons, {}, 'another panel is not touched');
+
+    assert.deepEqual(open().for('office').pageButtons, { 'controls:desk': [LAPTOP] });
+    const file = JSON.parse(await readFile(join(dir, 'panel-prefs.json'), 'utf8'));
+    assert.deepEqual(file.panels.office.pageButtons['controls:desk'], [LAPTOP]);
+  });
+});
+
+test('a save without keys leaves them alone; an empty list or a reset removes them', async () => {
+  await withStore(async (_dir, open) => {
+    const store = open();
+    store.setPageLayout('controls:desk', { 'added-1': BOX }, 'office', [LAPTOP]);
+
+    // An older panel, or a page that takes no keys, sends none at all.
+    store.setPageLayout('controls:desk', { 'added-1': { ...BOX, x: 5 } }, 'office');
+    assert.deepEqual(store.for('office').pageButtons['controls:desk'], [LAPTOP]);
+
+    store.setPageLayout('controls:desk', { a: BOX }, 'office', []);
+    assert.equal('controls:desk' in store.for('office').pageButtons, false, 'the last key was removed');
+
+    store.setPageLayout('controls:desk', { 'added-1': BOX }, 'office', [LAPTOP]);
+    assert.equal(store.setPageLayout('controls:desk', null, 'office'), null);
+    assert.deepEqual(store.for('office').pageButtons, {}, 'Reset page takes the added keys with it');
+    assert.deepEqual(store.for('office').pageLayouts, {});
+  });
+});
+
+test('added keys are bounded and junk is dropped, not saved', async () => {
+  await withStore(async (_dir, open) => {
+    const store = open();
+    assert.equal(
+      store.setPageLayout('controls:desk', { a: BOX }, 'office', 'not a list'),
+      'Invalid page buttons',
+    );
+
+    store.setPageLayout('controls:desk', { a: BOX }, 'office', [
+      LAPTOP,
+      { ...LAPTOP, name: 'Duplicate id' },
+      { id: 'bad id!', action: '@x', name: 'x', icon: 'input' },
+      { id: '__proto__', action: '@x', name: 'x', icon: 'input' },
+      { id: 'no-action', action: '   ', name: 'x', icon: 'input' },
+      { id: 'long-action', action: 'a'.repeat(201), name: 'x', icon: 'input' },
+      { id: 'ctrl', action: '@tv:x\nrm -rf', name: 'x', icon: 'input' },
+      { id: 'odd', action: '@ha:scene.movie', name: `  ${'N'.repeat(60)}\u0007 `, icon: '<svg onload=x>' },
+      { id: 'unnamed', action: 'desk.sleep', icon: 'moon' },
+      7,
+      null,
+    ]);
+    assert.deepEqual(store.for('office').pageButtons['controls:desk'], [
+      LAPTOP,
+      // Cut to length rather than refused, and an icon that is not a name falls back.
+      { id: 'odd', action: '@ha:scene.movie', name: 'N'.repeat(40), icon: 'grid' },
+      // A missing name is kept empty: the panel draws the action's own name.
+      { id: 'unnamed', action: 'desk.sleep', name: '', icon: 'moon' },
+    ]);
+
+    const many = Array.from({ length: 60 }, (_, i) => ({ ...LAPTOP, id: `added-${i}` }));
+    store.setPageLayout('controls:desk', { a: BOX }, 'office', many);
+    assert.equal(store.for('office').pageButtons['controls:desk'].length, 48, 'capped per page');
+  });
+});
+
+test('a hand-edited prefs file with broken added keys still loads', async () => {
+  await withStore(async (dir, open) => {
+    await writeFile(
+      join(dir, 'panel-prefs.json'),
+      JSON.stringify({
+        version: 3,
+        default: {},
+        panels: {
+          office: {
+            pageButtons: {
+              'controls:desk': [LAPTOP, { id: 'x' }, 'nope'],
+              'controls:empty': [{ id: 'y' }],
+              'bad key!': [LAPTOP],
+              'controls:junk': 'nope',
+            },
+          },
+        },
+      }),
+    );
+    assert.deepEqual(open().for('office').pageButtons, { 'controls:desk': [LAPTOP] });
+  });
+});

@@ -424,6 +424,17 @@ cast:
 # reset costs one script run. Bitfocus Companion, which the macro used to
 # drive, is gone too: every step now goes straight to the device it drives.
 #
+# Keys can also be added without editing this file. With Layout editing on
+# (Settings), Edit layout on a Controls page has an Add key button listing
+# what the devices below can already do — each input a television, display
+# or Cisco device lists, power, mute, a key light, an Apple TV's remote keys,
+# a scene or light the dashboard references, or a key from another page — so
+# a dedicated "Laptop" key needs no YAML when `LG Input` only steps through
+# them. Those keys belong to the panel that added them (panel-prefs.json),
+# carry the action's id rather than the action, and are checked against this
+# file when pressed. An SSH command, an xCommand of your choosing or a
+# webhook still has to be written here first.
+#
 # What the buttons can reach, and how:
 #
 #   roomos:     a Cisco device in `roomos:` below, over its own xAPI —
