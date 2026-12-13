@@ -9,7 +9,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { boxesFromRects, clampBox, contentScale, fitPage, moveBox, pageBox, reshapeBox, resizeBox, withBase } = await import(
+const { boxesFromRects, clampBox, contentScale, fitPage, moveBox, pageBox, reshapeBox, resizeBox, snapMove, snapReshape, withBase } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -111,4 +111,32 @@ test('a layout is shown as one picture: its page fitted inside the area, centred
   assert.deepEqual(fitPage(page, 800, 1000), { left: 0, top: 250, width: 800, height: 500 });
   // A layout from before pages were recorded uses the whole area.
   assert.deepEqual(fitPage(undefined, 2000, 1000), { left: 0, top: 0, width: 2000, height: 1000 });
+});
+
+test('snapping is magnetic: it catches near a line and leaves the rest free', () => {
+  const box = { x: 10, y: 10, w: 20, h: 11 };
+  const other = { x: 52.3, y: 40, w: 25, h: 10 };
+  const options = { others: [other], thresholdX: 0.75, thresholdY: 0.75 };
+
+  // Nowhere near anything: exactly where it was dragged.
+  let out = snapMove(box, 2.2, 2.3, options);
+  assert.deepEqual(out, { box: { x: 12.2, y: 12.3, w: 20, h: 11 }, guides: [] });
+
+  // Left edge near a neighbour's left edge, top near a grid line.
+  out = snapMove(box, 42.6, 5.4, options);
+  assert.deepEqual(out.box, { x: 52.3, y: 15, w: 20, h: 11 });
+  assert.deepEqual(out.guides, [{ axis: 'x', at: 52.3 }, { axis: 'y', at: 15 }]);
+
+  // Centres line up too.
+  out = snapMove(box, 44.5, 22.2, { ...options, grid: 0 });
+  assert.equal(out.box.x, 54.8);
+
+  // A resize only moves the dragged edge: right edge onto the neighbour's left.
+  out = snapReshape(box, 'e', 22.0, 0, options);
+  assert.deepEqual(out.box, { x: 10, y: 10, w: 42.3, h: 11 });
+  assert.deepEqual(out.guides, [{ axis: 'x', at: 52.3 }]);
+
+  // And a free one stays free.
+  out = snapReshape(box, 'se', 3.1, 2.2, options);
+  assert.deepEqual(out, { box: { x: 10, y: 10, w: 23.1, h: 13.2 }, guides: [] });
 });
