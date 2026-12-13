@@ -590,6 +590,111 @@ describe('keeping the input in sync', () => {
   });
 });
 
+describe('what the power key is told', () => {
+  /*
+   * A `tv:` card draws its power key from `on`, the way a display card does
+   * from the display's own answer. Each test is a way it could be wrong.
+   */
+
+  test('on as soon as a set that is on connects, not at the first periodic check', async () => {
+    const set = new MockWebosTv(19882);
+    await set.start();
+    const c = client({ host: '127.0.0.1:19882' });
+    const told = [];
+    c.onPowerChange((on) => told.push(on));
+    assert.equal(c.on, undefined, 'nothing is known before the set has been asked');
+
+    await c.listInputs(); // connects; the periodic check is five seconds away
+    await waitFor(() => c.on === true, 'on, from the question asked on connecting', 2000);
+    assert.deepEqual(told, [true]);
+
+    await c.stop();
+    await set.stop();
+  });
+
+  test('follows the remote into standby and back, with the socket up throughout', async () => {
+    const set = new MockWebosTv(19883);
+    await set.start();
+    const c = client({ host: '127.0.0.1:19883', syncMs: 200 });
+    const told = [];
+    c.onPowerChange((on) => told.push(on));
+    await c.listInputs();
+    await waitFor(() => c.on === true, 'on');
+
+    // Quick Start+: off with the remote, and the socket stays connected.
+    set.powerState = 'Active Standby';
+    await waitFor(() => c.on === false, 'off, though the set still answers');
+    set.powerState = 'Screen Off';
+    await new Promise((r) => setTimeout(r, 450));
+    assert.equal(c.on, false, 'a dark screen is not on either');
+    set.powerState = 'Active';
+    await waitFor(() => c.on === true, 'on again');
+    assert.deepEqual(told, [true, false, true], 'each change once, and nothing for no change');
+
+    await c.stop();
+    await set.stop();
+  });
+
+  test('turning it off from the panel is off at once', async () => {
+    const set = new MockWebosTv(19884);
+    await set.start();
+    const c = client({ host: '127.0.0.1:19884' });
+    await c.listInputs();
+    await waitFor(() => c.on === true, 'on');
+
+    assert.equal(await c.turnOff(), null);
+    assert.equal(c.on, false);
+
+    await c.stop();
+    await set.stop();
+  });
+
+  test('a paired set that goes away is off', async () => {
+    const set = new MockWebosTv(19885);
+    await set.start();
+    const c = client({ host: '127.0.0.1:19885', syncMs: 200 });
+    await c.listInputs(); // pair, so there is a key to reconnect with
+    c.watch();
+    await waitFor(() => c.on === true, 'on');
+
+    // No Quick Start+: off means no network at all.
+    await set.stop();
+    await waitFor(() => c.on === false, 'off when it no longer answers');
+
+    await set.start();
+    await waitFor(() => c.on === true, 'and on when it comes back by itself', 6000);
+
+    await c.stop();
+    await set.stop();
+  });
+
+  test('a set that has never been paired is not called off', async () => {
+    // Connecting to it would put a pairing prompt on screen, so the watch
+    // does not — and a set nobody has asked is not known to be off.
+    const c = client({ host: '127.0.0.1:19811', keyFile: join(keyDir, 'never-paired.json'), syncMs: 100 });
+    c.watch();
+    await new Promise((r) => setTimeout(r, 350));
+    assert.equal(c.on, undefined);
+    await c.stop();
+  });
+
+  test('a set that will not say whether it is on is not called either', async () => {
+    const set = new MockWebosTv(19886);
+    set.clientKey = 'refused-key';
+    set.rejectKeys.add('refused-key');
+    await set.start();
+    const keyFile = join(keyDir, 'refused-power-key.json');
+    await writeFile(keyFile, JSON.stringify({ '127.0.0.1:19886': 'refused-key' }));
+    const c = client({ host: '127.0.0.1:19886', keyFile });
+
+    assert.equal(await c.isOn(), false, 'not on, for a press');
+    assert.equal(c.on, undefined, 'but not claimed off on the panel either');
+
+    await c.stop();
+    await set.stop();
+  });
+});
+
 describe('a television that is off', () => {
   test('is reported as off rather than hanging', async () => {
     const c = client({ host: '127.0.0.1:19811' });

@@ -228,6 +228,12 @@ export class WebosClient {
   #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   /** Called when the current input changes, so panels can be told. */
   #onInput: ((input: string | undefined) => void) | undefined;
+  /**
+   * Whether the set is on, as it last said. See `on`.
+   */
+  #on: boolean | undefined;
+  /** Called when `on` changes, so the power key can follow the set. */
+  #onPower: ((on: boolean) => void) | undefined;
 
   constructor(opts: WebosOptions) {
     this.#opts = opts;
@@ -269,6 +275,35 @@ export class WebosClient {
   /** Watch for input changes. One listener; the runner owns it. */
   onInputChange(fn: (input: string | undefined) => void): void {
     this.#onInput = fn;
+  }
+
+  /**
+   * Whether the set is on, as it last said: true when it is showing
+   * something, false in standby, with its screen off, or not answering at
+   * all — a webOS set that is off has no network unless Quick Start+ keeps
+   * it. Undefined until it has been asked, which a set never paired is not.
+   *
+   * Kept from the questions this client asks anyway — the check every few
+   * seconds while connected, the reconnect while it is not, and the probe
+   * before every power command — so knowing it costs the set nothing more.
+   * It is what lets the panel draw a power key that shows whether the TV IS
+   * on, like a display's, instead of a key that only says it was pressed.
+   */
+  get on(): boolean | undefined {
+    return this.#on;
+  }
+
+  /** Watch for the set turning on or off. One listener; the runner owns it. */
+  onPowerChange(fn: (on: boolean) => void): void {
+    this.#onPower = fn;
+  }
+
+  /** What the set said about its power, kept and passed on if it changed. */
+  #notePower(power: TvPower | 'off'): void {
+    const on = power === 'on';
+    if (this.#on === on) return;
+    this.#on = on;
+    this.#onPower?.(on);
   }
 
   /** True once the TV has handed us a key — i.e. pairing is done. */
@@ -394,7 +429,7 @@ export class WebosClient {
       clearTimeout(early);
       if (before === 'on') return null;
       if (typeof before === 'object') return refusedPower(before);
-      if (before === 'screen-off') return this.#command(URI.turnOnScreen);
+      if (before === 'screen-off') return this.#lightScreen();
 
       if (!mac) return 'No MAC address configured for this TV, so it cannot be woken';
       const sending = startWaking()!;
@@ -414,7 +449,7 @@ export class WebosClient {
           return null;
         }
         if (typeof now === 'object') return refusedPower(now);
-        if (now === 'screen-off') return this.#command(URI.turnOnScreen);
+        if (now === 'screen-off') return this.#lightScreen();
         await new Promise((r) => setTimeout(r, WAKE_POLL_MS));
       }
 
@@ -503,11 +538,21 @@ export class WebosClient {
     };
   }
 
+  /** A set awake with its screen dark: light the screen, nothing more. */
+  async #lightScreen(): Promise<string | null> {
+    const failure = await this.#command(URI.turnOnScreen);
+    if (!failure) this.#notePower('on');
+    return failure;
+  }
+
   async turnOff(): Promise<string | null> {
     const failure = await this.#command(URI.turnOff);
     // Off is not on any input, and a Quick Start+ set keeps its socket up —
     // so no close is coming to say so.
-    if (!failure) this.#forgetInput();
+    if (!failure) {
+      this.#forgetInput();
+      this.#notePower('off');
+    }
     return failure;
   }
 
@@ -535,6 +580,15 @@ export class WebosClient {
    * A refusal is returned as one, not as a state: see the end of the loop.
    */
   async #power(): Promise<TvPower | 'off' | PowerRefused> {
+    const answer = await this.#askPower();
+    // A refusal says nothing about the set. Nor does an unpaired set failing
+    // to connect: that can be a pairing prompt nobody answered on a set that
+    // is very much on.
+    if (typeof answer === 'string' && (answer !== 'off' || this.paired)) this.#notePower(answer);
+    return answer;
+  }
+
+  async #askPower(): Promise<TvPower | 'off' | PowerRefused> {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const reused = this.#socket?.readyState === WebSocket.OPEN;
       try {
@@ -647,6 +701,7 @@ export class WebosClient {
       // the point at which what we last asked for stops being worth showing:
       // somebody may change the input with the remote before it is back.
       this.#forgetInput();
+      this.#notePower('off');
     }
   }
 
@@ -839,6 +894,11 @@ export class WebosClient {
     this.#learnInputs();
     this.#watchInput(socket);
     this.#keepInSync(socket);
+    // Ask at once whether it is on, rather than at the first periodic check:
+    // a set that has just been switched on with its own remote should light
+    // the panel's power key now, not in five seconds. Connecting is no
+    // answer — a Quick Start+ set in standby connects too.
+    void this.#reconcile(socket);
   }
 
   /**
@@ -884,7 +944,16 @@ export class WebosClient {
   async #reconcile(socket: WebSocket): Promise<boolean> {
     try {
       const power = await this.#ask(socket, URI.powerState);
-      this.#standby = !failureOf(power) && powerOf(power.payload) === 'standby';
+      const refused = failureOf(power);
+      // The same reading as `#askPower`: a refusal says nothing, and an older
+      // set without the power service answering at all is a set that is on.
+      const state = refused
+        ? power.type === 'error' || isAuthFailure(refused)
+          ? undefined
+          : 'on'
+        : (powerOf(power.payload) ?? 'on');
+      if (state) this.#notePower(state);
+      this.#standby = state === 'standby';
       if (this.#standby) {
         this.#forgetInput();
         return true;

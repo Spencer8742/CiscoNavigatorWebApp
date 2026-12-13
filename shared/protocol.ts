@@ -668,6 +668,15 @@ export interface TvState {
    * last instruction, which somebody holding the remote can have made wrong.
    */
   confirmed: boolean;
+  /**
+   * True when the set says it is on, false when it is in standby, has its
+   * screen off or does not answer, null until the backend has heard from it
+   * — a set not yet paired is never asked.
+   *
+   * Off and unreachable are one state here, unlike a display's: a webOS set
+   * that is off has no network to answer with unless Quick Start+ keeps it.
+   */
+  power: boolean | null;
 }
 
 /**

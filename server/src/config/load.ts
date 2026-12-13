@@ -1261,6 +1261,33 @@ function controlItems(
       return;
     }
 
+    /*
+     * `tv:` on its own is a television's card — power and what it is
+     * showing — in the same shape as a display's. With an `action:` or
+     * `input:` it is a key, as before.
+     *
+     * A `tv:` key with neither used to mean `action: toggle`. Written that
+     * way it now draws the card, whose power key does the same thing and
+     * shows whether the set is on; write `action: toggle` for the bare key.
+     */
+    const tvCard = raw['tv'];
+    if (
+      typeof tvCard === 'string' &&
+      tvCard.trim() &&
+      raw['action'] === undefined &&
+      raw['input'] === undefined &&
+      raw['actions'] === undefined
+    ) {
+      seen.add(id);
+      out.push({
+        type: 'tv',
+        id,
+        tv: tvCard.trim(),
+        name: str(raw['name'], 'TV', `${itemPath}.name`),
+      });
+      return;
+    }
+
     // `light:` (with no op) means the full light control rather than a button.
     const light = raw['light'];
     if (typeof light === 'string' && light.trim() && raw['keylight'] === undefined) {

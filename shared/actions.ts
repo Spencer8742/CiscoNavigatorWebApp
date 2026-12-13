@@ -41,6 +41,15 @@ import {
 /** What every derived action's id starts with. A configured key's id is used as-is. */
 export const DERIVED_ACTION_PREFIX = '@';
 
+/**
+ * The id of one of a television's derived actions — `on`, `off`, `toggle`,
+ * `next`, `input:HDMI_2` — for a control that presses it without a key of
+ * its own: a `tv:` card's power key.
+ */
+export function tvActionId(tv: string, op: string): string {
+  return `${DERIVED_ACTION_PREFIX}tv:${tv}:${op}`;
+}
+
 export interface ActionOption {
   /**
    * What a key carrying this action presses: `@tv:office_lg:input:HDMI_2`
@@ -125,7 +134,7 @@ function derivedGroups(cfg: DashboardConfig, opts: CatalogOptions): ActionGroup[
   };
 
   for (const tv of c.tvs) {
-    const id = (rest: string) => `${DERIVED_ACTION_PREFIX}tv:${tv.id}:${rest}`;
+    const id = (rest: string) => tvActionId(tv.id, rest);
     type Op = Extract<ControlAction, { kind: 'tv' }>['op'];
     const act = (op: Op, input?: string): ControlAction[] => [
       { kind: 'tv', tv: tv.id, op, ...(input !== undefined ? { input } : {}) },

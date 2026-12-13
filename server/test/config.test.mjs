@@ -258,3 +258,46 @@ test('a locale every panel formatter can build is all that reaches the panels', 
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('`tv:` on its own is a card; with an action, an input or a list it is still a key', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'navigator-config-'));
+  const path = join(dir, 'dashboard.yaml');
+  await writeFile(path, `
+version: 1
+controls:
+  tvs:
+    - { id: office_lg, name: LG, host: 192.168.1.67 }
+  pages:
+    - id: office
+      name: Office
+      items:
+        - { tv: office_lg, name: LG TV }
+        - { tv: office_lg }
+        - { name: LG Power, icon: tv, tv: office_lg, action: toggle }
+        - { name: Laptop, tv: office_lg, input: HDMI_2 }
+        - name: Both
+          actions:
+            - { tv: office_lg }
+`, 'utf8');
+
+  const config = new ConfigStore(path);
+  try {
+    assert.equal(await config.load(), true);
+    const [card, unnamed, power, laptop, both] = config.current.controls.pages[0].items;
+    assert.deepEqual({ ...card, id: undefined }, { type: 'tv', id: undefined, tv: 'office_lg', name: 'LG TV' });
+    assert.equal(unnamed.type, 'tv');
+    assert.equal(unnamed.name, 'TV', 'a card needs a name, so it has one');
+    assert.notEqual(card.id, unnamed.id, 'two cards for one set are two items');
+
+    assert.equal(power.type, 'button');
+    assert.deepEqual(power.actions, [{ kind: 'tv', tv: 'office_lg', op: 'toggle' }]);
+    assert.equal(laptop.type, 'button');
+    assert.deepEqual(laptop.actions, [{ kind: 'tv', tv: 'office_lg', op: 'input', input: 'HDMI_2' }]);
+    // Inside a list there is no card to draw: a bare step is a toggle, as before.
+    assert.equal(both.type, 'button');
+    assert.deepEqual(both.actions, [{ kind: 'tv', tv: 'office_lg', op: 'toggle' }]);
+  } finally {
+    config.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

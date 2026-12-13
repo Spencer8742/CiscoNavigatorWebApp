@@ -187,12 +187,17 @@ export function liveLabelOf(button: ControlButton): { text: string; assumed: boo
 function tvLabel(button: ControlButton): { text: string; assumed: boolean } | null {
   const action = button.actions.find((a) => a.kind === 'tv' && a.op === 'next');
   if (!action || action.kind !== 'tv') return null;
+  return tvInputOf(action.tv) ?? { text: '—', assumed: false };
+}
 
-  const state = tvStateOf(action.tv);
-  if (!state?.input) return { text: '—', assumed: false };
-
-  // Named the way the room names it, falling back to the socket id.
-  const tv = controlsConfig.value.tvs.find((t) => t.id === action.tv);
+/**
+ * What a television is showing, named the way the room names it and falling
+ * back to the socket id — or null when nothing is known. `assumed` as above.
+ */
+export function tvInputOf(id: string): { text: string; assumed: boolean } | null {
+  const state = tvStateOf(id);
+  if (!state?.input) return null;
+  const tv = controlsConfig.value.tvs.find((t) => t.id === id);
   const named = tv?.inputs.find((i) => i.source === state.input);
   return { text: named?.name ?? state.input, assumed: !state.confirmed };
 }

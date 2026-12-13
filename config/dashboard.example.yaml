@@ -525,7 +525,21 @@ controls:
   #      - { source: HDMI_2, name: Laptop }
   #      - { source: HDMI_3, name: Mac Studio }
   #
-  # On a page, `tv:` is an ACTION a key can take:
+  # On a page, `tv:` on its own is a CARD — the same card a `display:` is
+  # (below), so a TV and a monitor on one page have the same power key:
+  #
+  #   - { tv: office_lg, name: LG TV }
+  #
+  # Its round power key is lit while the set IS on, read back from the set
+  # every few seconds, so it follows the TV's own remote too; the line under
+  # the name says Off, or which input it is showing. Off and unreachable
+  # read the same: a webOS set that is off has no network to answer with.
+  # No volume slider — the set will not report its level.
+  #
+  # (A `tv:` key with no `action:` used to be a power toggle. It is now this
+  # card; write `action: toggle` for the bare key.)
+  #
+  # With `action:` or `input:` it is a KEY, usable in an `actions:` list too:
   #
   #   - { name: LG Power, icon: tv,    tv: office_lg, action: toggle }
   #   - { name: LG Input, icon: input, tv: office_lg, action: next }

@@ -2631,6 +2631,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* A TV card's input when it is only what this panel last chose: the same
+   quieter claim as on an input key (.macro-btn-sub[data-assumed]). */
+.keylight-state[data-assumed] {
+  font-style: italic;
+  opacity: 0.72;
+}
+
 /* The two sliders in a light card need air between them; without this the
    temperature ramp reads as part of the brightness control. */
 .keylight .slider + .slider {
