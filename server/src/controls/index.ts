@@ -261,6 +261,9 @@ export class Controls {
       // Pushed rather than polled: the TV tells us when the input changes,
       // including when somebody uses its own remote.
       client.onInputChange(() => this.#deps.onTvs(this.tvSnapshot()));
+      // And when it turns on or off, so a card's power key follows the set —
+      // including when somebody uses the TV's own remote.
+      client.onPowerChange(() => this.#deps.onTvs(this.tvSnapshot()));
       // Its own reconnect loop, not the key-light poll's: see WebosClient.watch.
       client.watch();
       nextTvs.set(tv.id, client);
@@ -414,6 +417,7 @@ export class Controls {
         id,
         input: confirmed ?? tv.assumedInput ?? null,
         confirmed: confirmed !== undefined,
+        power: tv.on ?? null,
       };
     });
   }

@@ -7,12 +7,26 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
 import { controlPage, kiosk, markActivity, openEntity, openSources, prefs } from '~/state/ui.ts';
 import { entity, peekEntity } from '~/state/entities.ts';
-import { displayStateOf, keyLightFor, liveLabelOf, pressed, roomosStateOf } from '~/state/controls.ts';
+import {
+  displayStateOf,
+  keyLightFor,
+  liveLabelOf,
+  pressed,
+  roomosStateOf,
+  tvInputOf,
+  tvStateOf,
+} from '~/state/controls.ts';
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
 import { KEY_LIGHT_MAX_KELVIN, KEY_LIGHT_MIN_KELVIN } from '@shared/protocol.ts';
 import { DeviceTile } from '~/components/DeviceTile.tsx';
 import { Arrange, layoutIdOf, type AddableKeys, type LayoutElement } from '~/layout/Arrange.tsx';
-import { actionCatalog, buttonOf, type ActionGroup, type ActionOption } from '@shared/actions.ts';
+import {
+  actionCatalog,
+  buttonOf,
+  tvActionId,
+  type ActionGroup,
+  type ActionOption,
+} from '@shared/actions.ts';
 import type {
   ControlButton,
   ControlDevice,
@@ -20,6 +34,7 @@ import type {
   ControlLight,
   ControlPage,
   ControlSources,
+  ControlTv,
   ControlVolume,
 } from '@shared/config.ts';
 import type { KeyLightState, PageButton } from '@shared/protocol.ts';
@@ -148,6 +163,8 @@ function pageElements(page: ControlPage): LayoutElement[] {
         return { id, label, fill: true, render: () => inGrid(<SourcesButton item={item} />, large) };
       case 'display':
         return { id, label, fill: true, render: () => inGrid(<DisplayCard item={item} span={0} large={large} />, large) };
+      case 'tv':
+        return { id, label, fill: true, render: () => inGrid(<TvCard item={item} span={0} />, large) };
       case 'volume':
         return { id, label, fill: true, render: () => inGrid(<VolumeCard item={item} span={0} large={large} />, large) };
       default:
@@ -377,6 +394,8 @@ function Page({ page, added }: { page: ControlPage; added: readonly PageButton[]
                 span={spans.get(item.id) ?? 0}
                 large={page.size === 'lg'}
               />
+            ) : item.type === 'tv' ? (
+              <TvCard key={item.id} item={item} span={spans.get(item.id) ?? 0} />
             ) : item.type === 'volume' ? (
               <VolumeCard
                 key={item.id}
@@ -624,17 +643,23 @@ function SourcesButton({ item }: { item: ControlSources }) {
  * or the whole row when it starts one. 0 means the whole row regardless —
  * the page has no fixed column count, so where a row ends is not known.
  */
-type GridItem = ControlButton | ControlSources | ControlVolume | ControlDisplay;
+type GridItem = ControlButton | ControlSources | ControlVolume | ControlDisplay | ControlTv;
 
 function isGridItem(i: ControlPage['items'][number]): i is GridItem {
-  return i.type === 'button' || i.type === 'sources' || i.type === 'volume' || i.type === 'display';
+  return (
+    i.type === 'button' ||
+    i.type === 'sources' ||
+    i.type === 'volume' ||
+    i.type === 'display' ||
+    i.type === 'tv'
+  );
 }
 
 function volumeSpans(keys: GridItem[], columns: number): Map<string, number> {
   const spans = new Map<string, number>();
   let at = 0;
   for (const item of keys) {
-    if (item.type === 'volume' || item.type === 'display') {
+    if (item.type === 'volume' || item.type === 'display' || item.type === 'tv') {
       if (columns <= 0) {
         spans.set(item.id, 0);
         continue;
@@ -806,6 +831,68 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * An LG television as a card — the same card as a display's, so a TV and a
+ * monitor on one page have the same power key: round, lit while the set IS
+ * on, and read back from the set rather than from the press.
+ *
+ * The state comes from the backend's own checks on the set (server/src/tv),
+ * which also see the TV's remote: switched off with it, this goes dark within
+ * a few seconds. Off and unreachable read the same — a webOS set that is off
+ * has no network to say otherwise with.
+ *
+ * The key sends the television's own `on` or `off` action, the ones the layout
+ * editor offers as keys, so a card can run nothing a key could not. On is what
+ * goes out while the set's state is not known: turning on a set that is on
+ * does nothing, and turning off one the panel cannot see would be a guess.
+ */
+function TvCard({ item, span }: { item: ControlTv; span: number }) {
+  const state = tvStateOf(item.tv);
+  const configured = controlsConfig.value.tvs.some((t) => t.id === item.tv);
+  const on = state?.power === true;
+  const input = on ? tvInputOf(item.tv) : null;
+
+  const status = !configured
+    ? 'Not configured'
+    : state?.power === false
+      ? 'Off'
+      : !on
+        ? 'Not connected'
+        : (input?.text ?? 'On');
+
+  return (
+    <div
+      class="card keylight is-volume is-display macro-volume"
+      data-off={!on ? '' : undefined}
+      style={{ gridColumn: span > 0 ? `span ${span}` : '1 / -1' }}
+    >
+      <div class="keylight-head">
+        <Pressable
+          class="keylight-power display-power"
+          onPress={() => {
+            pressControl(tvActionId(item.tv, on ? 'off' : 'on'));
+            markActivity();
+          }}
+          ariaLabel={`${item.name}: turn ${on ? 'off' : 'on'}`}
+          ariaPressed={on}
+          disabled={!configured}
+        >
+          <Icon name="power" size="1.5rem" weight={1.9} />
+        </Pressable>
+
+        <div class="keylight-titles">
+          <div class="keylight-name truncate">{item.name}</div>
+          {/* An input the panel chose on a set that will not confirm it is
+              shown like the same claim on an input key: quieter. */}
+          <div class="keylight-state truncate" data-assumed={input?.assumed ? '' : undefined}>
+            {status}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

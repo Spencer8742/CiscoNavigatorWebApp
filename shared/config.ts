@@ -728,13 +728,31 @@ export interface ControlDisplay {
   name: string;
 }
 
+/**
+ * An LG webOS television as one card: its power, read back from the set, and
+ * what it is showing — the same card a `display:` is, so a TV and a monitor
+ * on one page have the same power key.
+ *
+ * No volume: webOS will not say what the level is without a subscription
+ * this backend does not hold, and a slider that cannot show where it is
+ * would be a guess drawn as a fact.
+ */
+export interface ControlTv {
+  type: 'tv';
+  id: string;
+  /** A television id from `controls.tvs`. */
+  tv: string;
+  name: string;
+}
+
 export type ControlItem =
   | ControlButton
   | ControlLight
   | ControlSources
   | ControlDevice
   | ControlVolume
-  | ControlDisplay;
+  | ControlDisplay
+  | ControlTv;
 
 export interface ControlPage {
   id: string;
