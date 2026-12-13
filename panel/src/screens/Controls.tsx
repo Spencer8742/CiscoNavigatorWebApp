@@ -230,6 +230,12 @@ function AddedKey({ button }: { button: PageButton }) {
       </Pressable>
     );
   }
+  // A television's power card, added like a key: the same card as a `tv:`
+  // item in the YAML, so it matches a display's card beside it.
+  if (option.card) {
+    const item: ControlTv = { type: 'tv', id: button.id, tv: option.card.tv, name: button.name || option.name };
+    return <TvCard item={item} span={0} />;
+  }
   return <MacroButton button={buttonOf(option, button.name || option.name, button.icon)} />;
 }
 

@@ -194,4 +194,17 @@ describe('a tv: card', () => {
     const error = await waitFor(() => errors.find((e) => e.ref === ref), 'a refusal');
     assert.match(error.message, /Not a button/);
   });
+
+  test('nor does the card the layout editor adds', async () => {
+    const before = tv.commands.length;
+    const ref = press('@tv:office_lg:card');
+    const error = await waitFor(() => errors.find((e) => e.ref === ref), 'a refusal');
+    assert.match(error.message, /Unknown button/);
+    // The backend's own background checks may ask questions meanwhile; what
+    // must not appear is anything that changes the set.
+    const changes = tv.commands
+      .slice(before)
+      .filter((c) => /turnOff|turnOnScreen|switchInput|launch/.test(c.uri));
+    assert.deepEqual(changes, [], 'and nothing that changes the set was sent');
+  });
 });
