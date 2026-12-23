@@ -42,13 +42,12 @@ test('an unknown zone falls back to the device clock rather than throwing', () =
   assert.ok(['light', 'dark'].includes(resolveTheme('auto', new Date(), 'Not/AZone')));
 });
 
-test('the Ambient look is dark at every hour, whatever the theme says', () => {
-  // White type and dark glass over a picture: there is no light version of
-  // it, so a panel left on Light or Auto must not get half of one at noon.
+test('the look has no say: Ambient follows the theme like Classic does', () => {
+  // Ambient was dark at every hour until its scenes were drawn for daylight
+  // too. Nothing but the preference, the hour and the zone goes in now, so
+  // an extra argument left over from then must not change the answer.
   const noon = new Date('2026-09-28T12:00:00Z');
-  assert.equal(resolveTheme('light', noon, 'UTC', 'ambient'), 'dark');
-  assert.equal(resolveTheme('auto', noon, 'UTC', 'ambient'), 'dark');
-  // Classic is untouched, and is what a caller that says nothing gets.
-  assert.equal(resolveTheme('light', noon, 'UTC', 'classic'), 'light');
-  assert.equal(resolveTheme('auto', noon, 'UTC'), 'light');
+  assert.equal(resolveTheme('light', noon, 'UTC', 'ambient'), 'light');
+  assert.equal(resolveTheme('auto', noon, 'UTC', 'ambient'), 'light');
+  assert.equal(resolveTheme('auto', new Date('2026-09-28T23:00:00Z'), 'UTC', 'ambient'), 'dark');
 });

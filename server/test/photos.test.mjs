@@ -751,6 +751,52 @@ describe('panel preferences', () => {
   });
 
   /*
+   * Which landscape, and whether the idle screen is that landscape, are
+   * picked by tapping like the rest, so they are checked against a list like
+   * the rest: a scene nobody drew would be a panel with nothing behind it.
+   */
+  test('a panel chooses its scene and can idle on the landscape', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+    const panel = new PhotoPanel(first.panel.port, 'desk');
+    const other = new PhotoPanel(first.panel.port, 'hall');
+    await panel.connect();
+    await other.connect();
+
+    assert.equal(panel.prefs.backdropScene, 'mountains', 'the scene every panel had before there was a choice');
+    assert.equal(panel.prefs.screensaverMode, 'music', 'and the idle screen it had');
+
+    panel.send({ t: 'pref', id: 1, key: 'backdropScene', value: 'coast' });
+    panel.send({ t: 'pref', id: 2, key: 'screensaverMode', value: 'landscape' });
+    await waitFor(
+      () => panel.prefs.backdropScene === 'coast' && panel.prefs.screensaverMode === 'landscape',
+      'the panel to be told its choice',
+    );
+    assert.equal(other.prefs.backdropScene, 'mountains', 'the choice is that panel\'s alone');
+    assert.equal(other.prefs.screensaverMode, 'music');
+
+    panel.send({ t: 'pref', id: 3, key: 'backdropScene', value: 'moon' });
+    panel.send({ t: 'pref', id: 4, key: 'screensaverMode', value: 'aquarium' });
+    await sleep(300);
+    assert.equal(panel.prefs.backdropScene, 'coast', 'a scene that does not exist is refused');
+    assert.equal(panel.prefs.screensaverMode, 'landscape');
+
+    panel.close();
+    other.close();
+    await first.stop();
+
+    const second = await isolated();
+    const again = new PhotoPanel(second.panel.port, 'desk');
+    await again.connect();
+    assert.equal(again.prefs.backdropScene, 'coast', 'the scene outlived the backend');
+    assert.equal(again.prefs.screensaverMode, 'landscape');
+
+    again.close();
+    await second.stop();
+    rmSync(PREFS_FILE, { force: true });
+  });
+
+  /*
    * Where the panel was left.
    *
    * Unlike everything else here this is not a choice somebody made in a
@@ -1215,6 +1261,7 @@ media:
       Object.keys(t.panel.prefs).sort(),
       [
         'alwaysListening',
+        'backdropScene',
         'backdropSlot',
         'homeDate',
         'homeSide',

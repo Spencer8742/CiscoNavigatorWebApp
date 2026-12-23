@@ -9,9 +9,9 @@
 
      1. A PICTURE behind every screen (components/Backdrop.tsx), which is the
         panel's rather than a screen's and so never moves.
-     2. DARK GLASS in place of the flat surfaces — the same four surface
-        tokens, redefined as translucent, so every card in the app follows
-        without a rule of its own.
+     2. GLASS in place of the flat surfaces — the same four surface tokens,
+        redefined as translucent, so every card in the app follows without a
+        rule of its own.
      3. A DOCK of icons floating where the navigation rail was.
 
    The rules in tokens.css still hold, and matter more here:
@@ -22,7 +22,9 @@
      - No shadows, no `infinite` animation, only transform and opacity moved.
      - Chromium 102: no :has(), no nesting, no color-mix().
 
-   Always dark. See `resolveTheme` in lib/theme.ts.
+   Two tones, one per theme. The rules below are the scene at dusk: dark
+   glass, white type. "By day" further down turns the same tokens over for the
+   light theme, and nothing else in the file has to know which it is.
    ═══════════════════════════════════════════════════════════════════════════ */
 
 html[data-look='ambient'] {
@@ -60,6 +62,48 @@ html[data-look='ambient'] {
   --on: #f4f5f7;
   --on-text: #0c0e14;
   --on-text-dim: #454b57;
+
+  /* Anything that covers a screen, and so is not glass; see Overlays. */
+  --solid: #171a26;
+
+  /* What the picture is turned down with: under the lower half, behind a
+     page of text, and over somebody else's artwork. */
+  --wash: 8, 9, 14;
+}
+
+/* ── By day ───────────────────────────────────────────────────────────────
+   The light theme is the scene in daylight, and the glass turns with it:
+   white and translucent, with dark type. Everything is the dusk rules the
+   other way up, for the same reason: a card can end up over any colour in
+   the picture, so it is pale enough that dark type reads on all of them, and
+   each surface is a step greyer than the last so a control inside a card
+   still reads as raised. */
+html[data-look='ambient'][data-theme='light'] {
+  --bg: #e9eef5;
+
+  --surface-1: rgba(255, 255, 255, 0.76);
+  --surface-2: rgba(248, 249, 252, 0.88);
+  --surface-3: rgba(227, 232, 241, 0.88);
+  --surface-4: rgba(209, 216, 228, 0.92);
+  --surface-active: rgba(16, 22, 34, 0.1);
+
+  --border-subtle: rgba(16, 22, 34, 0.07);
+  --border: rgba(16, 22, 34, 0.12);
+  --border-strong: rgba(16, 22, 34, 0.26);
+
+  --text: #10151f;
+  --text-dim: #323a4b;
+  --text-faint: #4f586b;
+
+  --scrim: rgba(28, 32, 42, 0.45);
+
+  /* "On" is the dark key now, and the one unmistakable thing again. */
+  --on: #141926;
+  --on-text: #ffffff;
+  --on-text-dim: #c5cbd8;
+
+  --solid: #ffffff;
+  --wash: 244, 246, 250;
 }
 
 /* The picture's own accent, unless dashboard.yaml chose one. Declared on
@@ -70,6 +114,14 @@ html[data-look='ambient'][data-accent='stock'] body {
   --accent-soft: rgba(255, 197, 107, 0.18);
   --accent-dim: rgba(255, 197, 107, 0.36);
   --accent-text: #0c0e14;
+}
+
+/* The same warmth, deep enough to be read as type on white glass. */
+html[data-look='ambient'][data-theme='light'][data-accent='stock'] body {
+  --accent: #c2570c;
+  --accent-soft: rgba(194, 87, 12, 0.14);
+  --accent-dim: rgba(194, 87, 12, 0.34);
+  --accent-text: #ffffff;
 }
 
 /* ── The picture ──────────────────────────────────────────────────────────
@@ -96,7 +148,7 @@ html[data-look='ambient'][data-accent='stock'] body {
 .backdrop-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(8, 9, 14, 0.62), rgba(8, 9, 14, 0) 52%);
+  background: linear-gradient(to top, rgba(var(--wash), 0.62), rgba(var(--wash), 0) 52%);
 }
 
 /* Turned down behind a screen of text; see QUIET in Backdrop.tsx. Opacity
@@ -104,7 +156,7 @@ html[data-look='ambient'][data-accent='stock'] body {
 .backdrop-quiet {
   position: absolute;
   inset: 0;
-  background: #080a12;
+  background: rgb(var(--wash));
   opacity: 0;
   transition: opacity var(--t-slow) var(--ease);
 }
@@ -143,7 +195,22 @@ html[data-look='ambient'][data-accent='stock'] body {
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(8, 9, 14, 0.9), rgba(8, 9, 14, 0.42) 60%, rgba(8, 9, 14, 0.3));
+  background: linear-gradient(
+    to top,
+    rgba(var(--wash), 0.9),
+    rgba(var(--wash), 0.42) 60%,
+    rgba(var(--wash), 0.3)
+  );
+}
+
+/* By day the type over it is dark, and a film still is mostly not pale. */
+html[data-theme='light'] .stage-art::after {
+  background: linear-gradient(
+    to top,
+    rgba(var(--wash), 0.95),
+    rgba(var(--wash), 0.7) 60%,
+    rgba(var(--wash), 0.55)
+  );
 }
 
 html[data-look='ambient'] .shell {
@@ -209,7 +276,9 @@ html[data-look='ambient'] .nav[data-pos='bottom'] .nav-item {
   min-width: 0;
 }
 
-html[data-look='ambient'] .nav-item.is-active {
+/* As specific as the rule above, which would otherwise keep its colour and
+   leave a pale icon on a pale key. */
+html[data-look='ambient'] .nav[data-pos] .nav-item.is-active {
   background: var(--on);
   color: var(--on-text);
 }
@@ -304,8 +373,9 @@ html[data-look='ambient'] .screen-head.is-bare {
 }
 
 /* ── On ───────────────────────────────────────────────────────────────────
-   A thing that is on is a white key with dark type: the one unmistakable
-   state on a screen where everything else is dark glass. */
+   A thing that is on is a solid key the other way up from everything round
+   it: white with dark type at dusk, dark with white type by day. It is the
+   one unmistakable state on a screen where everything else is glass. */
 html[data-look='ambient'] .tile[aria-pressed='true'] {
   background: var(--on);
   border-color: transparent;
@@ -480,7 +550,7 @@ html[data-look='ambient'] .joinprompt-card,
 html[data-look='ambient'] .key-picker,
 html[data-look='ambient'] .layout-bar,
 html[data-look='ambient'] .toast {
-  background: #171a26;
+  background: var(--solid);
 }
 
 /* ── Plex ─────────────────────────────────────────────────────────────────

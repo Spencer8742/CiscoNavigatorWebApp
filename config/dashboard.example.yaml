@@ -62,6 +62,10 @@ idle:
   # Seconds of no touch before the screensaver takes over. While Sonos is
   # playing it shows artwork, title, artist and time; otherwise it shows the
   # photo slideshow. 0 disables.
+  #
+  # That is the default. What a panel idles on is that panel's own choice,
+  # under Settings -> Screensaver: photos only, music, both, or the drawn
+  # landscape of the Ambient look with no photos at all.
   timeoutSeconds: 180
 
   # The panel does NOT navigate on its own. It stays on whatever screen it was
