@@ -7,12 +7,16 @@ import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, reloadPanel } from '~/net/auth.ts';
 import {
+  BACKDROP_SCENES,
   BOOLEAN_PREFS,
   PANEL_PAGES,
   THEME_DAY_HOURS,
+  type BackdropScene,
   type PanelPage,
   type PanelPrefs,
 } from '@shared/protocol.ts';
+import { Scene } from '~/components/Backdrop.tsx';
+import { SCENE_LABELS } from '~/lib/scenes.ts';
 import { theme } from '~/state/theme.ts';
 import { entityCount } from '~/state/entities.ts';
 import { speakers } from '~/state/selectors.ts';
@@ -50,6 +54,10 @@ export function Settings() {
   }, []);
 
   const ambient = prefs.value.look === 'ambient';
+  /* The landscape is the Ambient backdrop and it is the `landscape`
+     screensaver, which either look can have. Which scene, and which part of
+     it, are asked wherever one of the two will draw it. */
+  const landscape = ambient || prefs.value.screensaverMode === 'landscape';
 
   /*
    * Re-read rather than sampled once. A panel runs for weeks and the failure
@@ -98,7 +106,15 @@ export function Settings() {
               <LookItem value="classic" label="Classic" />
             </div>
           </div>
-          {ambient ? (
+          <div class="rows-row">
+            <span class="rows-key">Theme</span>
+            <div class="segmented" role="group" aria-label="Theme">
+              <ThemeItem value="auto" label="Auto" />
+              <ThemeItem value="light" label="Light" />
+              <ThemeItem value="dark" label="Dark" />
+            </div>
+          </div>
+          {landscape ? (
             <div class="rows-row">
               <span class="rows-key">Position</span>
               <div class="segmented" role="group" aria-label="Position in the row">
@@ -109,33 +125,39 @@ export function Settings() {
                 <SlotItem value="4" label="4" />
               </div>
             </div>
-          ) : (
-            <div class="rows-row">
-              <span class="rows-key">Theme</span>
-              <div class="segmented" role="group" aria-label="Theme">
-                <ThemeItem value="auto" label="Auto" />
-                <ThemeItem value="light" label="Light" />
-                <ThemeItem value="dark" label="Dark" />
-              </div>
-            </div>
-          )}
+          ) : null}
         </div>
-        {ambient ? (
-          <p class="settings-note">
-            <strong>Ambient</strong> puts one landscape behind every screen, four panels wide.
-            Panels standing in a row each show their own part of it: set{' '}
-            <strong>Position</strong> to where this panel stands, counting from the left, and
-            the view runs on from one to the next whatever page each is showing. A panel{' '}
-            <strong>on its own</strong> gets the sunset. Ambient is dark at every hour.
-          </p>
-        ) : (
-          <p class="settings-note">
-            <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
-            {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock
-            — it is showing <strong>{theme.value}</strong> now. The screensaver stays
-            dark either way.
-          </p>
-        )}
+        <p class="settings-note">
+          <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
+          {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock
+          — it is showing <strong>{theme.value}</strong> now.
+          {ambient
+            ? ' In Ambient the theme is also the time of day in the picture: light is the scene by day, dark the same scene at dusk.'
+            : ' The photo and Now Playing screensavers stay dark either way.'}
+        </p>
+
+        {landscape ? (
+          <>
+            <div class="scene-picker" role="group" aria-label="Scene">
+              {BACKDROP_SCENES.map((scene) => (
+                <SceneItem key={scene} scene={scene} />
+              ))}
+            </div>
+            <p class="settings-note">
+              {ambient ? (
+                <>
+                  <strong>Ambient</strong> puts one landscape behind every screen.{' '}
+                </>
+              ) : null}
+              Each scene is four panels wide. Panels standing in a row each show their own
+              part of it: set <strong>Position</strong> to where this panel stands, counting
+              from the left, and give every panel in the row the same scene, and the view
+              runs on from one to the next whatever each is showing. A panel{' '}
+              <strong>on its own</strong> gets the third part, where the sun is. The pictures
+              above are this panel's part.
+            </p>
+          </>
+        ) : null}
 
         {!dev.isRoomNavigator ? (
           <>
@@ -183,6 +205,7 @@ export function Settings() {
               <SaverItem value="photos" label="Photos" />
               <SaverItem value="music" label="Music" />
               <SaverItem value="both" label="Both" />
+              <SaverItem value="landscape" label="Landscape" />
             </div>
           </div>
         </div>
@@ -192,7 +215,9 @@ export function Settings() {
           <strong>Music</strong> gives the whole screen to the album art while
           something is playing, and falls back to the slideshow when nothing is.{' '}
           <strong>Both</strong> keeps the slideshow up and puts the track in a
-          corner while it plays.
+          corner while it plays. <strong>Landscape</strong> is the drawn scene
+          chosen under Appearance and nothing else: no photos and no track, and
+          a row of panels idles as one view.
         </p>
 
         <div class="section-head">
@@ -204,7 +229,8 @@ export function Settings() {
           <OverlayToggle pref="photoScreensaverTime" what="time" label="Photo screensaver" />
         </div>
         <p class="settings-note">
-          Hide the time independently on each full-screen view.
+          Hide the time independently on each full-screen view. The landscape
+          screensaver follows the photo screensaver's switches, here and below.
         </p>
 
         <div class="section-head">
@@ -611,7 +637,29 @@ function LookItem({ value, label }: { value: PanelPrefs['look']; label: string }
   );
 }
 
-/** Where this panel stands in a row of four, for the Ambient landscape. */
+/**
+ * One scene in the picker: a picture of it, and its name.
+ *
+ * The picture is this panel's own part, in the tone on screen now, so what
+ * is pressed is what appears. A picture and not a word because five names
+ * for five landscapes tell nobody which one has the lighthouse.
+ */
+function SceneItem({ scene }: { scene: BackdropScene }) {
+  const active = prefs.value.backdropScene === scene;
+  return (
+    <Pressable
+      class={active ? 'scene-thumb is-active' : 'scene-thumb'}
+      onPress={() => setPref('backdropScene', scene)}
+      ariaPressed={active}
+      ariaLabel={`Scene: ${SCENE_LABELS[scene]}`}
+    >
+      <Scene scene={scene} tone={theme.value} slot={prefs.value.backdropSlot} />
+      <span>{SCENE_LABELS[scene]}</span>
+    </Pressable>
+  );
+}
+
+/** Where this panel stands in a row of four, for the landscape. */
 function SlotItem({ value, label }: { value: PanelPrefs['backdropSlot']; label: string }) {
   const active = prefs.value.backdropSlot === value;
   return (

@@ -6,7 +6,7 @@ import { fetchGrid, photoUrl } from '~/media/photos.ts';
 import { thumbHashCss } from '~/lib/thumbhash.ts';
 import { getToken } from '~/net/auth.ts';
 import { immichConfig, mediaConfig } from '~/config/index.ts';
-import { isRouteVisible, navigate, prefs, screensaverActive, markActivity } from '~/state/ui.ts';
+import { isRouteVisible, navigate, prefs, startScreensaver } from '~/state/ui.ts';
 import * as act from '~/state/actions.ts';
 import type { PhotoRef } from '@shared/protocol.ts';
 
@@ -204,10 +204,7 @@ function PhotoCard() {
       <Pressable
         as="div"
         class="photo-peek"
-        onPress={() => {
-          markActivity();
-          screensaverActive.value = true;
-        }}
+        onPress={() => startScreensaver('photos')}
         ariaLabel="Start slideshow"
         // The average colour holds the space before the first image decodes,
         // so the card never appears as an empty hole on a cold start.

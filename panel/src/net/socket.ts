@@ -709,6 +709,7 @@ export function setPref(key: 'homeSide', value: PanelPrefs['homeSide']): boolean
 export function setPref(key: 'theme', value: PanelPrefs['theme']): boolean;
 export function setPref(key: 'look', value: PanelPrefs['look']): boolean;
 export function setPref(key: 'backdropSlot', value: PanelPrefs['backdropSlot']): boolean;
+export function setPref(key: 'backdropScene', value: PanelPrefs['backdropScene']): boolean;
 export function setPref(
   key: 'screensaverMode',
   value: PanelPrefs['screensaverMode'],
@@ -723,6 +724,7 @@ export function setPref(
     | 'theme'
     | 'look'
     | 'backdropSlot'
+    | 'backdropScene'
     | 'screensaverMode'
     | 'visiblePages'
     | 'lastPage'
@@ -733,6 +735,7 @@ export function setPref(
     | PanelPrefs['theme']
     | PanelPrefs['look']
     | PanelPrefs['backdropSlot']
+    | PanelPrefs['backdropScene']
     | PanelPrefs['screensaverMode']
     | PanelPrefs['visiblePages']
     | PanelPrefs['lastPage']
@@ -752,6 +755,9 @@ export function setPref(
   }
   if (key === 'backdropSlot') {
     return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['backdropSlot'] });
+  }
+  if (key === 'backdropScene') {
+    return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['backdropScene'] });
   }
   if (key === 'screensaverMode') {
     return send({

@@ -16,7 +16,7 @@ import { Browse } from '~/components/Browse.tsx';
 import { Queue } from '~/components/Queue.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { getToken } from '~/net/auth.ts';
-import { health, markActivity, screensaverActive } from '~/state/ui.ts';
+import { health, startScreensaver } from '~/state/ui.ts';
 import * as act from '~/state/actions.ts';
 import type { PlayerQueue } from '@shared/protocol.ts';
 import { Arrange, tagFlow, type LayoutElement } from '~/layout/Arrange.tsx';
@@ -93,10 +93,7 @@ export function Media() {
 
       <Pressable
         class="browse-button"
-        onPress={() => {
-          markActivity();
-          screensaverActive.value = true;
-        }}
+        onPress={() => startScreensaver('music')}
         disabled={!canShowNowPlaying}
         ariaLabel="Show Now Playing screen"
       >

@@ -1177,6 +1177,7 @@ export type ClientMessage =
   | { t: 'pref'; id: number; key: 'theme'; value: PanelPrefs['theme'] }
   | { t: 'pref'; id: number; key: 'look'; value: PanelPrefs['look'] }
   | { t: 'pref'; id: number; key: 'backdropSlot'; value: PanelPrefs['backdropSlot'] }
+  | { t: 'pref'; id: number; key: 'backdropScene'; value: PanelPrefs['backdropScene'] }
   | { t: 'pref'; id: number; key: 'visiblePages'; value: PanelPage[] }
   /** Every on/off preference — see `BOOLEAN_PREFS` for the list. */
   | { t: 'pref'; id: number; key: (typeof BOOLEAN_PREFS)[number]; value: boolean }
@@ -1261,6 +1262,13 @@ export type PanelPage = (typeof PANEL_PAGES)[number];
 /** Where a panel sits in a row of four, or `solo` for one on its own. */
 export type BackdropSlot = 'solo' | '1' | '2' | '3' | '4';
 
+/**
+ * The landscapes the panel can draw. See `panel/src/lib/scenes.ts`, which
+ * must draw every one of them: `SCENES` there is keyed by this type.
+ */
+export const BACKDROP_SCENES = ['mountains', 'desert', 'coast', 'city', 'hills'] as const;
+export type BackdropScene = (typeof BACKDROP_SCENES)[number];
+
 export interface PanelPrefs {
   /**
    * What fills the panel beside Favorites on the Home screen.
@@ -1280,12 +1288,21 @@ export interface PanelPrefs {
    * How the panel is drawn.
    *
    * `ambient` puts a drawn landscape behind every screen, floats the
-   * navigation as a dock of icons, and makes the cards dark glass over it.
-   * It is always dark — white type over a picture cannot follow `theme` into
-   * a light palette — so `theme` only applies to `classic`, the flat
-   * surfaces the panel had before.
+   * navigation as a dock of icons, and makes the cards glass over it.
+   * `classic` is the flat surfaces the panel had before.
+   *
+   * Both follow `theme`. In Ambient the theme is also the time of day in the
+   * picture: every scene is drawn once and coloured twice, by day for the
+   * light theme and at dusk for the dark one.
    */
   look: 'classic' | 'ambient';
+  /**
+   * Which landscape Ambient draws, and the `landscape` screensaver shows.
+   *
+   * Per panel like everything else here, so panels in a row are each told.
+   * Nothing checks that they agree: two rows in two rooms need not.
+   */
+  backdropScene: BackdropScene;
   /**
    * Which part of the Ambient landscape this panel shows.
    *
@@ -1310,11 +1327,15 @@ export interface PanelPrefs {
    *           which is why the fallback is not optional.
    * `both`    the slideshow throughout, with the track overlaid in a corner
    *           while something plays. Music never takes the whole screen.
+   * `landscape` the drawn landscape of `backdropScene`, at this panel's
+   *           `backdropSlot`, and nothing from Immich or Sonos. A row of
+   *           panels idles as one view. It needs no photo library, and it
+   *           works in either look.
    *
    * `music` is the default because it is what the panel did before this
    * setting existed, and an upgrade should not change what is on a wall.
    */
-  screensaverMode: 'photos' | 'music' | 'both';
+  screensaverMode: 'photos' | 'music' | 'both' | 'landscape';
   /** Pages shown in primary navigation. */
   visiblePages: PanelPage[];
   /**
@@ -1572,6 +1593,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   theme: 'auto',
   look: 'ambient',
   backdropSlot: 'solo',
+  backdropScene: 'mountains',
   screensaverMode: 'music',
   visiblePages: [...PANEL_PAGES],
   homeTime: true,
@@ -1610,7 +1632,8 @@ export const PREF_VALUES: Record<string, readonly string[]> = {
   theme: ['auto', 'light', 'dark'],
   look: ['classic', 'ambient'],
   backdropSlot: ['solo', '1', '2', '3', '4'],
-  screensaverMode: ['photos', 'music', 'both'],
+  backdropScene: BACKDROP_SCENES,
+  screensaverMode: ['photos', 'music', 'both', 'landscape'],
 };
 
 /**

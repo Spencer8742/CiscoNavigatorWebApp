@@ -296,12 +296,32 @@ export const connectionProblem = signal<ConnectionProblem | null>(null);
 /** Epoch ms of the last user interaction. */
 export const lastActivity = signal(Date.now());
 
-/** True when the photo screensaver has taken over. */
+/** True when the screensaver has taken over. */
 export const screensaverActive = signal(false);
+
+/**
+ * What a screensaver started by hand was started to show.
+ *
+ * Null when the panel went idle by itself, and `screensaverMode` decides. A
+ * button that says "Slideshow" has to show photographs and one that says
+ * "Now Playing" the track, whatever the idle screen is set to: with the mode
+ * on `landscape` the first would otherwise open a picture of some hills.
+ */
+export const screensaverAsk = signal<'photos' | 'music' | null>(null);
 
 export function markActivity(): void {
   lastActivity.value = Date.now();
-  if (screensaverActive.value) screensaverActive.value = false;
+  if (screensaverActive.value) {
+    screensaverActive.value = false;
+    screensaverAsk.value = null;
+  }
+}
+
+/** Start the screensaver now, on what a button asked for. */
+export function startScreensaver(ask: 'photos' | 'music'): void {
+  markActivity();
+  screensaverAsk.value = ask;
+  screensaverActive.value = true;
 }
 
 /* ── Transient messages ──────────────────────────────────────────────────

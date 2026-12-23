@@ -28,12 +28,14 @@ import {
 } from '~/state/selectors.ts';
 import { Icon } from '~/components/Icon.tsx';
 import { Progress } from '~/components/Progress.tsx';
+import { Scene } from '~/components/Backdrop.tsx';
 import { getToken } from '~/net/auth.ts';
-import { prefs } from '~/state/ui.ts';
+import { theme } from '~/state/theme.ts';
+import { prefs, screensaverAsk } from '~/state/ui.ts';
 import type { PhotoRef } from '@shared/protocol.ts';
 
 /**
- * The photo screensaver.
+ * The screensaver: photographs, the track that is playing, or the landscape.
  *
  * ## Crossfade
  *
@@ -58,6 +60,21 @@ import type { PhotoRef } from '@shared/protocol.ts';
  */
 export function Screensaver() {
   const mode = prefs.value.screensaverMode;
+  /*
+   * Started by hand, the screensaver shows what the button said it would:
+   * "Slideshow" is photographs and "Now Playing" is the track, whatever the
+   * idle screen is set to. Gone idle by itself, the mode decides.
+   */
+  const ask = screensaverAsk.value;
+
+  if (ask === 'photos') return <PhotoScreensaver />;
+
+  /*
+   * `landscape` is the drawn scene and nothing from anywhere else: it never
+   * starts the slideshow, so it asks nothing of Immich, and like `photos`
+   * below it does not look at the speakers.
+   */
+  if (mode === 'landscape' && ask === null) return <LandscapeScreensaver />;
 
   /*
    * `photos` does not look at the speakers at all, rather than finding a
@@ -65,7 +82,7 @@ export function Screensaver() {
    * playing" is the whole point of the setting, and the cheapest way to keep
    * that true is to have no player in hand to draw.
    */
-  if (mode === 'photos') return <PhotoScreensaver />;
+  if (mode === 'photos' && ask === null) return <PhotoScreensaver />;
 
   const all = speakers.value;
   const preferred = all.find((speaker) => speaker.id === defaultPlayerId.value);
@@ -75,10 +92,48 @@ export function Screensaver() {
     all.find((speaker) => speaker.state === 'playing' && speaker.media);
 
   // `both` keeps the slideshow and lets PhotoScreensaver overlay the track;
-  // only `music` gives the whole screen over. Either way, nothing playing
-  // means photos -- the idle screen is never blank.
-  if (mode === 'music' && player?.media) return <PlayingScreensaver player={player} />;
-  return <PhotoScreensaver />;
+  // only `music`, or having asked for it, gives the whole screen over.
+  if ((mode === 'music' || ask === 'music') && player?.media) {
+    return <PlayingScreensaver player={player} />;
+  }
+  // Nothing playing, so the idle screen falls back to what it shows without
+  // music. It is never blank.
+  return mode === 'landscape' ? <LandscapeScreensaver /> : <PhotoScreensaver />;
+}
+
+/**
+ * The landscape and nothing in front of it but, if wanted, a clock.
+ *
+ * The scene and the position are the ones the Ambient look uses, so in that
+ * look going idle is the controls leaving and the picture staying, and a row
+ * of panels idles as one view. In Classic it is the same picture arriving.
+ *
+ * Nothing here moves or fetches: no slideshow is started, no photo decoded,
+ * and the drawing is the texture the backdrop already was.
+ *
+ * The clock keeps to the sky, top left or top right, changing sides every
+ * ten minutes on the clock tick the time display already has. The lower
+ * corners belong to the land, which is a different colour in every scene
+ * and tone, and type that has to be legible on all of them is legible on
+ * none; the sky is always the scene's one even field.
+ */
+function LandscapeScreensaver() {
+  const cfg = idleConfig.value;
+  const d = now.value;
+  const wander = cfg.burnInProtection ? Math.floor(d.getTime() / 600_000) : 0;
+  const tone = theme.value;
+
+  return (
+    <div class="saver saver-landscape" data-tone={tone}>
+      <Scene
+        class="backdrop-scene"
+        scene={prefs.value.backdropScene}
+        tone={tone}
+        slot={prefs.value.backdropSlot}
+      />
+      <SaverClock d={d} t={timeOpts.value} cfg={cfg} corner={wander % 2} drift={wander % 5} big />
+    </div>
+  );
 }
 
 /** Music takes over the idle screen while Sonos is actively playing. */

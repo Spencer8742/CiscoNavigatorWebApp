@@ -162,22 +162,52 @@ Two looks, chosen per panel in **Settings → Appearance** and stored on the
 server like every other preference:
 
 - **Ambient** (the default) — one drawn landscape behind every screen, a
-  floating dock of icons where the rail was, and dark glass for every card.
-  The landscape is four screens wide: peaks, a ridge, the sun going down, a
-  lake. Panels standing in a row each show their own part, so set
-  **Position** to where a panel stands, counting from the left (1–4), and
-  the view runs on from one screen to the next whatever page each is on. A
-  panel on its own gets the sunset. Ambient is dark at every hour.
-- **Classic** — the flat look, with the Auto / Light / Dark theme.
+  floating dock of icons where the rail was, and glass for every card.
+- **Classic** — the flat look.
+
+Both follow the Auto / Light / Dark **Theme**. In Ambient the theme is also
+the time of day in the picture: every scene is drawn once and coloured twice,
+by day (light glass, dark type) and at dusk (dark glass, white type), and on
+Auto the picture's day ends when the theme's does.
 
 A panel kept on Controls has no navigation to draw, so in Ambient its dock
 carries the Controls pages instead of a strip across the top.
 
-The landscape is a few hundred bytes of vector paths, not a photograph, and
-nothing in it moves: it is rasterised once and costs the compositor one
-texture ([`docs/ROOMOS.md`](docs/ROOMOS.md) §2). There is still no blur and
-no shadow anywhere. Ambient brings its own amber accent; set `ui.accent` in
+### Scenes
+
+Five landscapes, picked from their pictures under **Settings → Appearance**:
+
+| Scene | What is in it |
+| --- | --- |
+| **Mountains** | Peaks, a long ridge, the sun behind it, a lake. |
+| **Desert** | Mesas along the horizon, a big sun half down, dunes and saguaros. |
+| **Coast** | A headland with a lighthouse, sea stacks, the sun on the water, a boat. |
+| **City** | Two rows of towers against a low sun, a bridge, the river. |
+| **Hills** | Farmland, a house and a windmill, balloons going over. |
+
+Each is four screens wide. Panels standing in a row each show their own part:
+set **Position** to where a panel stands, counting from the left (1–4), give
+every panel in the row the same scene, and the view runs on from one screen to
+the next whatever page each is on. A panel on its own gets the third part,
+where the sun is.
+
+A scene is a few kilobytes of vector paths, not a photograph, and nothing in
+it moves: it is rasterised once and costs the compositor one texture
+([`docs/ROOMOS.md`](docs/ROOMOS.md) §2). There is still no blur and no shadow
+anywhere. Ambient brings its own warm accent; set `ui.accent` in
 `dashboard.yaml` to anything but the stock blue and it is used instead.
+
+### The landscape as the screensaver
+
+**Settings → Screensaver → Landscape** makes the idle screen the scene and
+nothing else: no slideshow, no track, only the clock if it is switched on (it
+keeps to the sky, and changes sides every ten minutes). A row of panels idles
+as one view. It needs no photo library and works in either look; in Classic,
+choosing it brings up the scene and position pickers.
+
+The **Slideshow** and **Now Playing** buttons still show photographs and the
+track: a screensaver started by hand shows what the button says, whatever the
+idle screen is set to.
 
 On the Plex page, pressing a title opens it: the poster grows out of the card
 that was pressed, the title's own wide art takes the place of the landscape

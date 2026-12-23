@@ -9,7 +9,7 @@ import { resolveTheme } from '~/lib/theme.ts';
  * flips at the hour boundary without a timer of its own.
  */
 export const theme = computed(() =>
-  resolveTheme(prefs.value.theme, now.value, ui.value.timezone, prefs.value.look),
+  resolveTheme(prefs.value.theme, now.value, ui.value.timezone),
 );
 
 /**

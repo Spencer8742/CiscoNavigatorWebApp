@@ -6,7 +6,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { fetchGrid, photoUrl } from '~/media/photos.ts';
 import { thumbHashCss } from '~/lib/thumbhash.ts';
 import { formatPhotoDate } from '~/lib/format.ts';
-import { screensaverActive, markActivity, immichError } from '~/state/ui.ts';
+import { startScreensaver, immichError } from '~/state/ui.ts';
 import type { PhotoRef } from '@shared/protocol.ts';
 
 /**
@@ -61,11 +61,8 @@ export function Photos() {
         <h1 class="screen-title">Photos</h1>
         <Pressable
           class="photos-play"
-          onPress={() => {
-            markActivity();
-            // Start the slideshow on demand rather than waiting to go idle.
-            screensaverActive.value = true;
-          }}
+          // Start the slideshow on demand rather than waiting to go idle.
+          onPress={() => startScreensaver('photos')}
           ariaLabel="Start slideshow"
         >
           <Icon name="play" size="1.1rem" />
