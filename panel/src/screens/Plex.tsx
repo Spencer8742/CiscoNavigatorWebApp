@@ -14,12 +14,7 @@ export function Plex() {
     : selected.startsWith('iina:') ? `mac:${selected.slice(5)}` : `atv:${selected}`;
   return (
     <div class="screen screen-enter">
-      <div class="screen-head">
-        <h1 class="screen-title">Plex</h1>
-      </div>
-      <div class="screen-body scroll">
-        <PlexBrowser preferred={preferred} />
-      </div>
+      <PlexBrowser preferred={preferred} />
     </div>
   );
 }

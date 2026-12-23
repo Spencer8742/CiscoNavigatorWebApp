@@ -1,10 +1,14 @@
-import { Icon } from '~/components/Icon.tsx';
+import { computed } from '@preact/signals';
+import { hasIcon, Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
-import { ui } from '~/config/index.ts';
+import { controlPages, ui } from '~/config/index.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import {
+  controlPage,
   linkStatus,
+  markActivity,
   narrow,
+  navHidden,
   navigate,
   openAssistAndListen,
   prefs,
@@ -103,6 +107,58 @@ export function Nav() {
         role="status"
         aria-live="polite"
       >
+        <span class="status-dot" data-state={status} />
+        <span class="visually-hidden">Connection {status}</span>
+      </div>
+    </nav>
+  );
+}
+
+/**
+ * Whether the Controls pages are drawn in the dock.
+ *
+ * Only in the Ambient look, and only on a panel that has nowhere else to go:
+ * with one visible page there is no navigation, the dock would be empty, and
+ * the page strip across the top of Controls is the only way that panel ever
+ * moves. Putting those pages where the navigation would have been gives a
+ * panel kept on Controls the same dock as every other panel, and gives the
+ * top of the screen back to the picture.
+ *
+ * A panel with real navigation keeps the strip: one rail cannot be both.
+ */
+export const pagesDocked = computed(
+  () =>
+    prefs.value.look === 'ambient' &&
+    navHidden.value &&
+    route.value === 'controls' &&
+    controlPages.value.length > 1 &&
+    !narrow.value,
+);
+
+/** The Controls pages, as the dock. See `pagesDocked`. */
+export function ControlDock() {
+  const pages = controlPages.value;
+  const active = pages.find((p) => p.id === controlPage.value) ?? pages[0];
+  const status = linkStatus.value;
+  return (
+    <nav class="nav" data-pos={ui.value.navPosition} aria-label="Control pages">
+      {pages.map((page) => (
+        <Pressable
+          key={page.id}
+          class={page.id === active?.id ? 'nav-item is-active' : 'nav-item'}
+          onPress={() => {
+            controlPage.value = page.id;
+            markActivity();
+          }}
+          ariaLabel={page.name}
+          ariaPressed={page.id === active?.id}
+        >
+          <span class="nav-item-marker" />
+          <Icon name={hasIcon(page.icon) ? page.icon : 'grid'} size="1.55rem" weight={page.id === active?.id ? 2 : 1.7} />
+          <span class="nav-item-label">{page.name}</span>
+        </Pressable>
+      ))}
+      <div class="nav-status" title={`Connection: ${status}`} role="status" aria-live="polite">
         <span class="status-dot" data-state={status} />
         <span class="visually-hidden">Connection {status}</span>
       </div>

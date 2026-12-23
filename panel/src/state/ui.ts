@@ -204,6 +204,16 @@ export const prefs = signal<PanelPrefs>({ ...DEFAULT_PREFS });
  */
 export const revealed = signal(false);
 
+/**
+ * The wide art of the title whose page is open, or null.
+ *
+ * Set by the Plex title page (components/PlexBrowser.tsx) and drawn by
+ * whatever owns the picture behind the screen: the Ambient backdrop swaps its
+ * landscape for it, so the dock and the glass stay exactly where they were
+ * and only the view through them changes.
+ */
+export const stageArt = signal<string | null>(null);
+
 export const visibleRoutes = computed<readonly Route[]>(() => {
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.

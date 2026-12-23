@@ -156,6 +156,33 @@ The same file holds the **Controls** pages — see below — under `controls:`.
 See [`config/dashboard.example.yaml`](config/dashboard.example.yaml) for the
 fully documented reference.
 
+## The look
+
+Two looks, chosen per panel in **Settings → Appearance** and stored on the
+server like every other preference:
+
+- **Ambient** (the default) — one drawn landscape behind every screen, a
+  floating dock of icons where the rail was, and dark glass for every card.
+  The landscape is four screens wide: peaks, a ridge, the sun going down, a
+  lake. Panels standing in a row each show their own part, so set
+  **Position** to where a panel stands, counting from the left (1–4), and
+  the view runs on from one screen to the next whatever page each is on. A
+  panel on its own gets the sunset. Ambient is dark at every hour.
+- **Classic** — the flat look, with the Auto / Light / Dark theme.
+
+A panel kept on Controls has no navigation to draw, so in Ambient its dock
+carries the Controls pages instead of a strip across the top.
+
+The landscape is a few hundred bytes of vector paths, not a photograph, and
+nothing in it moves: it is rasterised once and costs the compositor one
+texture ([`docs/ROOMOS.md`](docs/ROOMOS.md) §2). There is still no blur and
+no shadow anywhere. Ambient brings its own amber accent; set `ui.accent` in
+`dashboard.yaml` to anything but the stock blue and it is used instead.
+
+On the Plex page, pressing a title opens it: the poster grows out of the card
+that was pressed, the title's own wide art takes the place of the landscape
+behind the whole panel, and the places it can be played are on the page.
+
 ## Controls: the macro pages
 
 The Room Bar this was built alongside used to run a RoomOS macro,

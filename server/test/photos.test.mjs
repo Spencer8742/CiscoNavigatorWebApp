@@ -700,6 +700,57 @@ describe('panel preferences', () => {
   });
 
   /*
+   * The Ambient landscape is four screens wide and each panel in a row shows
+   * its own part of it, so where a panel stands is that panel's and nobody
+   * else's: set on the one at the left end, it must not move the other three.
+   */
+  test('each panel keeps its own look and its own place in the row', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+    const left = new PhotoPanel(first.panel.port, 'left');
+    const right = new PhotoPanel(first.panel.port, 'right');
+    await left.connect();
+    await right.connect();
+
+    assert.equal(left.prefs.look, 'ambient', 'a panel starts in the Ambient look');
+    assert.equal(left.prefs.backdropSlot, 'solo', 'and as a panel on its own');
+
+    left.send({ t: 'pref', id: 1, key: 'backdropSlot', value: '1' });
+    right.send({ t: 'pref', id: 1, key: 'backdropSlot', value: '4' });
+    right.send({ t: 'pref', id: 2, key: 'look', value: 'classic' });
+    await waitFor(
+      () => left.prefs.backdropSlot === '1' && right.prefs.backdropSlot === '4' && right.prefs.look === 'classic',
+      'both panels to be told their own choice',
+    );
+    assert.equal(left.prefs.look, 'ambient', 'one panel going Classic does not take the row with it');
+
+    // A row is four panels, and there are two looks.
+    left.send({ t: 'pref', id: 2, key: 'backdropSlot', value: '5' });
+    left.send({ t: 'pref', id: 3, key: 'look', value: 'bento' });
+    await sleep(300);
+    assert.equal(left.prefs.backdropSlot, '1');
+    assert.equal(left.prefs.look, 'ambient');
+
+    left.close();
+    right.close();
+    await first.stop();
+
+    const second = await isolated();
+    const leftAgain = new PhotoPanel(second.panel.port, 'left');
+    const rightAgain = new PhotoPanel(second.panel.port, 'right');
+    await leftAgain.connect();
+    await rightAgain.connect();
+    assert.equal(leftAgain.prefs.backdropSlot, '1', 'the place in the row outlived the backend');
+    assert.equal(rightAgain.prefs.backdropSlot, '4');
+    assert.equal(rightAgain.prefs.look, 'classic');
+
+    leftAgain.close();
+    rightAgain.close();
+    await second.stop();
+    rmSync(PREFS_FILE, { force: true });
+  });
+
+  /*
    * Where the panel was left.
    *
    * Unlike everything else here this is not a choice somebody made in a
@@ -1164,6 +1215,7 @@ media:
       Object.keys(t.panel.prefs).sort(),
       [
         'alwaysListening',
+        'backdropSlot',
         'homeDate',
         'homeSide',
         'homeTime',
@@ -1172,6 +1224,7 @@ media:
         'lastPage',
         'lastRoom',
         'layoutEditing',
+        'look',
         'meetingPromptEverywhere',
         'nowPlayingScreensaverDate',
         'nowPlayingScreensaverTime',

@@ -876,6 +876,14 @@ export interface PlexItem {
   subtitle: string | null;
   /** Authenticated artwork path on this origin (`/img/art?k=…`), never Plex's. */
   art: string | null;
+  /**
+   * The wide picture Plex keeps behind a title — a still from the film, the
+   * show's key art — on this origin like `art`. For the page a title opens
+   * into; null when Plex has none, and for music and libraries.
+   */
+  backdrop: string | null;
+  /** What it is about, in Plex's words, cut to a paragraph. */
+  summary: string | null;
   /** Has children to open — a library, a show, a season, an album. */
   browsable: boolean;
   /** Can be sent to a player. */
@@ -1167,6 +1175,8 @@ export type ClientMessage =
       value: PanelPrefs['screensaverMode'];
     }
   | { t: 'pref'; id: number; key: 'theme'; value: PanelPrefs['theme'] }
+  | { t: 'pref'; id: number; key: 'look'; value: PanelPrefs['look'] }
+  | { t: 'pref'; id: number; key: 'backdropSlot'; value: PanelPrefs['backdropSlot'] }
   | { t: 'pref'; id: number; key: 'visiblePages'; value: PanelPage[] }
   /** Every on/off preference — see `BOOLEAN_PREFS` for the list. */
   | { t: 'pref'; id: number; key: (typeof BOOLEAN_PREFS)[number]; value: boolean }
@@ -1248,6 +1258,9 @@ export type ClientMessage =
 export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'] as const;
 export type PanelPage = (typeof PANEL_PAGES)[number];
 
+/** Where a panel sits in a row of four, or `solo` for one on its own. */
+export type BackdropSlot = 'solo' | '1' | '2' | '3' | '4';
+
 export interface PanelPrefs {
   /**
    * What fills the panel beside Favorites on the Home screen.
@@ -1263,6 +1276,30 @@ export interface PanelPrefs {
    * night is not a lamp.
    */
   theme: 'auto' | 'light' | 'dark';
+  /**
+   * How the panel is drawn.
+   *
+   * `ambient` puts a drawn landscape behind every screen, floats the
+   * navigation as a dock of icons, and makes the cards dark glass over it.
+   * It is always dark — white type over a picture cannot follow `theme` into
+   * a light palette — so `theme` only applies to `classic`, the flat
+   * surfaces the panel had before.
+   */
+  look: 'classic' | 'ambient';
+  /**
+   * Which part of the Ambient landscape this panel shows.
+   *
+   * The landscape is one picture four screens wide. Panels standing in a row
+   * each show the part at their position, `1` on the left to `4` on the
+   * right, so the row reads as one view through four windows and no two
+   * panels look the same. The part belongs to WHERE the panel is, not to the
+   * page it is on: changing page changes the controls and leaves the
+   * picture alone.
+   *
+   * `solo` is a panel that is not part of a row, and gets the part that
+   * stands best as a picture of its own.
+   */
+  backdropSlot: BackdropSlot;
   /**
    * What the idle screen shows.
    *
@@ -1533,6 +1570,8 @@ export function panelIdOf(value: unknown): string | null {
 export const DEFAULT_PREFS: PanelPrefs = {
   homeSide: 'media',
   theme: 'auto',
+  look: 'ambient',
+  backdropSlot: 'solo',
   screensaverMode: 'music',
   visiblePages: [...PANEL_PAGES],
   homeTime: true,
@@ -1569,6 +1608,8 @@ export const LAYOUT_LIMITS = { sections: 12, playersPerSection: 100, hidden: 200
 export const PREF_VALUES: Record<string, readonly string[]> = {
   homeSide: ['media', 'photos'],
   theme: ['auto', 'light', 'dark'],
+  look: ['classic', 'ambient'],
+  backdropSlot: ['solo', '1', '2', '3', '4'],
   screensaverMode: ['photos', 'music', 'both'],
 };
 

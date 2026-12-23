@@ -5,7 +5,7 @@ import { Empty } from '~/components/Empty.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { EntityTile } from '~/components/EntityTile.tsx';
 import { favorites, houseAlerts, sceneButtons, statusItems, weather } from '~/state/selectors.ts';
-import { openEntity, markActivity, prefs } from '~/state/ui.ts';
+import { openEntity, markActivity, prefs, narrow } from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { activate } from '~/state/actions.ts';
 import { HomeSide } from '~/components/HomeSide.tsx';
@@ -31,6 +31,9 @@ export function Home() {
   const favs = favorites.value;
   const scenes = sceneButtons.value;
   const wx = weather.value;
+  // A phone keeps the one-column flow: there is no room beside a clock for a
+  // column of keys.
+  const ambient = prefs.value.look === 'ambient' && !narrow.value;
 
   const configured =
     cfg.favorites.length > 0 ||
@@ -185,7 +188,41 @@ export function Home() {
             '.home-col .scene-row': scenes.map((item) => sceneId(item.id)),
           })
         }
-        flow={
+        flow={ambient ? (
+          /*
+           * The Ambient arrangement: the clock low on the left, where it
+           * reads against the dark of the hills, and everything there is to
+           * press in one column on the right. The upper left is left to the
+           * picture on purpose.
+           *
+           * The same elements as the flow below, under the same classes and
+           * layout ids, so the layout editor measures either one.
+           */
+          <div class="amb-stage">
+            <div class="amb-lead">
+              {!configured ? (
+                <Empty icon="settings" title="No dashboard configured yet">
+                  Copy <code>config/dashboard.example.yaml</code> to{' '}
+                  <code>config/dashboard.yaml</code> and list the entities you want here.
+                </Empty>
+              ) : null}
+              {alertsEl}
+              <div class="home-hero">
+                <div class="home-hero-main">
+                  {timeEl}
+                  {dateEl}
+                </div>
+                {weatherEl}
+              </div>
+              {statusEl}
+            </div>
+            <div class="amb-side home-col scroll">
+              <HomeSide />
+              {favoritesEl}
+              {scenesEl}
+            </div>
+          </div>
+        ) : (
           <>
             <div class="home-hero">
               <div class="home-hero-main">
@@ -221,7 +258,7 @@ export function Home() {
               </div>
             </div>
           </>
-        }
+        )}
       />
     </div>
   );

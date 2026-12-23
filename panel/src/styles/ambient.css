@@ -1,0 +1,545 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   The Ambient look
+   ───────────────────────────────────────────────────────────────────────────
+   `html[data-look='ambient']` is set by state/theme.ts from the `look`
+   preference. Everything in this file is scoped to it, so the Classic look is
+   exactly what it was.
+
+   Three things make the look, in this order of importance:
+
+     1. A PICTURE behind every screen (components/Backdrop.tsx), which is the
+        panel's rather than a screen's and so never moves.
+     2. DARK GLASS in place of the flat surfaces — the same four surface
+        tokens, redefined as translucent, so every card in the app follows
+        without a rule of its own.
+     3. A DOCK of icons floating where the navigation rail was.
+
+   The rules in tokens.css still hold, and matter more here:
+
+     - No blur. A translucent card over a picture is one blend; a blurred one
+       is a full-screen readback per frame on a device that has no GPU budget
+       to spare (docs/ROOMOS.md §2). `ui.blur` is not consulted.
+     - No shadows, no `infinite` animation, only transform and opacity moved.
+     - Chromium 102: no :has(), no nesting, no color-mix().
+
+   Always dark. See `resolveTheme` in lib/theme.ts.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+html[data-look='ambient'] {
+  /* The colour under the picture, and of anything that must cover it. */
+  --bg: #0b0d18;
+
+  /* ── Glass ───────────────────────────────────────────────────────────────
+     All four are DARK and translucent, never a white tint: a surface can end
+     up directly over the brightest band of the sky, and white text on a
+     white-tinted orange is not text. Each is a step lighter than the one
+     before, so a control inside a card still reads as raised. */
+  --surface-1: rgba(12, 14, 22, 0.74);
+  --surface-2: rgba(23, 26, 38, 0.82);
+  --surface-3: rgba(46, 50, 68, 0.74);
+  --surface-4: rgba(70, 75, 98, 0.82);
+  --surface-active: rgba(255, 255, 255, 0.16);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border: rgba(255, 255, 255, 0.13);
+  --border-strong: rgba(255, 255, 255, 0.24);
+
+  /* Dimmer text has to survive a sunset behind 26% of it. */
+  --text: #ffffff;
+  --text-dim: #d7dbe6;
+  --text-faint: #a9b0c2;
+
+  /* Rounder: glass reads as an object, and objects have soft corners. */
+  --r-md: 1rem;
+  --r-lg: 1.375rem;
+  --r-xl: 1.75rem;
+
+  --scrim: rgba(6, 7, 14, 0.72);
+
+  /* What "on" looks like: a white key, dark type. */
+  --on: #f4f5f7;
+  --on-text: #0c0e14;
+  --on-text-dim: #454b57;
+}
+
+/* The picture's own accent, unless dashboard.yaml chose one. Declared on
+   `body` because the configured accent is an inline style on the root, which
+   no stylesheet rule there could override; everything drawn is inside body. */
+html[data-look='ambient'][data-accent='stock'] body {
+  --accent: #ffc56b;
+  --accent-soft: rgba(255, 197, 107, 0.18);
+  --accent-dim: rgba(255, 197, 107, 0.36);
+  --accent-text: #0c0e14;
+}
+
+/* ── The picture ──────────────────────────────────────────────────────────
+   Fixed behind the shell. `will-change` gives it a layer of its own, so a
+   list scrolling in front repaints the list and not the landscape. */
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  background: var(--bg);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.backdrop-scene {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.backdrop-shade {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(8, 9, 14, 0.62), rgba(8, 9, 14, 0) 52%);
+}
+
+/* Turned down behind a screen of text; see QUIET in Backdrop.tsx. Opacity
+   only, so going to Settings and back is a fade the compositor does alone. */
+.backdrop-quiet {
+  position: absolute;
+  inset: 0;
+  background: #080a12;
+  opacity: 0;
+  transition: opacity var(--t-slow) var(--ease);
+}
+
+.backdrop[data-quiet='more'] > .backdrop-quiet {
+  opacity: 0.5;
+}
+
+.backdrop[data-quiet='most'] > .backdrop-quiet {
+  opacity: 0.7;
+}
+
+/* A title's own picture, over the landscape while its page is open; see
+   StageArt in Backdrop.tsx. Faded, never slid: opacity is all that moves. */
+.stage-art {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  transition: opacity var(--t-slow) var(--ease);
+}
+
+.stage-art[data-on] {
+  opacity: 1;
+}
+
+.stage-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Somebody else's picture, of anything: it gets a heavier shade than the
+   landscape, which was drawn to have type on it. */
+.stage-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(8, 9, 14, 0.9), rgba(8, 9, 14, 0.42) 60%, rgba(8, 9, 14, 0.3));
+}
+
+html[data-look='ambient'] .shell {
+  position: relative;
+  z-index: 1;
+  background: transparent;
+}
+
+/* ── The dock ─────────────────────────────────────────────────────────────
+   The same <nav>, in the same grid track, drawn as a pill of icons. Keeping
+   the track means the page beside it is exactly as wide as it was, so a
+   layout arranged in the editor lands where it was put. */
+html[data-look='ambient'] .shell-nav {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+html[data-look='ambient'] .nav {
+  width: auto;
+  height: auto;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  padding: 0.375rem;
+  gap: 0.25rem;
+}
+
+/* A short screen with every page on it: the dock scrolls rather than losing
+   the last of them off the bottom. */
+html[data-look='ambient'] .nav[data-pos='left'] {
+  margin-left: 0.5rem;
+  max-height: calc(100% - 1.5rem);
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+html[data-look='ambient'] .nav[data-pos='left']::-webkit-scrollbar {
+  display: none;
+}
+
+/* Along the bottom, on a phone above all: the keys give up width before the
+   dock runs off the side of the screen. */
+html[data-look='ambient'] .nav[data-pos='bottom'] {
+  align-items: center;
+  justify-content: center;
+  max-width: calc(100% - 1rem);
+  padding: 0.375rem;
+}
+
+html[data-look='ambient'] .nav[data-pos] .nav-item {
+  flex: 0 0 auto;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  max-width: none;
+  border-radius: 1.25rem;
+  color: var(--text-dim);
+}
+
+html[data-look='ambient'] .nav[data-pos='bottom'] .nav-item {
+  flex: 0 1 var(--touch-min);
+  min-width: 0;
+}
+
+html[data-look='ambient'] .nav-item.is-active {
+  background: var(--on);
+  color: var(--on-text);
+}
+
+/* The icon is the label. The name stays on the control for a screen reader. */
+html[data-look='ambient'] .nav-item-label,
+html[data-look='ambient'] .nav-item-marker {
+  display: none;
+}
+
+html[data-look='ambient'] .nav[data-pos] .nav-assist {
+  width: var(--touch-min);
+  height: var(--touch-min);
+  margin-top: 0.25rem;
+  background: var(--surface-3);
+}
+
+html[data-look='ambient'] .nav[data-pos='bottom'] .nav-assist {
+  margin-top: 0;
+  margin-left: 0.25rem;
+}
+
+/* The connection dot sits right under the last key, not pushed to the far
+   end of a rail the dock no longer is. */
+html[data-look='ambient'] .nav[data-pos='left'] .nav-status,
+html[data-look='ambient'] .nav[data-pos='left'] .nav-assist + .nav-status {
+  margin-top: 0;
+  width: var(--touch-min);
+  height: 1.25rem;
+}
+
+html[data-look='ambient'] .nav[data-pos='bottom'] .nav-status {
+  width: 1.25rem;
+  height: var(--touch-min);
+}
+
+/* ── Titles ───────────────────────────────────────────────────────────────
+   Light, and larger than Classic's but not a poster: set against a picture,
+   a thin weight reads as part of it where a heavy one reads as a label stuck
+   on top. A device tile's heading is the title of the page it fills, and a
+   Plex title's page (below) is set the same, so every screen is named in one
+   voice. */
+html[data-look='ambient'] .screen-title,
+html[data-look='ambient'] .devtile-name,
+html[data-look='ambient'] .plex-page-title {
+  font-size: 3rem;
+  font-weight: 300;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+html[data-look='ambient'] .section-title,
+html[data-look='ambient'] .group-section,
+html[data-look='ambient'] .screen-sub {
+  color: var(--text-dim);
+}
+
+/* ── Gravity ──────────────────────────────────────────────────────────────
+   Content sinks. A screen with a few keys on it sits low, on the dark of the
+   hills where white type is at its most legible, and leaves the sky open
+   above; a screen with a long list still fills the height and scrolls,
+   because a body only ever shrinks to its content, never past the room it
+   has.
+
+   Only the flow. A layout arranged in the editor is a picture of the whole
+   page and keeps every box where it was put. */
+html[data-look='ambient'] .screen {
+  justify-content: flex-end;
+}
+
+html[data-look='ambient'] .arrange:not([data-free]),
+html[data-look='ambient'] .arrange:not([data-free]) > .screen-body,
+html[data-look='ambient'] .screen > .screen-body {
+  flex: 0 1 auto;
+}
+
+/* The head of a page whose only item names itself: nothing but the lock. */
+html[data-look='ambient'] .screen-head.is-bare {
+  padding: 0;
+}
+
+/* Out of the flow, in the corner it has always been in: it must not ride
+   down the screen with the content it locks. Not on a phone, where that
+   corner is where the page strip wraps to. */
+@media (min-width: 34.0625rem) {
+  html[data-look='ambient'] .screen-lock {
+    position: absolute;
+    top: var(--s-5);
+    right: var(--s-6);
+    z-index: 2;
+  }
+}
+
+/* ── On ───────────────────────────────────────────────────────────────────
+   A thing that is on is a white key with dark type: the one unmistakable
+   state on a screen where everything else is dark glass. */
+html[data-look='ambient'] .tile[aria-pressed='true'] {
+  background: var(--on);
+  border-color: transparent;
+  color: var(--on-text);
+}
+
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-name {
+  color: var(--on-text);
+}
+
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-value,
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-more {
+  color: var(--on-text-dim);
+}
+
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-icon[data-active] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+/* ── Home ─────────────────────────────────────────────────────────────────
+   See the Ambient flow in screens/Home.tsx. */
+.amb-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-6);
+  padding: var(--s-6);
+}
+
+html[data-look='ambient'] .arrange:not([data-free]) > .amb-stage {
+  flex: 1 1 auto;
+}
+
+.amb-lead {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+.amb-side {
+  flex: 0 0 auto;
+  width: min(32rem, 48%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.amb-lead .home-hero {
+  padding: 0;
+  align-items: flex-end;
+  justify-content: flex-start;
+  gap: var(--s-6);
+}
+
+.amb-lead .home-time {
+  font-size: 6.5rem;
+  font-weight: 200;
+  line-height: 0.9;
+}
+
+.amb-lead .home-meridiem {
+  font-size: 1.75rem;
+  font-weight: 300;
+}
+
+.amb-lead .home-date {
+  margin-top: var(--s-4);
+  font-size: 1.375rem;
+  font-weight: 400;
+  color: var(--text);
+}
+
+/* The status strip as a line of text, not a row of cards: it is read, never
+   pressed, and beside a clock this size cards would be shouting. */
+.amb-lead .status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-5);
+  margin: 0;
+}
+
+.amb-lead .status-item {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.amb-lead .status-label {
+  display: block;
+  font-size: 0.9375rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.amb-lead .status-value {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+/* The column: the side card as one row, then the keys, two across. */
+.amb-side .section-head,
+.amb-side .side-head {
+  display: none;
+}
+
+.amb-side .side-card {
+  flex: 0 0 auto;
+}
+
+.amb-side .np-body {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-3);
+  border-color: var(--border);
+}
+
+.amb-side .np-art {
+  flex: 0 0 auto;
+  width: 3.5rem;
+  height: 3.5rem;
+}
+
+.amb-side .np-meta {
+  flex: 1 1 auto;
+}
+
+.amb-side .np-transport {
+  gap: 0;
+}
+
+.amb-side .photo-peek {
+  aspect-ratio: 16 / 10;
+}
+
+/* Half a column wide: a name gets two lines before it gets an ellipsis. */
+.amb-side .tile-name {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  line-height: 1.2;
+}
+
+.amb-side .tile-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-3);
+  padding: 0;
+  margin: 0;
+}
+
+/* ── Overlays ─────────────────────────────────────────────────────────────
+   Anything that sits OVER a screen is solid. Glass over glass over a picture
+   is three things showing through each other, and a sheet is where somebody
+   is reading a list. */
+html[data-look='ambient'] .sheet,
+html[data-look='ambient'] .joinprompt-card,
+html[data-look='ambient'] .key-picker,
+html[data-look='ambient'] .layout-bar,
+html[data-look='ambient'] .toast {
+  background: #171a26;
+}
+
+/* ── Plex ─────────────────────────────────────────────────────────────────
+   Each shelf is a tray of glass: a caption under a poster is two lines of
+   small type, and cannot be left to cross the sky on its own. */
+html[data-look='ambient'] .plex-section {
+  margin-bottom: var(--s-3);
+  padding: 0 var(--s-4) var(--s-3);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+html[data-look='ambient'] .plex-section.is-shelf {
+  padding-bottom: var(--s-1);
+}
+
+html[data-look='ambient'] .plex-section .browse-row {
+  background: var(--surface-2);
+}
+
+html[data-look='ambient'] .plex-body > .plex-grid {
+  padding: var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+}
+
+html[data-look='ambient'] .plex-poster {
+  box-shadow: none;
+}
+
+html[data-look='ambient'] .plex-card-sub {
+  color: var(--text-dim);
+}
+
+html[data-look='ambient'] .plex-title {
+  font-weight: 400;
+  color: var(--text-dim);
+}
+
+html[data-look='ambient'] .plex-page-facts {
+  color: var(--text);
+}
+
+html[data-look='ambient'] .plex-page-side {
+  border-color: var(--border);
+}
+
+html[data-look='ambient'] .plex-page-poster {
+  border: 1px solid var(--border);
+}
+
+/* ── A phone ──────────────────────────────────────────────────────────────
+   Last, so it is the one that wins. */
+@media (max-width: 34rem) {
+  html[data-look='ambient'] .screen-title,
+  html[data-look='ambient'] .devtile-name,
+  html[data-look='ambient'] .plex-page-title {
+    font-size: 2rem;
+  }
+}

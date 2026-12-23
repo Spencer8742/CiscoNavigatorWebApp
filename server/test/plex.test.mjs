@@ -89,7 +89,8 @@ before(async () => {
       case '/library/onDeck':
         return json(res, { MediaContainer: { Metadata: [
           { ratingKey: '50', type: 'episode', title: 'Pilot', grandparentTitle: 'Some Show', parentIndex: 1, index: 1,
-            duration: 1_800_000, viewOffset: 600_000, grandparentThumb: '/library/metadata/40/thumb/1' },
+            duration: 1_800_000, viewOffset: 600_000, grandparentThumb: '/library/metadata/40/thumb/1',
+            grandparentArt: '/library/metadata/40/art/1', summary: `  It begins.\n\n${'A long evening follows. '.repeat(40)}` },
         ] } });
       case '/library/recentlyAdded':
         // Only music was added lately, and music is not offered.
@@ -219,12 +220,28 @@ describe('browsing', () => {
     assert.ok(!JSON.stringify(result).includes(TOKEN), 'the Plex token must never reach the panel');
   });
 
+  test('a title carries the wide art and a paragraph for the page it opens into', async () => {
+    const result = await client().handle({ kind: 'home' });
+    const deck = result.sections[0].items[0];
+    // An episode has no art of its own; it opens onto its show's.
+    assert.match(deck.backdrop, /^\/img\/art\?k=[0-9a-f]{16}$/);
+    assert.notEqual(deck.backdrop, deck.art);
+    // One paragraph: whitespace collapsed, cut at a word, and marked as cut.
+    assert.ok(deck.summary.startsWith('It begins. A long evening follows.'));
+    assert.ok(deck.summary.length <= 361, `summary is ${deck.summary.length} characters`);
+    assert.match(deck.summary, /\w…$/);
+    // A library is a list, not a title.
+    assert.equal(result.sections[1].items[0].backdrop, null);
+    assert.equal(result.sections[1].items[0].summary, null);
+  });
+
   test('a library pages, and says there is more', async () => {
     const result = await client().handle({ kind: 'open', id: '1', library: true });
     assert.equal(result.kind, 'list');
     assert.equal(result.more, true);
     assert.deepEqual(result.items[0], {
       id: '10', kind: 'movie', title: 'A Film', subtitle: '1999 · 90 min', art: result.items[0].art,
+      backdrop: null, summary: null,
       browsable: false, playable: true, duration: 5400, resume: null, watched: true,
     });
   });

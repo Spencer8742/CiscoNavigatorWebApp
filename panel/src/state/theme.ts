@@ -8,7 +8,9 @@ import { resolveTheme } from '~/lib/theme.ts';
  * The theme on screen, re-decided each minute by the shared clock so `auto`
  * flips at the hour boundary without a timer of its own.
  */
-export const theme = computed(() => resolveTheme(prefs.value.theme, now.value, ui.value.timezone));
+export const theme = computed(() =>
+  resolveTheme(prefs.value.theme, now.value, ui.value.timezone, prefs.value.look),
+);
 
 /**
  * Keep `<html data-theme>` and the browser chrome in step with `theme`.
@@ -22,6 +24,9 @@ export function startTheme(): void {
     const t = theme.value;
     const root = document.documentElement;
     root.dataset.theme = t;
+    // The look is an attribute beside the theme for the same reason: one
+    // stylesheet (styles/ambient.css) re-skins every component from it.
+    root.dataset.look = prefs.value.look;
     root.style.colorScheme = t;
     document
       .querySelector('meta[name="theme-color"]')

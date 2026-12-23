@@ -49,6 +49,8 @@ export function Settings() {
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  const ambient = prefs.value.look === 'ambient';
+
   /*
    * Re-read rather than sampled once. A panel runs for weeks and the failure
    * this guards against is a slow climb, which a single reading on mount
@@ -90,20 +92,50 @@ export function Settings() {
         </div>
         <div class="rows">
           <div class="rows-row">
-            <span class="rows-key">Theme</span>
-            <div class="segmented" role="group" aria-label="Theme">
-              <ThemeItem value="auto" label="Auto" />
-              <ThemeItem value="light" label="Light" />
-              <ThemeItem value="dark" label="Dark" />
+            <span class="rows-key">Look</span>
+            <div class="segmented" role="group" aria-label="Look">
+              <LookItem value="ambient" label="Ambient" />
+              <LookItem value="classic" label="Classic" />
             </div>
           </div>
+          {ambient ? (
+            <div class="rows-row">
+              <span class="rows-key">Position</span>
+              <div class="segmented" role="group" aria-label="Position in the row">
+                <SlotItem value="solo" label="On its own" />
+                <SlotItem value="1" label="1" />
+                <SlotItem value="2" label="2" />
+                <SlotItem value="3" label="3" />
+                <SlotItem value="4" label="4" />
+              </div>
+            </div>
+          ) : (
+            <div class="rows-row">
+              <span class="rows-key">Theme</span>
+              <div class="segmented" role="group" aria-label="Theme">
+                <ThemeItem value="auto" label="Auto" />
+                <ThemeItem value="light" label="Light" />
+                <ThemeItem value="dark" label="Dark" />
+              </div>
+            </div>
+          )}
         </div>
-        <p class="settings-note">
-          <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
-          {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock
-          — it is showing <strong>{theme.value}</strong> now. The screensaver stays
-          dark either way.
-        </p>
+        {ambient ? (
+          <p class="settings-note">
+            <strong>Ambient</strong> puts one landscape behind every screen, four panels wide.
+            Panels standing in a row each show their own part of it: set{' '}
+            <strong>Position</strong> to where this panel stands, counting from the left, and
+            the view runs on from one to the next whatever page each is showing. A panel{' '}
+            <strong>on its own</strong> gets the sunset. Ambient is dark at every hour.
+          </p>
+        ) : (
+          <p class="settings-note">
+            <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
+            {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock
+            — it is showing <strong>{theme.value}</strong> now. The screensaver stays
+            dark either way.
+          </p>
+        )}
 
         {!dev.isRoomNavigator ? (
           <>
@@ -565,6 +597,35 @@ function SegItem({ value, label }: { value: PanelPrefs['homeSide']; label: strin
 }
 
 /** One option in the theme picker. Same shape as the two pickers either side. */
+function LookItem({ value, label }: { value: PanelPrefs['look']; label: string }) {
+  const active = prefs.value.look === value;
+  return (
+    <Pressable
+      class={active ? 'seg-item is-active' : 'seg-item'}
+      onPress={() => setPref('look', value)}
+      ariaPressed={active}
+      ariaLabel={`Look: ${label}`}
+    >
+      {label}
+    </Pressable>
+  );
+}
+
+/** Where this panel stands in a row of four, for the Ambient landscape. */
+function SlotItem({ value, label }: { value: PanelPrefs['backdropSlot']; label: string }) {
+  const active = prefs.value.backdropSlot === value;
+  return (
+    <Pressable
+      class={active ? 'seg-item is-active' : 'seg-item'}
+      onPress={() => setPref('backdropSlot', value)}
+      ariaPressed={active}
+      ariaLabel={value === 'solo' ? 'Position: on its own' : `Position: ${label} of 4`}
+    >
+      {label}
+    </Pressable>
+  );
+}
+
 function ThemeItem({ value, label }: { value: PanelPrefs['theme']; label: string }) {
   const active = prefs.value.theme === value;
   return (
