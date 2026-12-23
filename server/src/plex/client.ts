@@ -121,6 +121,12 @@ const PLAYABLE = new Set<PlexKind>(['movie', 'episode', 'clip', 'track', 'season
 const BROWSABLE = new Set<PlexKind>(['library', 'show', 'season', 'artist', 'album', 'folder']);
 const AUDIO = new Set<PlexKind>(['artist', 'album', 'track']);
 
+/** What each shape of artwork is resized to, by Plex, before it is fetched. */
+const ART_SIZE = { poster: [320, 480], square: [240, 240], wide: [960, 540] } as const;
+
+/** A summary is a paragraph on the panel; Plex's can be a page. */
+const SUMMARY_MAX = 360;
+
 export interface PlexEnv {
   url: string;
   token: string;
@@ -176,6 +182,12 @@ interface PlexMetadata {
   thumb?: string;
   parentThumb?: string;
   grandparentThumb?: string;
+  /** The wide picture behind a title; an episode or season carries its show's. */
+  art?: string;
+  parentArt?: string;
+  grandparentArt?: string;
+  summary?: string;
+  parentSummary?: string;
   duration?: number;
   viewOffset?: number;
   viewCount?: number;
@@ -322,6 +334,8 @@ export class PlexClient {
       title: dir.title ?? label,
       subtitle: label,
       art: this.#art(dir.composite ?? dir.thumb),
+      backdrop: null,
+      summary: null,
       browsable: true,
       playable: false,
       duration: null,
@@ -354,6 +368,10 @@ export class PlexClient {
         kind === 'episode' ? (meta.grandparentThumb ?? meta.thumb) : (meta.thumb ?? meta.parentThumb),
         AUDIO.has(kind) ? 'square' : 'poster',
       ),
+      // Music has no page of its own to open into, so no picture is fetched
+      // for one.
+      backdrop: AUDIO.has(kind) ? null : this.#art(meta.art ?? meta.grandparentArt ?? meta.parentArt, 'wide'),
+      summary: summaryOf(meta),
       browsable: BROWSABLE.has(kind),
       playable: PLAYABLE.has(kind),
       duration: single && typeof meta.duration === 'number' ? Math.round(meta.duration / 1000) : null,
@@ -367,12 +385,19 @@ export class PlexClient {
    *
    * Films, shows and episodes come back at poster proportions (2:3) and large
    * enough to fill a poster card; music and libraries stay square.
+   *
+   * `wide` is the picture behind a title's own page. It fills the screen, but
+   * under a scrim and behind everything on it, so it is asked for at half the
+   * panel's width: a quarter of the bitmap a full-size one would cost a web
+   * view that is killed when it runs out of memory (docs/ROOMOS.md §2), and
+   * the softness of the upscale is what a backdrop should have anyway.
    */
-  #art(path: string | undefined, shape: 'poster' | 'square' = 'square'): string | null {
+  #art(path: string | undefined, shape: 'poster' | 'square' | 'wide' = 'square'): string | null {
     if (typeof path !== 'string' || !path.startsWith('/')) return null;
+    const [width, height] = ART_SIZE[shape];
     const url = new URL('/photo/:/transcode', this.#env.url);
-    url.searchParams.set('width', shape === 'poster' ? '320' : '240');
-    url.searchParams.set('height', shape === 'poster' ? '480' : '240');
+    url.searchParams.set('width', String(width));
+    url.searchParams.set('height', String(height));
     url.searchParams.set('minSize', '1');
     url.searchParams.set('upscale', '1');
     url.searchParams.set('url', path);
@@ -1028,6 +1053,24 @@ function kindOf(type: string | undefined): PlexKind {
     default:
       return 'folder';
   }
+}
+
+/**
+ * What a title is about, as one paragraph of plain text.
+ *
+ * A season rarely has a summary of its own and falls back to its show's. Cut
+ * at a word, because it is sent with every item in a listing and only ever
+ * drawn a few lines tall.
+ */
+function summaryOf(meta: PlexMetadata): string | null {
+  const raw = typeof meta.summary === 'string' && meta.summary.trim() ? meta.summary : meta.parentSummary;
+  if (typeof raw !== 'string') return null;
+  const text = raw.replace(/\s+/g, ' ').trim();
+  if (!text) return null;
+  if (text.length <= SUMMARY_MAX) return text;
+  const cut = text.slice(0, SUMMARY_MAX);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > SUMMARY_MAX * 0.6 ? cut.slice(0, space) : cut).replace(/[\s,;:.!?-]+$/, '')}…`;
 }
 
 function subtitleOf(kind: PlexKind, meta: PlexMetadata): string | null {

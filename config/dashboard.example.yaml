@@ -50,6 +50,10 @@ ui:
   motion: 1
 
   # Accent colour. Plain hex only — Chromium 102 has no oklch()/color-mix().
+  #
+  # The Ambient look (Settings → Appearance) has an amber accent of its own
+  # that suits its landscape, and uses it while this is left at the stock
+  # blue below. Set any other colour here and both looks use yours.
   accent: "#5B9DFF"
 
 

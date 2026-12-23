@@ -3619,6 +3619,227 @@ html[data-theme='light'] .joinprompt {
 }
 .play-option .plex-spinner { width: 1.3rem; height: 1.3rem; flex: 0 0 auto; }
 
+/* ── A title's own page ───────────────────────────────────────────────────
+   components/PlexBrowser.tsx `TitlePage`. The title low on the left, a column
+   of things to press on the right: the shape of the Ambient Home screen, so
+   in that look it reads as the same panel looking at something else. */
+
+/* Under an open page. Kept in the document, so the list is exactly where it
+   was left, but not drawn and not pressable. */
+.is-covered {
+  visibility: hidden;
+}
+
+.plex-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-6);
+  padding: var(--s-6);
+  min-height: 0;
+}
+
+/* The art, in the Classic look: a band across the top of the page that fades
+   into the background colour before it reaches the words, so the words are
+   on the theme's own colour, light or dark, whatever the picture is. */
+.plex-page-art {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  animation: plex-page-in var(--t-slow) var(--ease) both;
+}
+
+.plex-page-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0.7;
+}
+
+.plex-page-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, var(--bg) 46%, transparent);
+}
+
+.plex-page-back {
+  position: absolute;
+  top: var(--s-5);
+  left: var(--s-6);
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+}
+
+.plex-page-lead {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-4);
+}
+
+/* The poster is what was pressed, grown. Laid out at its final size and moved
+   back to the card with a transform; see TitlePage. */
+.plex-page-poster {
+  position: relative;
+  flex: 0 1 auto;
+  width: 11.5rem;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-3);
+  transform-origin: center center;
+  transition: transform calc(var(--t-slow) * 1.25) var(--ease);
+  will-change: transform;
+}
+
+.plex-page-poster.is-square {
+  aspect-ratio: 1 / 1;
+}
+
+.plex-page-poster .browse-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+/* Everything that is not the poster arrives a beat after it. */
+.plex-page-words,
+.plex-page-side,
+.plex-page-back {
+  animation: plex-page-in var(--t-slow) var(--ease) both;
+}
+
+@keyframes plex-page-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.plex-page-words {
+  min-width: 0;
+}
+
+.plex-page-title {
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 620;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.plex-page-facts {
+  margin: var(--s-2) 0 0;
+  font-size: 1.0625rem;
+  color: var(--text-dim);
+}
+
+.plex-page-summary {
+  margin: var(--s-3) 0 0;
+  max-width: 38rem;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+
+.plex-page-action {
+  display: flex;
+  margin-top: var(--s-4);
+}
+
+.plex-page-side {
+  position: relative;
+  flex: 0 0 auto;
+  width: min(30rem, 46%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  overflow: hidden;
+}
+
+.plex-page-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--s-4);
+}
+
+.plex-page-list > .sheet-section-label:first-child {
+  margin-top: 0;
+}
+
+.plex-page-list > :last-child {
+  margin-bottom: 0;
+}
+
+/* Three across in the column, whatever its width. */
+.plex-page-list .plex-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding-bottom: 0;
+}
+
+.plex-page-list .browse-row {
+  background: var(--surface-2);
+}
+
+.plex-page-side .browse-pager {
+  padding: var(--s-3) var(--s-4);
+}
+
+@media (max-width: 700px) {
+  /* A phone: one column, and the page scrolls as a whole. */
+  .plex-page {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s-4);
+    padding: var(--s-4);
+    overflow-y: auto;
+  }
+  .plex-page-lead {
+    flex: 0 0 auto;
+    max-height: none;
+    padding-top: calc(var(--touch-min) + var(--s-3));
+  }
+  .plex-page-poster { width: 8rem; }
+  .plex-page-title { font-size: 1.75rem; }
+  .plex-page-side {
+    flex: 0 0 auto;
+    width: auto;
+    max-height: none;
+  }
+  .plex-page-back {
+    top: var(--s-4);
+    left: var(--s-4);
+  }
+}
+
 @media (max-width: 700px) {
   .plex-card, .plex-card.is-poster { flex-basis: 7rem; }
   .plex-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }

@@ -15,6 +15,12 @@ import { getToken } from '~/net/auth.ts';
  * sixty covers, and decoding sixty images at once on this hardware is a
  * visible stall on a screen the user is trying to scroll.
  */
+/** An already-proxied art path, as a URL this panel may fetch. */
+export function artUrl(src: string): string {
+  const token = getToken();
+  return `${src}${token ? `&t=${encodeURIComponent(token)}` : ''}`;
+}
+
 export function Artwork({
   src,
   icon = 'media',
@@ -31,7 +37,6 @@ export function Artwork({
   iconSize?: string;
 }) {
   const [failed, setFailed] = useState(false);
-  const token = getToken();
 
   // A new cover deserves a fresh attempt; without this a single failure
   // would poison the slot for every track that scrolls through it.
@@ -48,7 +53,7 @@ export function Artwork({
   return (
     <div class={`browse-cover ${cls}`}>
       <img
-        src={`${src}${token ? `&t=${encodeURIComponent(token)}` : ''}`}
+        src={artUrl(src)}
         alt={alt}
         loading="lazy"
         decoding="async"

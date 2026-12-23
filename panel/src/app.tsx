@@ -1,4 +1,5 @@
-import { Nav } from '~/components/Nav.tsx';
+import { ControlDock, Nav, pagesDocked } from '~/components/Nav.tsx';
+import { Backdrop } from '~/components/Backdrop.tsx';
 import { RevealCorner } from '~/components/RevealCorner.tsx';
 import { Toast } from '~/components/Toast.tsx';
 import { ErrorBoundary } from '~/components/ErrorBoundary.tsx';
@@ -101,6 +102,9 @@ export function App() {
    */
   const mayScreensave = !CAST || (CAST_DASHBOARD && castConfig.value.screensaver);
   const showScreensaver = screensaverActive.value && ready.value && mayScreensave;
+  /* A panel kept on Controls has no navigation to draw, so in the Ambient
+     look the dock carries that screen's pages instead; see `pagesDocked`. */
+  const docked = pagesDocked.value && !kiosk.value;
 
   return (
     <ErrorBoundary>
@@ -114,6 +118,12 @@ export function App() {
       */}
       {showScreensaver ? <Screensaver /> : null}
 
+      {/* The Ambient landscape, behind the shell rather than inside it: it
+          belongs to the panel, not to a screen, so it does not move or
+          redraw when the screen in front of it changes. Not mounted under
+          the screensaver, which covers it entirely. */}
+      {prefs.value.look === 'ambient' && !showScreensaver ? <Backdrop /> : null}
+
       <div
         class="shell"
         data-nav={narrow.value ? 'bottom' : ui.value.navPosition}
@@ -124,11 +134,15 @@ export function App() {
         /* Same collapse, different reason: nowhere else to go. Kept apart
            from `data-kiosk` because that also makes a device tile take the
            screen, which is not what "one visible page" should mean. */
-        data-nonav={navHidden.value ? '' : undefined}
+        data-nonav={navHidden.value && !docked ? '' : undefined}
         data-cast={CAST_DASHBOARD ? '' : undefined}
         data-hidden={showScreensaver ? '' : undefined}
       >
-        {kiosk.value || navHidden.value ? null : (
+        {kiosk.value ? null : docked ? (
+          <div class="shell-nav">
+            <ControlDock />
+          </div>
+        ) : navHidden.value ? null : (
           <div class="shell-nav">
             <Nav />
           </div>

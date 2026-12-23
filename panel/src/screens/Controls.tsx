@@ -4,8 +4,9 @@ import { config, controlPages, controlsConfig } from '~/config/index.ts';
 import { Empty } from '~/components/Empty.tsx';
 import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { pagesDocked } from '~/components/Nav.tsx';
 import { Slider } from '~/components/Slider.tsx';
-import { controlPage, kiosk, markActivity, openEntity, openSources, prefs } from '~/state/ui.ts';
+import { controlPage, kiosk, markActivity, narrow, openEntity, openSources, prefs } from '~/state/ui.ts';
 import { entity, peekEntity } from '~/state/entities.ts';
 import {
   displayStateOf,
@@ -96,12 +97,28 @@ export function Controls() {
   // Keys added to this page in the layout editor. Drawn in the flow too, so
   // a phone, which ignores the arrangement, still has them.
   const added = prefs.value.pageButtons[layoutKey] ?? [];
+  const ambient = prefs.value.look === 'ambient';
+  // Not on a phone, where the tile's heading is a line among many and the
+  // lock needs the head to sit in.
+  const lone =
+    !narrow.value && active.items.length === 1 && added.length === 0 && active.items[0]!.type === 'device';
 
   return (
     <div class="screen screen-enter">
-      <div class="screen-head">
-        <h1 class="screen-title">Controls</h1>
-        <span class="screen-sub truncate">{active.name}</span>
+      <div class={ambient && lone ? 'screen-head is-bare' : 'screen-head'}>
+        {/* In the Ambient look the page IS the title. "Controls" names the
+            destination, which the dock already shows; the page is what the
+            person looking at the screen wants named. A page that is one
+            device tile is named by the tile, in the same type, so a second
+            "Desk Pro" above it would only be an echo. */}
+        {ambient ? (
+          lone ? null : <h1 class="screen-title truncate">{active.name}</h1>
+        ) : (
+          <>
+            <h1 class="screen-title">Controls</h1>
+            <span class="screen-sub truncate">{active.name}</span>
+          </>
+        )}
         <FullScreenLock />
       </div>
 
@@ -112,7 +129,9 @@ export function Controls() {
           The kiosk lock hides it too. "Locked to this page" has to mean this
           page: hiding the nav bar but leaving the strip would still let
           anyone wander off to Lights, which is most of what the lock is for. */}
-      {pages.length > 1 && !kiosk.value ? <PageTabs pages={pages} active={active.id} /> : null}
+      {pages.length > 1 && !kiosk.value && !pagesDocked.value ? (
+        <PageTabs pages={pages} active={active.id} />
+      ) : null}
 
       <Arrange
         layoutKey={layoutKey}

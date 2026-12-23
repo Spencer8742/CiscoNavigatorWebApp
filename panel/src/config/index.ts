@@ -104,6 +104,9 @@ function applyTheme(cfg: DashboardConfig): void {
   const rgb = hexToRgb(accent);
 
   root.style.setProperty('--accent', accent);
+  // The Ambient look has an accent of its own that belongs to its picture,
+  // and uses it unless dashboard.yaml asked for a colour: see ambient.css.
+  root.dataset.accent = accent.toUpperCase() === '#5B9DFF' ? 'stock' : 'custom';
   if (rgb) {
     // Chromium 102 has no color-mix(), so the soft/dim variants are derived
     // here in JS instead of in CSS. See docs/ROOMOS.md §1.
