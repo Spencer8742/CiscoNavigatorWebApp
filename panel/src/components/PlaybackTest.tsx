@@ -1,14 +1,26 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { Fragment } from 'preact';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { Pressable } from '~/components/Pressable.tsx';
-import { playbackSupport, runPlaybackTest, type PlaybackReport } from '~/media/playback-test.ts';
+import { claimed, hardwareDecoding, how, smoothness, soundOutput, soundTrack, verdict } from '~/media/playback-report.ts';
+import {
+  FORMATS,
+  playbackDevice,
+  playbackSupport,
+  runPlaybackTest,
+  type FormatReport,
+  type PlaybackDevice,
+  type PlaybackProgress,
+} from '~/media/playback-test.ts';
 import { markActivity } from '~/state/ui.ts';
 
 /**
  * Settings → Video playback: can this panel show a film, and can it be heard?
  *
  * The reasoning, and what the test can and cannot tell, is in
- * `~/media/playback-test.ts`. This is the readout: three rows the engine
- * answers at once, and three more after the clip has played.
+ * `~/media/playback-test.ts`. This is the readout: a row per format that the
+ * engine answers at once and the test then overwrites with what happened
+ * each way it was played, and a row under it for how the format fared at a
+ * film's bit rate.
  *
  * The `<video>` is always mounted and hidden rather than rendered on demand.
  * `play()` has to be issued inside the press for a browser with an autoplay
@@ -18,18 +30,54 @@ import { markActivity } from '~/state/ui.ts';
  */
 export function PlaybackTest() {
   const video = useRef<HTMLVideoElement>(null);
+  const actions = useRef<HTMLDivElement>(null);
   const run = useRef<AbortController | null>(null);
-  const [running, setRunning] = useState(false);
-  const [report, setReport] = useState<PlaybackReport | null>(null);
+  /** Whether the screen still follows the picture, or the reader has moved it. */
+  const follow = useRef(false);
+  const [now, setNow] = useState<PlaybackProgress | null>(null);
+  const [reports, setReports] = useState<readonly FormatReport[] | null>(null);
+  const [device, setDevice] = useState<PlaybackDevice | null>(null);
   const support = useMemo(playbackSupport, []);
+  const running = now !== null;
 
-  // Leaving Settings mid-clip stops it and frees the decoder.
-  useEffect(() => () => run.current?.abort(), []);
-
-  // The picture opens above the button that was pressed, which at the foot of
-  // the screen is partly off it. Jumped to, not scrolled: nothing to animate.
   useEffect(() => {
-    if (running) video.current?.scrollIntoView({ block: 'nearest' });
+    let gone = false;
+    void playbackDevice().then((next) => {
+      if (!gone) setDevice(next);
+    });
+    return () => {
+      gone = true;
+      // Leaving Settings mid-clip stops it and frees the decoder.
+      run.current?.abort();
+    };
+  }, []);
+
+  // The picture opens above the button that was pressed, and every format
+  // that finishes adds rows above both, which would push them off the foot of
+  // the screen. So each step brings the button back into view and then the
+  // picture, which on a screen too short for the two is the one to see whole.
+  // Before the frame is painted, so the picture is never shown out of place,
+  // and jumped to, not scrolled: nothing to animate.
+  useLayoutEffect(() => {
+    if (!now || !follow.current) return;
+    actions.current?.scrollIntoView({ block: 'nearest' });
+    video.current?.scrollIntoView({ block: 'nearest' });
+  }, [now]);
+
+  // A reader who moves the list during a run has taken charge of it: to read
+  // the rows above, say. It is not pulled back from under their finger.
+  useEffect(() => {
+    if (!running) return;
+    const list = actions.current?.closest('.scroll') ?? document;
+    const release = (): void => {
+      follow.current = false;
+    };
+    list.addEventListener('pointerdown', release);
+    list.addEventListener('wheel', release, { passive: true });
+    return () => {
+      list.removeEventListener('pointerdown', release);
+      list.removeEventListener('wheel', release);
+    };
   }, [running]);
 
   const start = (): void => {
@@ -38,17 +86,27 @@ export function PlaybackTest() {
     markActivity();
     const controller = new AbortController();
     run.current = controller;
-    setRunning(true);
-    setReport(null);
-    void runPlaybackTest(el, controller.signal, support).then((next) => {
+    follow.current = true;
+    setReports(null);
+    const progress = (next: PlaybackProgress): void => {
+      if (controller.signal.aborted) return;
+      // A minute of clips is longer than some walls wait before their
+      // screensaver, and someone is standing here watching.
+      markActivity();
+      setNow(next);
+      setReports(next.done);
+    };
+    void runPlaybackTest(el, controller.signal, support, progress).then((done) => {
       if (controller.signal.aborted) return;
       run.current = null;
-      setRunning(false);
-      setReport(next);
+      setNow(null);
+      setReports(done);
     });
   };
 
-  const result = report?.result ?? null;
+  const heard = reports ? soundTrack(reports) : null;
+  const output = device ? soundOutput(device) : null;
+  const hardware = device ? hardwareDecoding(device, support.formats) : null;
 
   return (
     <>
@@ -56,76 +114,63 @@ export function PlaybackTest() {
         <h2 class="section-title">Video playback</h2>
       </div>
       <div class="rows">
-        <Row k="H.264 with AAC" v={support.file ? 'supported' : 'not supported'} tone={support.file ? 'ok' : 'danger'} />
-        <Row k="As a stream" v={support.stream ? 'supported' : 'not supported'} tone={support.stream ? 'ok' : 'warn'} />
+        {FORMATS.map((format) => {
+          const report = reports?.find((r) => r.format.id === format.id);
+          const current = now?.format.id === format.id ? now : null;
+          const claim = claimed(support.formats[format.id]);
+          const result = report ? verdict(report) : null;
+          const film = report?.film ? smoothness(report.film) : null;
+          return (
+            <Fragment key={format.id}>
+              {result ? (
+                <Row k={format.label} v={result.text} tone={result.tone} />
+              ) : current ? (
+                <Row k={format.label} v={`playing ${how(current)}…`} />
+              ) : (
+                <Row k={format.label} v={claim.text} tone={claim.tone} />
+              )}
+              {result?.notes.map((note) => (
+                <div key={note} class="rows-row settings-ua">
+                  {note}
+                </div>
+              ))}
+              {film ? <Row k={`${format.name} at film rate`} v={film.text} tone={film.tone} /> : null}
+              {report?.film && !report.film.completed && report.film.detail ? (
+                <div class="rows-row settings-ua">{report.film.detail}</div>
+              ) : null}
+            </Fragment>
+          );
+        })}
+        {heard ? <Row k="Sound track" v={heard.text} tone={heard.tone} /> : null}
+        {output ? <Row k="Sound output" v={output.text} tone={output.tone} /> : null}
+        {hardware !== null ? <Row k="Hardware decoding" v={hardware} /> : null}
         <Row k="HLS without a library" v={support.hls ? 'yes' : 'no'} />
-        {report && result ? (
-          <>
-            <Row k="Test clip" v={outcome(report)} tone={outcomeTone(report)} />
-            {result.completed ? (
-              <>
-                <Row k="Picture" v={picture(report)} tone={pictureTone(report)} />
-                <Row k="Sound track" v={sound(report)} tone={result.audioBytes === 0 ? 'danger' : undefined} />
-              </>
-            ) : null}
-            {result.detail ? <div class="rows-row settings-ua">{result.detail}</div> : null}
-            {report.streamProblem ? (
-              <div class="rows-row settings-ua">As a stream: {report.streamProblem}</div>
-            ) : null}
-          </>
-        ) : null}
       </div>
       <video ref={video} class="playback-video" hidden={!running} playsInline preload="none" />
-      <div class="settings-actions">
+      <div ref={actions} class="settings-actions">
         <Pressable
           class="settings-action"
           onPress={start}
           disabled={running}
-          ariaLabel="Play the video test clip, with sound"
+          ariaLabel="Play the video test clips, with sound"
         >
-          {running ? 'Playing…' : report ? 'Play it again' : 'Play test clip'}
+          {now ? `Playing ${now.format.name} ${how(now)}…` : reports ? 'Play them again' : 'Play test clips'}
         </Pressable>
       </div>
       <p class="settings-note">
-        Plays five seconds of 720p H.264 video with a steady tone — what Plex would send
-        this panel — and reports what the engine did with it.{' '}
-        <strong>A white line crossing the colour bars</strong> means the picture decodes;{' '}
-        <strong>hearing the tone</strong> means the panel can be listened to. Only you can
-        tell the second: a device that gives web pages no speaker decodes the sound and
-        plays it to nobody, and looks the same from here.
+        Plays five seconds of 720p video with a steady tone in each format, as a stream
+        and as a file, about a minute in all. H.264 with AAC is what Plex sends; the
+        others are what a film would be converted to for a panel that cannot play that.{' '}
+        <strong>A white line crossing the colour bars</strong> means the picture decodes, and
+        the rocking pattern, which is silent, is the same format at a film’s bit rate, where
+        dropped frames show a panel that cannot keep up. <strong>Hearing the tone</strong> means the panel
+        can be listened to, and only you can tell: sound that is decoded and never reaches
+        a speaker counts the same here as sound that does. A Room Navigator allows web pages
+        no sound until its <code>WebEngine Features Peripherals AudioOutput</code> setting
+        is On.
       </p>
     </>
   );
-}
-
-function outcome({ result, streamProblem }: PlaybackReport): string {
-  if (!result.completed) return result.problem ?? 'failed';
-  if (result.path === 'stream') return 'played as a stream';
-  return streamProblem ? 'played as a file only' : 'played as a file';
-}
-
-function outcomeTone({ result, streamProblem }: PlaybackReport): string {
-  if (!result.completed) return result.fault === 'stopped' ? 'warn' : 'danger';
-  return streamProblem ? 'warn' : 'ok';
-}
-
-function picture({ result }: PlaybackReport): string {
-  if (result.width === 0 || result.height === 0) return 'none';
-  const size = `${result.width} × ${result.height}`;
-  if (result.frames === null) return size;
-  return `${size} · ${result.frames} frames · ${result.dropped ?? 0} dropped`;
-}
-
-/** No picture at all is a failure; a tenth of the frames lost is worth a look. */
-function pictureTone({ result }: PlaybackReport): string | undefined {
-  if (result.width === 0 || result.frames === 0) return 'danger';
-  if (result.frames !== null && (result.dropped ?? 0) > result.frames / 10) return 'warn';
-  return 'ok';
-}
-
-function sound({ result }: PlaybackReport): string {
-  if (result.audioBytes === 0) return 'not decoded';
-  return result.audioBytes === null ? 'played — did you hear it?' : 'decoded — did you hear it?';
 }
 
 function Row({ k, v, tone }: { k: string; v: string; tone?: string }) {

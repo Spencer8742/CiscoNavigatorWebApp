@@ -20,10 +20,13 @@ Read it before "optimising" anything.
 | Version | Tracks Cisco's Qt bumps; **not** current Chrome. Documented as Chromium **102** as of April 2023, plus backported security patches | WebEngine.md |
 | Tabs / windows | **Exactly one.** `window.open` *replaces* the current page | WebEngine.md |
 | User agent | `Mozilla/5.0 (Linux; RoomOS; <device> ...) QtWebEngine/... Chrome/<ver> Safari/537.36` | WebEngine.md |
+| Seen on a Room Navigator | `QtWebEngine/6.8.0 Chrome/122.0.6261.171`, December 2026 | Settings → User agent, on the device |
 
 **Consequence:** we target a *floor* of Chromium 102, not "latest Chromium".
 Cisco's own summary is: *"develop with a slightly older iPad web browser in
-mind."*
+mind."* The one Navigator measured reported 122; the floor stays where the
+documentation puts it, because which RoomOS release made that jump is not
+published and a panel on an older one is still a panel.
 
 ### Baseline we build to
 
@@ -413,23 +416,71 @@ them on each photo change — see `panel/src/screens/Screensaver`.
 - **Emoji support is limited — "only a sub-set, and in monochrome only."**
   Therefore: no emoji in the UI, ever. All icons are inline SVG paths shipped
   in the bundle.
-- Video: WebM and MPEG-4, hardware accelerated, "not recommended to go beyond
-  1080p". **HLS is not natively supported**; Cisco's own note is that a page
-  "may work if they use a JavaScript library to enable HLS support", which
-  means Media Source Extensions.
+- Video, as Cisco puts it: WebM and MPEG-4, hardware accelerated, "not
+  recommended to go beyond 1080p". **HLS is not natively supported**; Cisco's
+  own note is that a page "may work if they use a JavaScript library to
+  enable HLS support", which means Media Source Extensions.
+- **A Room Navigator does not play H.264 or AAC.** Measured on the device
+  (December 2026, Qt WebEngine 6.8.0 / Chromium 122): `canPlayType` and
+  `MediaSource.isTypeSupported` both say no to
+  `video/mp4; codecs="avc1.64001f, mp4a.40.2"`, and playing such a file ends
+  in `DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported
+  streams` — the container opens and nothing in it has a decoder. That is
+  Qt WebEngine as Qt ships it: the licensed codecs are a build option
+  (`-webengine-proprietary-codecs`) that is off unless whoever builds it
+  turns it on, and no page, flag or setting adds a decoder afterwards. The
+  stock Qt WebEngine 6.8.0 from PyPI (`PySide6` 6.8.0.2), run on a desk,
+  gives the same two answers and the same error to the letter.
+- **What such a build does play is the royalty-free set**: VP9, VP8 and AV1
+  with Opus, in WebM, from an address and through Media Source alike — on that
+  stock 6.8.0. **[unverified on the device]** until someone runs **Settings →
+  Video playback** on a Navigator. It plays five seconds of each format both
+  ways (and of H.264, so the screen says where the panel stands), because the
+  two paths are separate code in the engine: Qt WebEngine 6.8 built against a
+  system FFmpeg has failed to open Opus from an address (QTBUG-132762), in a
+  demuxer the stream path does not use, and how Cisco builds theirs is not
+  known. Then it plays one second of 720p at a film's 2 Mbit/s five times over
+  and counts the frames it dropped, because bars are no work to decode and a
+  film is. It also reports whether the engine has a hardware decoder for each
+  format — stock Qt offers one only through VA-API, which Chromium uses on
+  Intel graphics alone, so expect none — and whether it lists a sound output
+  at all. See `panel/src/media/playback-test.ts`.
+- **Played from its address, a track the engine cannot decode is not an
+  error.** It is dropped and the rest plays: VP9 with AAC beside it is a
+  silent film, with nothing for an error handler to catch. Media Source is
+  stricter and refuses such a stream outright. The test reads the
+  decoded-byte counters for that reason, and anything that converts video
+  for the panel has to convert the sound too.
+- **So a Plex stream cannot be shown as Plex sends it.** Plex's transcoder
+  (1.43) encodes video as H.264 or HEVC and nothing else, and no client
+  profile it ships targets WebM. Video for this panel has to be converted
+  again, to VP9 or VP8 with Opus, by something that has an encoder — which the
+  backend's image does not.
+- **A WebM made by ffmpeg with Opus in it cannot be appended to Media Source
+  whole.** ffmpeg interleaves packets by the time they carry and then writes
+  Opus up to 7 ms later, to make room for the codec's lead-in, so sound
+  blocks land after picture blocks they were placed before; Chromium's
+  stream parser stops at the first block that runs backwards
+  (`CHUNK_DEMUXER_ERROR_APPEND_FAILED: Got a block with a timecode before
+  the previous block`). Played from its address the same file is fine. A
+  stream therefore carries picture and sound in a buffer each, as DASH does.
 - Audio autoplay: the standard Chrome "requires user interaction" policy is
   **not** applied. Audio and video can autoplay. We don't need this, but it
   means no autoplay-unlock workarounds are required.
-- **Which codecs, and whether a page on a Navigator reaches a speaker, are
-  not published. [unverified]** "Standard video codecs" names none, and no
-  Cisco document says where a web app's sound goes on a touch controller.
-  Both decide whether video could ever be watched on the panel itself — a
-  Plex stream is H.264 with AAC, sent as HLS — so the panel asks the device:
-  **Settings → Video playback** reports what the engine claims, then plays
-  five seconds of 720p H.264 with a tone, through Media Source as a stream
-  would arrive and from its address if that fails, and reports frames shown
-  and dropped. It cannot report whether the tone was heard; that is for
-  whoever is standing at the panel. See `panel/src/media/playback-test.ts`.
+- **A page on a Navigator is silent until a setting says otherwise.**
+  `xConfiguration WebEngine Features Peripherals AudioOutput` — "whether to
+  allow audio playback from the web browser (web engine) on the Room
+  Navigator" — defaults to **Off** (xAPI schema; there by RoomOS 11.14).
+  Demos from Cisco's WXSD team set it On, or tell the installer to, before
+  a Navigator web view makes a sound (`wxsd-sales/userguide-macro` for
+  YouTube videos, `wxsd-sales/pwa-webapp` for speech). What the engine does
+  with sound while it is Off, what it sounds like On, and whether it comes
+  out of the Navigator or the device it is paired to, are not published:
+  **[unverified]**, and for whoever is standing at the panel to say. The
+  playback test plays a tone with each format's clip, both ways, for that
+  (the film-rate second is silent), and its counters cannot tell: stock Qt
+  WebEngine 6.8.0 on a machine with no sound device at all decodes the
+  track and counts it just the same.
 - Favicon for the web-app tile must be **between 60 and 1200 px**; smaller
   icons are silently ignored. We ship a 192 px PNG plus `apple-touch-icon`,
   which is the first thing RoomOS looks for.
