@@ -172,6 +172,8 @@ describe('serving the panel bundle', async () => {
   await writeFile(join(root, 'a', 'index.abc123.js'), script);
   await writeFile(join(root, 'index.html'), '<!doctype html><title>Panel</title>' + '<p>shell</p>'.repeat(200));
   await writeFile(join(root, 'tiny.json'), '{"ok":true}');
+  const clip = Buffer.alloc(4096, 7);
+  await writeFile(join(root, 'playback-test.mp4'), clip);
 
   const files = new StaticFiles(root);
   await files.warm();
@@ -203,6 +205,18 @@ describe('serving the panel bundle', async () => {
     assert.equal(r.headers['content-encoding'], undefined);
     assert.equal(r.headers['vary'], 'accept-encoding');
     assert.equal(r.body.toString(), script);
+  });
+
+  test('a video is named as one, and sent as it is', async () => {
+    // The panel's playback test tells "this server has no clip" from "this
+    // engine cannot play it" by the type alone, because a missing file
+    // answers 200 with the shell. And video is already compressed.
+    const r = await fetchRaw(port, '/playback-test.mp4', { 'accept-encoding': 'gzip, deflate, br' });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers['content-type'], 'video/mp4');
+    assert.equal(r.headers['content-encoding'], undefined);
+    assert.equal(r.headers['content-length'], String(clip.length));
+    assert.deepEqual(r.body, clip);
   });
 
   test('the SPA fallback is compressed too', async () => {

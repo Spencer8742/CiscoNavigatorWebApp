@@ -4,6 +4,7 @@ import { health, linkStatus, prefs, socketState } from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
+import { PlaybackTest } from '~/components/PlaybackTest.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, reloadPanel } from '~/net/auth.ts';
 import {
@@ -491,6 +492,8 @@ export function Settings() {
           <Row k="Touch points" v={String(navigator.maxTouchPoints || 0)} />
           <Row k="Language" v={navigator.language} />
         </div>
+
+        <PlaybackTest />
 
         <div class="section-head">
           <h2 class="section-title">User agent</h2>
