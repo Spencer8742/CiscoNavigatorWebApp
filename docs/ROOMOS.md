@@ -414,10 +414,22 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   Therefore: no emoji in the UI, ever. All icons are inline SVG paths shipped
   in the bundle.
 - Video: WebM and MPEG-4, hardware accelerated, "not recommended to go beyond
-  1080p". **HLS is not natively supported.**
+  1080p". **HLS is not natively supported**; Cisco's own note is that a page
+  "may work if they use a JavaScript library to enable HLS support", which
+  means Media Source Extensions.
 - Audio autoplay: the standard Chrome "requires user interaction" policy is
   **not** applied. Audio and video can autoplay. We don't need this, but it
   means no autoplay-unlock workarounds are required.
+- **Which codecs, and whether a page on a Navigator reaches a speaker, are
+  not published. [unverified]** "Standard video codecs" names none, and no
+  Cisco document says where a web app's sound goes on a touch controller.
+  Both decide whether video could ever be watched on the panel itself — a
+  Plex stream is H.264 with AAC, sent as HLS — so the panel asks the device:
+  **Settings → Video playback** reports what the engine claims, then plays
+  five seconds of 720p H.264 with a tone, through Media Source as a stream
+  would arrive and from its address if that fails, and reports frames shown
+  and dropped. It cannot report whether the tone was heard; that is for
+  whoever is standing at the panel. See `panel/src/media/playback-test.ts`.
 - Favicon for the web-app tile must be **between 60 and 1200 px**; smaller
   icons are silently ignored. We ship a 192 px PNG plus `apple-touch-icon`,
   which is the first thing RoomOS looks for.
