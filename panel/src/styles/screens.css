@@ -154,26 +154,6 @@
   color: var(--text);
 }
 
-/*
- * Settings → Video playback: where the test clip shows while it plays.
- *
- * Hidden the rest of the time, and the element's own `hidden` has to be
- * restated: `display: block` here would otherwise win over it.
- */
-.playback-video {
-  display: block;
-  width: 100%;
-  max-width: 32rem;
-  aspect-ratio: 16 / 9;
-  margin-top: var(--s-3);
-  border-radius: var(--r-lg);
-  background: #000;
-}
-
-.playback-video[hidden] {
-  display: none;
-}
-
 .settings-page {
   display: flex;
   align-items: center;

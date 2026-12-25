@@ -1,6 +1,6 @@
 import { test, describe, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { createServer, get, request } from 'node:http';
+import { createServer, get } from 'node:http';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -38,18 +38,6 @@ function fetchRaw(port, path, headers = {}) {
       res.on('error', () => resolve({ status: res.statusCode, headers: res.headers, complete: false }));
     });
     req.on('error', () => resolve({ complete: false }));
-  });
-}
-
-/** HEAD a URL: the status and the headers, which is all such an answer has. */
-function headRaw(port, path) {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: '127.0.0.1', port, path, method: 'HEAD' }, (res) => {
-      res.resume();
-      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers }));
-    });
-    req.on('error', reject);
-    req.end();
   });
 }
 
@@ -184,9 +172,6 @@ describe('serving the panel bundle', async () => {
   await writeFile(join(root, 'a', 'index.abc123.js'), script);
   await writeFile(join(root, 'index.html'), '<!doctype html><title>Panel</title>' + '<p>shell</p>'.repeat(200));
   await writeFile(join(root, 'tiny.json'), '{"ok":true}');
-  const clip = Buffer.alloc(4096, 7);
-  await writeFile(join(root, 'playback-h264-aac.mp4'), clip);
-  await writeFile(join(root, 'playback-vp9-opus.webm'), clip);
 
   const files = new StaticFiles(root);
   await files.warm();
@@ -218,37 +203,6 @@ describe('serving the panel bundle', async () => {
     assert.equal(r.headers['content-encoding'], undefined);
     assert.equal(r.headers['vary'], 'accept-encoding');
     assert.equal(r.body.toString(), script);
-  });
-
-  test('a video is named as one, and sent as it is', async () => {
-    // The panel's playback test tells "this server has no clip" from "this
-    // engine cannot play it" by the type alone, because a missing file
-    // answers 200 with the shell. And video is already compressed.
-    for (const [path, type] of [
-      ['/playback-h264-aac.mp4', 'video/mp4'],
-      ['/playback-vp9-opus.webm', 'video/webm'],
-    ]) {
-      const r = await fetchRaw(port, path, { 'accept-encoding': 'gzip, deflate, br' });
-      assert.equal(r.status, 200, path);
-      assert.equal(r.headers['content-type'], type);
-      assert.equal(r.headers['content-encoding'], undefined, path);
-      assert.equal(r.headers['content-length'], String(clip.length), path);
-      assert.deepEqual(r.body, clip, path);
-    }
-  });
-
-  test('asked for a video\'s headers alone, the answer still says whether it is one', async () => {
-    // How the panel asks before it blames the engine for a clip that would
-    // not play: the type of a HEAD is all it goes by.
-    const there = await headRaw(port, '/playback-vp9-opus.webm');
-    assert.equal(there.status, 200);
-    assert.equal(there.headers['content-type'], 'video/webm');
-    assert.equal(there.headers['content-length'], String(clip.length));
-
-    // A clip this server has never heard of is the shell, and says so.
-    const absent = await headRaw(port, '/playback-vp7.webm');
-    assert.equal(absent.status, 200);
-    assert.match(absent.headers['content-type'], /^text\/html/);
   });
 
   test('the SPA fallback is compressed too', async () => {

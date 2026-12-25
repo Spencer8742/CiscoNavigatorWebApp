@@ -918,19 +918,6 @@ describe('cast mode', () => {
     assert.ok(!csp.includes('google.com'));
   });
 
-  test('media may come from the page and from buffers the page made, and nowhere else', async () => {
-    // `blob:` is how a media element is attached to a Media Source buffer,
-    // which is how video plays as a stream (Settings -> Video playback). It
-    // names only what the page itself created. An origin here would not be
-    // that: it would let the panel play, and so fetch, from another host.
-    for (const q of ['', 'cast=1&']) {
-      const res = await fetch(`http://127.0.0.1:${PANEL_PORT}/?${q}t=${TOKEN}`);
-      const csp = res.headers.get('content-security-policy') ?? '';
-      const media = csp.split('; ').find((directive) => directive.startsWith('media-src '));
-      assert.equal(media, "media-src 'self' blob:");
-    }
-  });
-
   test('cast mode relaxes only the Cast SDK', async () => {
     const res = await fetch(`http://127.0.0.1:${PANEL_PORT}/?cast=1&t=${TOKEN}`);
     const csp = res.headers.get('content-security-policy') ?? '';
