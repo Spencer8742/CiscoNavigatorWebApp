@@ -57,7 +57,7 @@ const CONFIG = {
     ],
     keylights: [{ id: 'key_left', name: 'Left', host: '192.0.2.6' }, { id: 'key_right', name: 'Right', host: '192.0.2.7' }],
     appleTvs: [{ id: 'den', name: 'Den', host: '192.0.2.8', shortcuts: [] }],
-    ssh: [{ id: 'mac', host: '192.0.2.9', username: 'u', name: 'Mac', iina: false, infuse: false, screens: [] }],
+    ssh: [{ id: 'mac', host: '192.0.2.9', username: 'u', name: 'Mac', iina: false, screens: [] }],
     pages: [
       {
         id: 'desk',

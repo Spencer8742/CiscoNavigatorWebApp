@@ -89,7 +89,7 @@ export interface Env {
   };
 
   /**
-   * A Plex Media Server, for the Apple TV screen's Plex tab.
+   * A Plex Media Server, for the Plex page and the Plex remote.
    *
    * The token never reaches the panel, nor any player: a player told to play
    * something is given a transient token from the server instead (see

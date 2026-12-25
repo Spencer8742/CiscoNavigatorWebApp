@@ -212,6 +212,10 @@ idle screen is set to.
 On the Plex page, pressing a title opens it: the poster grows out of the card
 that was pressed, the title's own wide art takes the place of the landscape
 behind the whole panel, and the places it can be played are on the page.
+Each panel has a room: Play starts a title on that room's Apple TV without
+asking where, and while Plex is playing the panel is its remote — a scrub
+bar, Skip Intro, audio and subtitles, and *Move to* another room. A strip
+along the foot of the page shows what every room has on.
 
 ## Controls: the macro pages
 

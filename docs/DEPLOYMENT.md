@@ -381,13 +381,47 @@ third-party local controllers. Search covers Sonos Favourites and an indexed
 local music library. Streaming providers remain available through content
 saved in Sonos.
 
-## Plex — browse on the panel, play on an Apple TV
+## Plex — browse on the panel, play and control on an Apple TV
 
-Set `PLEX_URL` and `PLEX_TOKEN` and the Apple TV screen gets a **Remote /
-Plex** switch in its header. The Plex view shows Continue Watching, Recently
-Added and your movie and TV libraries (music is left to the Sonos screens);
-tap something, then pick where
-it should play. A film with a saved position offers *Resume* or *Start over*.
+Set `PLEX_URL` and `PLEX_TOKEN` and the panel gets a **Plex** page. It shows
+Continue Watching, Recently Added, your playlists and your movie and TV
+libraries (music is left to the Sonos screens), and it is a remote for
+whatever Plex is playing in each room.
+
+### What it does
+
+- **Play goes to this panel's room.** Each panel has one Apple TV that is
+  its own. The play key on a row starts that title there with nothing more
+  to choose; a title's own page has a *Play on Living Room* button and every
+  other player listed under it. A film with a saved position offers *Resume*
+  or *Start over*.
+- **The remote.** While Plex plays on an Apple TV, that Apple TV's card on
+  the Apple TV page becomes Plex's: the poster, a scrub bar you can drag,
+  back 10 s / play-pause / forward 30 s / previous / next / stop, **Skip
+  Intro** and **Skip Credits** while Plex's markers are on screen, **Up
+  Next** for an episode, and **audio** and **subtitle** pickers. The swipe
+  pad stays beside it. The same remote opens from the Plex page.
+- **Every room at a glance.** While anything is playing, a strip along the
+  foot of the Plex page lists each room with what it has on and a pause and
+  a stop key for it. It stays there while you browse.
+- **Move between rooms.** *Move to Office* on the remote starts the same
+  thing on the other Apple TV at the same place, then stops it here. If the
+  other room will not start, it carries on where it was.
+- **Show on TV while browsing.** Opening a title on the panel brings its
+  page up on the room's Apple TV too — only while Plex is already open there
+  with nothing playing. It never wakes a television. Settings › Plex turns
+  it off.
+- **Finding things.** Search from the front page. In a library: *All*,
+  *Unwatched*, *Collections*, a sort order and a genre.
+- **A title's page** shows the rating, studio, what the file is (4K, Dolby
+  Vision, Atmos), critic and audience scores, director, genres and cast;
+  lets you choose the version, audio track and subtitles before it starts;
+  lists trailers and extras; and marks it watched or unwatched.
+- **Server activity**, at the foot of the front page: everything being
+  watched from your server, by whom, on what, and whether it is playing
+  directly or being transcoded.
+
+### Setting it up
 
 - `PLEX_URL` must be an address the **players** can reach, such as
   `http://192.168.1.20:32400`. Playback works the way casting between Plex
@@ -395,35 +429,51 @@ it should play. A film with a saved position offers *Resume* or *Start over*.
   player to fetch it, with a short-lived token from your server — never
   `PLEX_TOKEN` itself. A Docker service name or `localhost` will browse fine
   and then fail to play.
-- **Apple TVs** in `controls.appleTvs` are always listed. Choosing one wakes
-  it, opens Plex on it (this uses the same Companion connection as the app
-  shortcuts, so the Apple TV must be paired), waits for the app to announce
-  itself as a player, and then starts playback. Allow a few seconds.
-- In Plex on the Apple TV, leave on the setting that lets other Plex apps
-  cast to and control it, and sign in to the same Plex account the token
-  belongs to. If Plex opens but nothing plays, that setting is the first
-  thing to check — the panel says so too.
+- **Apple TVs** in `controls.appleTvs` are always listed. Playing on one
+  wakes it, opens Plex on it (this uses the same Companion connection as the
+  app shortcuts, so the Apple TV must be paired), waits for the app to
+  answer, and then starts playback. Allow a few seconds.
+- **In Plex on each Apple TV, turn on *Advertise as player*** (Plex ›
+  Settings), and sign in to the same Plex account the token belongs to.
+  That setting is what makes the app answer remote control. Without it the
+  panel can still open Plex and — through the Apple TV itself — play, pause
+  and step back and forward, but there is no scrub bar, no Skip Intro, no
+  audio or subtitle choice and no moving between rooms, and a title cannot
+  be started from the panel: Plex opens, and the panel says it did not
+  answer.
+- **Which room a panel is in.** By default a panel takes the Apple TV whose
+  `id` matches its own — a panel opened as `…/?panel=office` and an Apple TV
+  with `id: office` — and otherwise the one last opened on the Apple TV
+  page. Settings › Plex › *This panel's room* sets it by hand.
+- **Settings › Plex › Check Plex players** asks, for each Apple TV, the
+  things that have to answer for it to be a Plex player, and says what came
+  back: whether the Apple TV is on and showing Plex, whether Plex answers
+  remote control at its address (port 32500), whether your server and
+  plex.tv know it as a player, and what it says it is playing and can be
+  asked to do. Run it with Plex open on the television. *Nothing is
+  listening on port 32500* means Plex is not open or *Advertise as player*
+  is off; *no answer* or *the address cannot be reached* means the backend
+  cannot get to the Apple TV, which is a network question (the two have to
+  be on networks that route to each other).
+- The backend asks each player what it is doing every few seconds while a
+  panel is connected and something is playing, and every ten seconds
+  otherwise; nothing is asked of an Apple TV that is off. The server's own
+  list of sessions fills in for a player that will not say.
 - **Macs with IINA.** A host in `controls.ssh` with `iina: true` is listed
   after the Apple TVs. Choosing it logs in over SSH and opens the original
-  file in IINA, straight from the server: no transcoding, and no reliance on
-  a Plex app offering remote control, which Plex has been removing (the tvOS
-  app no longer does). It needs Remote Login on the Mac, IINA installed, and
-  someone logged in at the Mac. On macOS 15 and later IINA also needs
-  **Local Network** access (System Settings › Privacy & Security › Local
-  Network): without it IINA opens, shows its Open URL window with the Plex
-  address in it, and plays nothing. Launched over SSH it may never get to ask,
-  so open any LAN URL in IINA by hand once (File › Open URL) and allow it.
-  The link carries a short-lived token from your server, not `PLEX_TOKEN`.
-  One file at a time: pick an episode rather than a season.
-- **Macs with Infuse.** `infuse: true` on the same host lists *Infuse on
-  Mac* as well, before IINA. It opens the original file in Infuse with an
-  `infuse://x-callback-url/play` link — for files with audio or video IINA
-  does not handle well. It starts from the Plex resume point (Infuse 8.4.7
-  or later reads it), passes a `Show S01E02.mkv`-style name so Infuse can
-  find its own artwork, and adds the first subtitle file Plex keeps beside
-  the media. Infuse cannot be followed from outside, so Plex is not told the
-  position or that it was watched, and the IINA card and its controls do not
-  apply. Infuse needs Local Network access on macOS 15+, as IINA does.
+  file in IINA, straight from the server: no transcoding, and no Plex app
+  involved. It needs Remote Login on the Mac, IINA installed, and someone
+  logged in at the Mac. On macOS 15 and later IINA also needs **Local
+  Network** access (System Settings › Privacy & Security › Local Network):
+  without it IINA opens, shows its Open URL window with the Plex address in
+  it, and plays nothing. Launched over SSH it may never get to ask, so open
+  any LAN URL in IINA by hand once (File › Open URL) and allow it. The link
+  carries a short-lived token from your server, not `PLEX_TOKEN`. One file
+  at a time: pick an episode rather than a season. A film can be *moved* to
+  a Mac from an Apple TV like any other room.
+- **Infuse is no longer a place to play.** `infuse: true` under a
+  `controls.ssh` host is ignored, with a line in the log saying so; remove
+  it when convenient.
 - **IINA's mpv socket — for watch state and the controls.** Turn on IINA ›
   Settings › Advanced › *Enable advanced settings*, and under *Additional
   mpv options* add `input-ipc-server` with the value
@@ -472,10 +522,10 @@ it should play. A film with a saved position offers *Resume* or *Start over*.
   IINA stops answering.
 - **Other Plex players** that are running on the LAN (a Shield, a smart TV
   app, Plex HTPC) are listed below the Apple TVs, as found by your server
-  and by plex.tv.
+  and by plex.tv, and get the same remote when they answer it.
 
-The token never reaches the panel; artwork is proxied like the music
-browser's covers.
+The token never reaches the panel or a player; artwork is proxied like the
+music browser's covers.
 
 ---
 

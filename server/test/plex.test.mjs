@@ -4,16 +4,16 @@ import { createServer } from 'node:http';
 import { fileURLToPath, URL } from 'node:url';
 
 /**
- * The Plex tab: browsing a Plex Media Server, and sending what was picked to
- * a player — a configured Apple TV (opened into Plex first) or any other Plex
- * player the server or plex.tv knows about.
+ * Plex: browsing a Plex Media Server, sending what was picked to a player —
+ * a configured Apple TV (opened into Plex first) or any other Plex player the
+ * server or plex.tv knows about — and then being that player's remote.
  *
  * Three fakes stand in for the three parties: the server, plex.tv and a
  * player listening on its Companion port. The Apple TV bridge and the SSH
  * runner are stubs that record what they were asked to do.
  */
 
-const { PlexClient, MediaArt, iinaCommand, infuseCommand } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
+const { PlexClient, MediaArt, iinaCommand, parseTimelines } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
 
 const TOKEN = 'plex-secret-token';
 const MACHINE = 'server-machine-id';
@@ -34,16 +34,42 @@ let pms;
 let plexTv;
 let player;
 let realPlayer;
-const seen = { queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [] };
+const seen = {
+  queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [],
+  listings: [], parts: [], searches: [],
+};
 let pmsUrl;
 let playerPort;
 /** What plex.tv lists. Changed per test. */
 let resources = [];
 /** Whether the server hands out transient tokens, as servers since 2016 do. */
 let issuesTokens = true;
+/** What the server says is being played. Changed per test. */
+let sessions = [];
+/**
+ * What the player at `playerPort` says it is doing: the attributes of its
+ * video timeline, or null for nothing playing. `silent` makes it refuse the
+ * question, as a Plex app that does not offer remote control does.
+ */
+const playing = { video: null, silent: false };
+
+const PILOT = {
+  state: 'playing', time: '720000', duration: '1800000', ratingKey: '50', key: '/library/metadata/50',
+  containerKey: '/playQueues/78', playQueueItemID: '1', machineIdentifier: MACHINE,
+  controllable: 'playPause,stop,seekTo,skipNext,skipPrevious,audioStream,subtitleStream',
+  audioStreamID: '71', subtitleStreamID: '77',
+};
+
+function timelineXml(video) {
+  const attrs = (o) => Object.entries(o).map(([k, v]) => `${k}="${v}"`).join(' ');
+  return '<?xml version="1.0"?><MediaContainer commandID="1" location="fullScreenVideo">'
+    + '<Timeline type="music" state="stopped"/>'
+    + `<Timeline type="video" ${attrs(video ?? { state: 'stopped' })}/>`
+    + '<Timeline type="photo" state="stopped"/></MediaContainer>';
+}
 
 /** A Plex player: answers who it is, records every command and every token it is sent. */
-function fakePlayer(commands) {
+function fakePlayer(commands, mine = false) {
   return listen((req, res) => {
     const url = new URL(req.url, 'http://x');
     seen.atPlayers.push({ path: url.pathname, header: req.headers['x-plex-token'] ?? null, query: url.searchParams.get('token') });
@@ -52,8 +78,19 @@ function fakePlayer(commands) {
       res.end('<MediaContainer><Player title="Living Room" machineIdentifier="atv-plex-id" product="Plex for Apple TV" /></MediaContainer>');
       return;
     }
-    if (url.pathname === '/player/playback/playMedia') {
+    if (url.pathname === '/player/timeline/poll') {
+      if (!mine || playing.silent) {
+        res.writeHead(mine ? 404 : 200, { 'content-type': 'text/xml' });
+        res.end(mine ? '' : timelineXml(null));
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'text/xml' });
+      res.end(timelineXml(playing.video));
+      return;
+    }
+    if (url.pathname.startsWith('/player/playback/') || url.pathname.startsWith('/player/mirror/')) {
       commands.push({
+        path: url.pathname,
         query: Object.fromEntries(url.searchParams),
         target: req.headers['x-plex-target-client-identifier'],
         token: req.headers['x-plex-token'] ?? null,
@@ -68,7 +105,7 @@ function fakePlayer(commands) {
 }
 
 before(async () => {
-  player = await fakePlayer(seen.commands);
+  player = await fakePlayer(seen.commands, true);
   playerPort = player.address().port;
   // The same player as plex.tv lists it, for a GDM entry that claims its id.
   realPlayer = await fakePlayer(seen.realCommands);
@@ -97,6 +134,7 @@ before(async () => {
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '70', type: 'album', title: 'An Album' }] } });
       case '/:/timeline':
       case '/:/scrobble':
+      case '/:/unscrobble':
         seen.reports.push({
           path: url.pathname,
           query: Object.fromEntries(url.searchParams),
@@ -111,8 +149,62 @@ before(async () => {
           { ratingKey: '10', type: 'movie', title: 'A Film', year: 1999, duration: 5_400_000, thumb: '/library/metadata/10/thumb/9', viewCount: 1 },
         ] } });
       case '/library/metadata/10':
+        seen.metaQueries.push(Object.fromEntries(url.searchParams));
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '10', type: 'movie', title: 'A Film', viewOffset: 120_000,
-          thumb: '/library/metadata/10/thumb/9', Media: [{ Part: [{ key: '/library/parts/901/1700000000/file.mkv' }] }] }] } });
+          year: 1999, duration: 5_400_000, tagline: 'One night only.', contentRating: 'PG-13', studio: 'Small Pictures',
+          rating: 9.2, ratingImage: 'rottentomatoes://image.rating.ripe', audienceRating: 8.4, audienceRatingImage: 'imdb://image.rating',
+          Genre: [{ tag: 'Drama' }, { tag: 'Mystery' }], Director: [{ tag: 'A. Director' }],
+          Role: [{ tag: 'An Actor', role: 'The Lead', thumb: 'https://metadata-static.plex.tv/people/1.jpg' }, { tag: 'B. Actor' }],
+          thumb: '/library/metadata/10/thumb/9',
+          Media: [
+            { videoResolution: '4k', videoCodec: 'hevc', bitrate: 58_000, audioChannels: 8, Part: [{ id: 901, key: '/library/parts/901/1700000000/file.mkv', Stream: [
+              { id: 100, streamType: 1, DOVIPresent: true },
+              { id: 201, streamType: 2, selected: true, displayTitle: 'English (TrueHD 7.1)', extendedDisplayTitle: 'English (TrueHD Atmos 7.1)', channels: 8 },
+              { id: 202, streamType: 2, displayTitle: 'Français (AC3 5.1)', channels: 6 },
+              { id: 301, streamType: 3, displayTitle: 'English (SRT)' },
+            ] }] },
+            { videoResolution: '1080', videoCodec: 'h264', bitrate: 8_000, Part: [{ id: 902, key: '/library/parts/902/1700000001/file.mp4' }] },
+          ],
+          Extras: { Metadata: [{ ratingKey: '11', type: 'clip', subtype: 'trailer', title: 'Trailer', duration: 150_000 }] },
+        }] } });
+      case '/library/parts/901':
+      case '/library/parts/902':
+        seen.parts.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams) });
+        res.writeHead(200);
+        return res.end();
+      case '/library/metadata/40':
+        return json(res, { MediaContainer: { Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show", year: 2020, childCount: 2,
+          leafCount: 12, viewedLeafCount: 4,
+          OnDeck: { Metadata: { ratingKey: '51', type: 'episode', title: 'Second', grandparentTitle: "Bob's Show", parentIndex: 1, index: 2 } } }] } });
+      case '/status/sessions':
+        return json(res, { MediaContainer: { size: sessions.length, Metadata: sessions } });
+      case '/hubs/search':
+        seen.searches.push(Object.fromEntries(url.searchParams));
+        return json(res, { MediaContainer: { Hub: [
+          { type: 'artist', title: 'Artists', Metadata: [{ ratingKey: '71', type: 'artist', title: 'Film Music' }] },
+          { type: 'show', title: 'Shows', Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show", year: 2020 }] },
+          { type: 'movie', title: 'Movies', Metadata: [{ ratingKey: '10', type: 'movie', title: 'A Film', year: 1999 }] },
+          { type: 'actor', title: 'Actors', Metadata: [] },
+        ] } });
+      case '/library/sections/2/all':
+        seen.listings.push(Object.fromEntries(url.searchParams));
+        return json(res, { MediaContainer: { totalSize: 1, Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show" }] } });
+      case '/library/sections/1/genre':
+        return json(res, { MediaContainer: { Directory: [{ key: '5', title: 'Drama' }, { key: '../x', title: 'Bad' }, { key: '6', title: 'Mystery' }] } });
+      case '/library/sections/1/collections':
+        return json(res, { MediaContainer: { totalSize: 1, Metadata: [{ ratingKey: '80', type: 'collection', title: 'The Trilogy', childCount: 3 }] } });
+      case '/library/collections/80/children':
+        return json(res, { MediaContainer: { totalSize: 1, Metadata: [{ ratingKey: '10', type: 'movie', title: 'A Film', year: 1999 }] } });
+      case '/playlists':
+        assert.equal(url.searchParams.get('playlistType'), 'video');
+        return json(res, { MediaContainer: { Metadata: [{ ratingKey: '90', type: 'playlist', title: 'Friday Night', leafCount: 2, composite: '/playlists/90/composite/1' }] } });
+      case '/playlists/90':
+        return json(res, { MediaContainer: { Metadata: [{ ratingKey: '90', type: 'playlist', title: 'Friday Night', leafCount: 2 }] } });
+      case '/playlists/90/items':
+        return json(res, { MediaContainer: { totalSize: 2, Metadata: [
+          { ratingKey: '10', type: 'movie', title: 'A Film', year: 1999 },
+          { ratingKey: '50', type: 'episode', title: 'Pilot', grandparentTitle: "Bob's Show", parentIndex: 1, index: 1 },
+        ] } });
       case '/library/metadata/60':
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '60', type: 'season', title: 'Season 1' }] } });
       case '/library/metadata/61':
@@ -125,17 +217,19 @@ before(async () => {
       case '/library/metadata/50':
         seen.metaQueries.push(Object.fromEntries(url.searchParams));
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '50', type: 'episode', title: 'Pilot', viewOffset: 600_000,
-          grandparentTitle: "Bob's Show",
+          grandparentTitle: "Bob's Show", parentIndex: 1, index: 1, duration: 1_800_000,
+          grandparentThumb: '/library/metadata/40/thumb/1',
           Marker: [
             { type: 'intro', startTimeOffset: 30_000, endTimeOffset: 90_000 },
             { type: 'credits', startTimeOffset: 1_700_000, endTimeOffset: 1_790_000 },
             { type: 'commercial', startTimeOffset: 500_000, endTimeOffset: 600_000 },
           ],
           Media: [{ Part: [{ key: '/library/parts/902/1700000000/file.mp4', Stream: [
-            { streamType: 2, key: '/library/streams/70' },
-            { streamType: 3, displayTitle: 'English (embedded)' },
-            { streamType: 3, key: '/library/streams/77', displayTitle: "Bob's English (SRT)", languageCode: 'eng' },
-            { streamType: 3, key: '/elsewhere/78' },
+            { id: 70, streamType: 2, key: '/library/streams/70', selected: true, displayTitle: 'English (AAC Stereo)' },
+            { id: 71, streamType: 2, displayTitle: 'Commentary (AAC Stereo)' },
+            { id: 76, streamType: 3, displayTitle: 'English (embedded)' },
+            { id: 77, streamType: 3, key: '/library/streams/77', displayTitle: "Bob's English (SRT)", languageCode: 'eng' },
+            { id: 78, streamType: 3, key: '/elsewhere/78' },
           ] }] }] }] } });
       case '/library/metadata/51':
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '51', type: 'episode', title: 'Second', grandparentTitle: "Bob's Show",
@@ -144,6 +238,11 @@ before(async () => {
         assert.equal(req.method, 'POST');
         seen.queues.push(Object.fromEntries(url.searchParams));
         // A continuous queue from the pilot runs on into the next episode.
+        if (url.searchParams.get('playlistID')) {
+          return json(res, { MediaContainer: {
+            playQueueID: 79, playQueueSelectedItemID: 1, Metadata: [{ ratingKey: '10', playQueueItemID: 1 }],
+          } });
+        }
         if (url.searchParams.get('continuous') === '1' && url.searchParams.get('uri').endsWith('/50')) {
           return json(res, { MediaContainer: {
             playQueueID: 78, playQueueSelectedItemID: 1,
@@ -161,11 +260,13 @@ before(async () => {
         return json(res, { MediaContainer: { Server: [
           { name: 'Bedroom Shield', address: '127.0.0.1', port: playerPort, machineIdentifier: 'shield-id', product: 'Plex for Android (TV)' },
         ] } });
-      case '/player/playback/playMedia':
-        seen.relayed.push(Object.fromEntries(url.searchParams));
-        res.writeHead(200);
-        return res.end();
       default:
+        // The server passes a command on to a player it has heard from.
+        if (url.pathname.startsWith('/player/')) {
+          seen.relayed.push({ path: url.pathname, target: req.headers['x-plex-target-client-identifier'], ...Object.fromEntries(url.searchParams) });
+          res.writeHead(url.pathname === '/player/timeline/poll' ? 404 : 200);
+          return res.end();
+        }
         return json(res, {}, 404);
     }
   });
@@ -186,12 +287,13 @@ after(() => {
 
 const MAC = { id: 'mac_studio', host: '10.0.0.5', username: 'spencer', name: 'Mac Studio', iina: true };
 
-function client({ appleTvs = [], power = 'on', calls = [], ssh = [], sshAnswer = null, listeners = [], mpv = [] } = {}) {
+function client({ appleTvs = [], power = 'on', app = 'Plex', calls = [], ssh = [], sshAnswer = null, listeners = [], mpv = [], lives = [] } = {}) {
   return new PlexClient({ url: pmsUrl, token: TOKEN, enabled: true }, {
     art: new MediaArt(),
     appleTvs: () => appleTvs,
-    appleTvStates: () => appleTvs.map((tv) => ({ id: tv.id, power })),
+    appleTvStates: () => appleTvs.map((tv) => ({ id: tv.id, power, reachable: true, app, playback: 'idle' })),
     appleTvCommand: async (device, op) => { calls.push(['command', device, op]); return null; },
+    onLive: (live) => lives.push(live),
     openApp: async (device, bundle) => { calls.push(['open', device, bundle]); return null; },
     sshHosts: () => ssh,
     runSsh: async (host, command) => { calls.push(['ssh', host, command]); return sshAnswer; },
@@ -208,7 +310,7 @@ describe('browsing', () => {
     const result = await client().handle({ kind: 'home' });
     assert.equal(result.kind, 'home');
     assert.equal(result.server, 'Basement');
-    assert.deepEqual(result.sections.map((s) => s.title), ['Continue Watching', 'Libraries']);
+    assert.deepEqual(result.sections.map((s) => s.title), ['Continue Watching', 'Playlists', 'Libraries']);
     const deck = result.sections[0].items[0];
     assert.equal(deck.kind, 'episode');
     assert.equal(deck.subtitle, 'Some Show · S1 E1');
@@ -216,7 +318,9 @@ describe('browsing', () => {
     assert.match(deck.art, /^\/img\/art\?k=[0-9a-f]{16}$/);
     // Photos cannot be played on a TV from here, and music is not wanted on
     // this page, so neither library is offered — nor a recently added album.
-    assert.deepEqual(result.sections[1].items.map((i) => i.title), ['Films', 'TV']);
+    assert.deepEqual(result.sections[2].items.map((i) => i.title), ['Films', 'TV']);
+    assert.deepEqual(result.sections[1].items.map((i) => [i.kind, i.title, i.subtitle, i.browsable, i.playable]),
+      [['playlist', 'Friday Night', 'Playlist · 2 items', true, true]]);
     assert.ok(!JSON.stringify(result).includes(TOKEN), 'the Plex token must never reach the panel');
   });
 
@@ -231,12 +335,12 @@ describe('browsing', () => {
     assert.ok(deck.summary.length <= 361, `summary is ${deck.summary.length} characters`);
     assert.match(deck.summary, /\w…$/);
     // A library is a list, not a title.
-    assert.equal(result.sections[1].items[0].backdrop, null);
-    assert.equal(result.sections[1].items[0].summary, null);
+    assert.equal(result.sections[2].items[0].backdrop, null);
+    assert.equal(result.sections[2].items[0].summary, null);
   });
 
   test('a library pages, and says there is more', async () => {
-    const result = await client().handle({ kind: 'open', id: '1', library: true });
+    const result = await client().handle({ kind: 'open', id: '1', of: 'library' });
     assert.equal(result.kind, 'list');
     assert.equal(result.more, true);
     assert.deepEqual(result.items[0], {
@@ -247,7 +351,12 @@ describe('browsing', () => {
   });
 
   test('an id the panel made up is refused before anything is fetched', async () => {
-    await assert.rejects(client().handle({ kind: 'open', id: '../../clients' }), /Not a Plex item/);
+    await assert.rejects(client().handle({ kind: 'open', id: '../../clients', of: 'show' }), /Not a Plex item/);
+  });
+
+  test('a panel still running the old page opens a library the old way', async () => {
+    const result = await client().handle({ kind: 'open', id: '1', library: true });
+    assert.equal(result.items[0].title, 'A Film');
   });
 });
 
@@ -452,79 +561,6 @@ describe('playing on a Mac in IINA', () => {
   });
 });
 
-describe('playing on a Mac in Infuse', () => {
-  const INFUSE = { ...MAC, iina: false, infuse: true };
-  const linkOf = (command) => {
-    const link = command.match(/^caffeinate -u -t 1; open '(infuse:\/\/x-callback-url\/play\?[^']+)'$/)?.[1];
-    assert.ok(link, command);
-    return new URL(link).searchParams;
-  };
-
-  test('a Mac marked infuse is listed before IINA on the same Mac', async () => {
-    resources = [];
-    const result = await client({ ssh: [{ ...MAC, infuse: true }] }).handle({ kind: 'targets' });
-    assert.deepEqual(result.targets.map((t) => t.id), ['infuse:mac_studio', 'mac:mac_studio', 'plex:shield-id']);
-    assert.equal(result.targets[0].product, 'Infuse on Mac');
-  });
-
-  test('the file is opened in Infuse, resuming, named, with a transient token', async () => {
-    const calls = [];
-    const listeners = [];
-    const result = await client({ ssh: [INFUSE], calls, listeners }).handle({ kind: 'play', id: '10', target: 'infuse:mac_studio', resume: true });
-    assert.deepEqual(result, { kind: 'played', target: 'infuse:mac_studio' });
-    const [, host, command] = calls[0];
-    assert.equal(host, 'mac_studio');
-    const query = linkOf(command);
-    const media = new URL(query.get('url'));
-    assert.equal(media.pathname, '/library/parts/901/1700000000/file.mkv');
-    assert.equal(media.searchParams.get('X-Plex-Token'), 'transient-abc');
-    assert.ok(!command.includes(TOKEN), 'the long-lived token must not reach the Mac');
-    assert.equal(query.get('position'), '120');
-    assert.equal(query.get('filename'), 'A Film.mkv');
-    assert.equal(query.get('sub'), null);
-    assert.deepEqual(listeners, [], 'Infuse is not followed');
-  });
-
-  test("Plex's subtitle file goes with it; start over leaves the position out", async () => {
-    const calls = [];
-    await client({ ssh: [INFUSE], calls }).handle({ kind: 'play', id: '50', target: 'infuse:mac_studio', resume: false });
-    const query = linkOf(calls[0][2]);
-    assert.equal(query.get('position'), null);
-    const sub = new URL(query.get('sub'));
-    assert.equal(sub.pathname, '/library/streams/77');
-    assert.equal(sub.searchParams.get('X-Plex-Token'), 'transient-abc');
-  });
-
-  test('a season is refused, and so is a Mac not marked infuse', async () => {
-    await assert.rejects(
-      client({ ssh: [INFUSE] }).handle({ kind: 'play', id: '60', target: 'infuse:mac_studio', resume: true }),
-      /one file at a time\. Choose an episode/,
-    );
-    const calls = [];
-    await assert.rejects(
-      client({ ssh: [MAC], calls }).handle({ kind: 'play', id: '10', target: 'infuse:mac_studio', resume: true }),
-      /Mark it infuse: true/,
-    );
-    assert.deepEqual(calls, []);
-  });
-
-  test('open failing says to check Infuse and the login', async () => {
-    await assert.rejects(
-      client({ ssh: [INFUSE], sshAnswer: 'mac_studio: command exited 1' })
-        .handle({ kind: 'play', id: '10', target: 'infuse:mac_studio', resume: true }),
-      /could not open Infuse/,
-    );
-  });
-
-  test('nothing in the link can leave the quoted argument', () => {
-    const bad = "http://pms/x?t=it's'; rm -rf ~; echo (x)! *";
-    const command = infuseCommand(bad, 5, "Bob's Film: (1999)!.mkv", bad);
-    const quoted = command.slice(command.indexOf("'"));
-    assert.match(quoted, /^'[^']*'$/);
-    assert.ok(!/[\s;$`\\]/.test(quoted), quoted);
-  });
-});
-
 describe('IINA watch state reaches Plex', () => {
   const PATH = `${'http://127.0.0.1'}/library/parts/901/1700000000/file.mkv?X-Plex-Token=transient-abc`;
   const status = (over = {}) => ({ position: 120, duration: 5400, paused: false, volume: 100, muted: false, path: PATH, title: 'file.mkv', ...over });
@@ -676,3 +712,499 @@ describe('an episode in IINA', () => {
   });
 });
 
+
+/* ── Finding things ───────────────────────────────────────────────────────── */
+
+describe('search, filters and the things a library is grouped into', () => {
+  test('search answers in shelves of what can be watched, in a fixed order', async () => {
+    seen.searches.length = 0;
+    const result = await client().handle({ kind: 'search', query: '  bob   film ' });
+    assert.equal(seen.searches[0].query, 'bob film');
+    // Films before shows whatever order Plex had them in; music and people left out.
+    assert.deepEqual(result.sections.map((s) => [s.title, s.items.map((i) => i.title)]),
+      [['Movies', ['A Film']], ['TV Shows', ["Bob's Show"]]]);
+  });
+
+  test('a search too short to mean anything asks Plex nothing', async () => {
+    seen.searches.length = 0;
+    const result = await client().handle({ kind: 'search', query: ' a ' });
+    assert.deepEqual(result, { kind: 'search', sections: [] });
+    assert.equal(seen.searches.length, 0);
+  });
+
+  test('a show library filters by unwatched episodes and sorts by the newest episode', async () => {
+    seen.listings.length = 0;
+    await client().handle({ kind: 'open', id: '2', of: 'library', filter: { unwatched: true, sort: 'added', genre: '5' } });
+    const [query] = seen.listings;
+    assert.equal(query.unwatchedLeaves, '1');
+    assert.equal(query.unwatched, undefined);
+    assert.equal(query.sort, 'episode.addedAt:desc');
+    assert.equal(query.genre, '5');
+  });
+
+  test('a filter the panel made up is dropped, not passed on', async () => {
+    seen.listings.length = 0;
+    await client().handle({ kind: 'open', id: '2', of: 'library', filter: { sort: 'title; drop', genre: '../1', unwatched: 'yes' } });
+    assert.deepEqual(Object.keys(seen.listings[0]).sort(), ['X-Plex-Container-Size', 'X-Plex-Container-Start']);
+  });
+
+  test('genres are listed for the filter, by id', async () => {
+    const result = await client().handle({ kind: 'genres', id: '1' });
+    assert.deepEqual(result.genres, [{ id: '5', title: 'Drama' }, { id: '6', title: 'Mystery' }]);
+  });
+
+  test('a library lists its collections, and a collection opens into its films', async () => {
+    const collections = await client().handle({ kind: 'open', id: '1', of: 'library', view: 'collections' });
+    assert.deepEqual(collections.items.map((i) => [i.kind, i.title, i.subtitle, i.playable]),
+      [['collection', 'The Trilogy', 'Collection · 3 items', false]]);
+    const inside = await client().handle({ kind: 'open', id: '80', of: 'collection' });
+    assert.deepEqual(inside.items.map((i) => i.title), ['A Film']);
+  });
+
+  test('a playlist opens into its items, and plays as a queue of itself', async () => {
+    const inside = await client().handle({ kind: 'open', id: '90', of: 'playlist' });
+    assert.deepEqual(inside.items.map((i) => i.kind), ['movie', 'episode']);
+    seen.queues.length = 0;
+    seen.commands.length = 0;
+    await client().handle({ kind: 'play', id: '90', of: 'playlist', target: 'plex:shield-id', resume: true });
+    assert.equal(seen.queues[0].playlistID, '90');
+    assert.equal(seen.queues[0].uri, undefined);
+    assert.equal(seen.commands[0].query.containerKey, '/playQueues/79?window=100&own=1');
+    assert.equal(seen.commands[0].query.offset, '0');
+  });
+});
+
+describe("a title's own page", () => {
+  test('carries what the row does not: the box, the ratings, the cast, the choices', async () => {
+    const { details } = await client().handle({ kind: 'details', id: '10' });
+    assert.equal(details.tagline, 'One night only.');
+    assert.deepEqual(details.facts, ['PG-13', 'Small Pictures']);
+    assert.deepEqual(details.badges, ['4K', 'Dolby Vision', 'Atmos', '7.1']);
+    assert.deepEqual(details.ratings, [{ source: 'Tomatometer', value: '92%' }, { source: 'IMDb', value: '8.4' }]);
+    assert.deepEqual(details.genres, ['Drama', 'Mystery']);
+    assert.deepEqual(details.directors, ['A. Director']);
+    assert.deepEqual(details.cast.map((c) => [c.name, c.role]), [['An Actor', 'The Lead'], ['B. Actor', null]]);
+    // A face Plex keeps on its own CDN still comes through the server.
+    assert.match(details.cast[0].art, /^\/img\/art\?k=[0-9a-f]{16}$/);
+    assert.equal(details.cast[1].art, null);
+    assert.deepEqual(details.versions, [{ index: 0, label: '4K · HEVC · 58 Mbps' }, { index: 1, label: '1080p · H264 · 8.0 Mbps' }]);
+    assert.deepEqual(details.audio.map((a) => [a.id, a.selected]), [['201', true], ['202', false]]);
+    assert.deepEqual(details.subtitles.map((a) => [a.id, a.label, a.selected]), [['0', 'None', true], ['301', 'English (SRT)', false]]);
+    assert.deepEqual(details.extras.map((e) => [e.kind, e.title, e.subtitle]), [['clip', 'Trailer', 'Trailer · 3 min']]);
+    assert.ok(!JSON.stringify(details).includes(TOKEN));
+  });
+
+  test('a show says how much is left and which episode to carry on with', async () => {
+    const { details } = await client().handle({ kind: 'details', id: '40' });
+    assert.deepEqual(details.facts, ['8 unwatched']);
+    assert.equal(details.next.id, '51');
+    assert.equal(details.next.subtitle, "Bob's Show · S1 E2");
+    assert.deepEqual(details.badges, []);
+  });
+
+  test('watched and unwatched are told to the server', async () => {
+    seen.reports.length = 0;
+    await client().handle({ kind: 'mark', id: '10', watched: true });
+    await client().handle({ kind: 'mark', id: '10', watched: false });
+    assert.deepEqual(seen.reports.map((r) => [r.path, r.query.key]), [['/:/scrobble', '10'], ['/:/unscrobble', '10']]);
+  });
+
+  test('what was chosen on the page is set on the server before it plays, and the version is named', async () => {
+    seen.parts.length = 0;
+    seen.commands.length = 0;
+    await client().handle({ kind: 'play', id: '10', target: 'plex:shield-id', resume: true, audio: '202', subtitles: '0', version: 1 });
+    // The second version's own part, since that is the file that will play.
+    assert.deepEqual(seen.parts, [{ method: 'PUT', path: '/library/parts/902', query: { audioStreamID: '202', subtitleStreamID: '0', allParts: '1' } }]);
+    assert.equal(seen.commands[0].query.mediaIndex, '1');
+  });
+
+  test("a track that is not this file's is not set, and Plex's own version stands", async () => {
+    seen.parts.length = 0;
+    seen.commands.length = 0;
+    await client().handle({ kind: 'play', id: '10', target: 'plex:shield-id', resume: true, audio: '999', subtitles: '../1', version: 7 });
+    assert.deepEqual(seen.parts, []);
+    assert.equal(seen.commands[0].query.mediaIndex, undefined);
+  });
+});
+
+/* ── Remote control ───────────────────────────────────────────────────────── */
+
+describe('reading a timeline', () => {
+  test('XML, as players send it', () => {
+    const [music, video] = parseTimelines(timelineXml({ ...PILOT, key: '/library/metadata/50?a=1&amp;b=2' }));
+    assert.equal(music.state, 'stopped');
+    assert.equal(video.type, 'video');
+    assert.equal(video.time, 720000);
+    assert.equal(video.ratingKey, '50');
+    assert.ok(video.controllable.has('seekTo'));
+    assert.equal(video.subtitleStreamID, '77');
+  });
+
+  test('JSON, from a player that answers that way, with the key standing in for the ratingKey', () => {
+    const [video] = parseTimelines(JSON.stringify({ MediaContainer: { Timeline: [
+      { type: 'video', state: 'paused', time: 5000, duration: 60000, key: '/library/metadata/123' },
+    ] } }));
+    assert.equal(video.state, 'paused');
+    assert.equal(video.time, 5000);
+    assert.equal(video.ratingKey, '123');
+    assert.equal(video.controllable, null);
+  });
+
+  test('anything else is nothing playing, not an error', () => {
+    assert.deepEqual(parseTimelines('<html>nope</html>'), []);
+    assert.deepEqual(parseTimelines('{not json'), []);
+    assert.deepEqual(parseTimelines(''), []);
+  });
+});
+
+const TV = { id: 'living', name: 'Living Room', host: '127.0.0.1', shortcuts: [] };
+
+/** What the server lists while the pilot plays on the Apple TV. */
+const PILOT_SESSION = {
+  sessionKey: '5', ratingKey: '50', type: 'episode', title: 'Pilot', grandparentTitle: "Bob's Show", parentIndex: 1, index: 1,
+  duration: 1_800_000, viewOffset: 700_000, grandparentThumb: '/library/metadata/40/thumb/1',
+  User: { title: 'spencer' },
+  Player: { machineIdentifier: 'atv-plex-id', title: 'Living Room', product: 'Plex for Apple TV', state: 'playing', address: '127.0.0.1', local: true },
+  Session: { id: 'abc' },
+  TranscodeSession: { videoDecision: 'transcode', height: 1080 },
+};
+
+async function settle(plex) {
+  // The episode after this one is looked up behind the first reading.
+  await plex.refresh();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  return plex.refresh();
+}
+
+describe('what the players are doing', () => {
+  test('an Apple TV with Plex open says exactly where it is, and what it will take', async () => {
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    try {
+      const live = await settle(client({ appleTvs: [TV] }));
+      const room = live.players.find((p) => p.id === 'atv:living');
+      assert.equal(room.ready, true);
+      assert.equal(room.name, 'Living Room');
+      const now = room.playing;
+      assert.equal(now.item.id, '50');
+      assert.equal(now.item.subtitle, "Bob's Show · S1 E1");
+      assert.equal(now.state, 'playing');
+      // The player's own position, not the server's older one.
+      assert.equal(now.position, 720);
+      assert.equal(now.duration, 1800);
+      assert.deepEqual(now.can, ['play', 'pause', 'stop', 'seek', 'back', 'forward', 'next', 'previous', 'audio', 'subtitles']);
+      // What the player says is on, not what Plex would have chosen.
+      assert.deepEqual(now.audio.map((a) => [a.id, a.selected]), [['70', false], ['71', true]]);
+      assert.deepEqual(now.subtitles.filter((s) => s.selected).map((s) => s.id), ['77']);
+      // Intro and credits; a commercial marker is not one to skip from here.
+      assert.deepEqual(now.markers, [{ kind: 'intro', from: 30, to: 90 }, { kind: 'credits', from: 1700, to: 1790 }]);
+      assert.deepEqual([now.next.id, now.next.title], ['51', 'S1 E2 · Second']);
+      assert.equal(now.delivery, 'Transcoding to 1080p');
+      assert.deepEqual(live.sessions.map((s) => [s.user, s.device, s.target, s.title, s.position]),
+        [['spencer', 'Living Room', 'atv:living', 'Pilot', 720]]);
+      assert.ok(!JSON.stringify(live).includes(TOKEN));
+    } finally {
+      playing.video = null;
+      sessions = [];
+    }
+  });
+
+  test('an Apple TV with nothing on is ready and idle; one that is asleep is not asked', async () => {
+    seen.atPlayers.length = 0;
+    const idle = await client({ appleTvs: [TV] }).refresh();
+    assert.deepEqual(idle.players.map((p) => [p.id, p.ready, p.playing]), [['atv:living', true, null]]);
+    seen.atPlayers.length = 0;
+    const asleep = await client({ appleTvs: [TV], power: 'off' }).refresh();
+    assert.deepEqual(asleep.players.map((p) => [p.id, p.ready, p.playing]), [['atv:living', false, null]]);
+    assert.equal(seen.atPlayers.length, 0);
+  });
+
+  test('Plex that will not say what it is playing is still followed, through the server', async () => {
+    playing.silent = true;
+    sessions = [{ ...PILOT_SESSION, Player: { ...PILOT_SESSION.Player, state: 'paused' }, TranscodeSession: undefined }];
+    try {
+      const plex = client({ appleTvs: [TV] });
+      const live = await settle(plex);
+      const now = live.players[0].playing;
+      assert.equal(live.players[0].ready, true, 'it answered who it is, so it can be sent commands');
+      assert.equal(now.state, 'paused');
+      assert.equal(now.position, 700);
+      assert.equal(now.delivery, 'Direct Play');
+      // The server's own record of which tracks are on.
+      assert.deepEqual(now.audio.filter((a) => a.selected).map((a) => a.id), ['70']);
+    } finally {
+      playing.silent = false;
+      sessions = [];
+    }
+  });
+
+  test('an Apple TV whose Plex offers no remote control is found by its address, with the remote tvOS has', async () => {
+    // Nothing listens for Plex there, but the server has a session from it.
+    const tv = { ...TV, host: '127.0.0.2' };
+    sessions = [{ ...PILOT_SESSION, Player: { ...PILOT_SESSION.Player, address: '127.0.0.2', machineIdentifier: 'other-id' } }];
+    try {
+      const calls = [];
+      const plex = client({ appleTvs: [tv], calls });
+      const live = await settle(plex);
+      const room = live.players[0];
+      assert.equal(room.ready, false);
+      assert.equal(room.playing.item.id, '50');
+      assert.deepEqual(room.playing.can, ['play', 'pause', 'stop', 'back', 'forward']);
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'play_pause' });
+      assert.deepEqual(calls, [['command', 'living', 'pause']]);
+      assert.equal(plex.live.players[0].playing.state, 'paused');
+      await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 60 }), /not taking commands/);
+    } finally {
+      sessions = [];
+    }
+  });
+
+  test('panels are told when something changes, and not when only the clock has', async () => {
+    const lives = [];
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    try {
+      const plex = client({ appleTvs: [TV], lives });
+      await settle(plex);
+      const told = lives.length;
+      await plex.refresh();
+      await plex.refresh();
+      assert.equal(lives.length, told, 'the same reading twice is not news');
+      playing.video = { ...PILOT, state: 'paused' };
+      await plex.refresh();
+      assert.equal(lives.length, told + 1);
+      assert.equal(lives.at(-1).players[0].playing.state, 'paused');
+    } finally {
+      playing.video = null;
+      sessions = [];
+    }
+  });
+
+  test('a film that stops is gone at once, whatever the server still lists', async () => {
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    try {
+      const plex = client({ appleTvs: [TV] });
+      await settle(plex);
+      playing.video = null;
+      const live = await plex.refresh();
+      assert.equal(live.players[0].playing, null);
+    } finally {
+      playing.video = null;
+      sessions = [];
+    }
+  });
+});
+
+describe('the remote', () => {
+  /** A client with the pilot playing on the Apple TV, already read. */
+  async function watching(extra = {}) {
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    const plex = client({ appleTvs: [TV], ...extra });
+    await settle(plex);
+    seen.commands.length = 0;
+    seen.atPlayers.length = 0;
+    return plex;
+  }
+  const done = () => { playing.video = null; sessions = []; };
+
+  test('pause goes to Plex on the player, with the transient token, and shows at once', async () => {
+    const plex = await watching();
+    try {
+      assert.deepEqual(await plex.handle({ kind: 'control', target: 'atv:living', op: 'play_pause' }), { kind: 'ok' });
+      const [command] = seen.commands;
+      assert.equal(command.path, '/player/playback/pause');
+      assert.equal(command.query.type, 'video');
+      assert.equal(command.target, 'atv-plex-id');
+      assert.equal(command.token, 'transient-abc');
+      assert.ok(seen.atPlayers.every((r) => r.header !== TOKEN && r.query !== TOKEN));
+      // Not waiting to hear it back.
+      assert.equal(plex.live.players[0].playing.state, 'paused');
+      assert.equal(plex.live.sessions[0].state, 'paused');
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'play_pause' });
+      assert.equal(seen.commands[1].path, '/player/playback/play');
+    } finally { done(); }
+  });
+
+  test('seeking, stepping and skipping are all a position to go to', async () => {
+    const plex = await watching();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 60 });
+      assert.deepEqual([seen.commands[0].path, seen.commands[0].query.offset], ['/player/playback/seekTo', '60000']);
+      assert.equal(plex.live.players[0].playing.position, 60);
+      // Sixty seconds in is inside the intro, which ends at ninety.
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'skip' });
+      assert.equal(seen.commands[1].query.offset, '90000');
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'back' });
+      const back = Number(seen.commands[2].query.offset);
+      assert.ok(back >= 80000 && back < 81000, `back went to ${back}`);
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'forward' });
+      const forward = Number(seen.commands[3].query.offset);
+      assert.ok(forward >= 110000 && forward < 111000, `forward went to ${forward}`);
+      await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'skip' }), /nothing to skip/);
+      await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 'soon' }), /Not a position/);
+    } finally { done(); }
+  });
+
+  test('a seek past the end stops short of it', async () => {
+    const plex = await watching();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 99999 });
+      assert.equal(seen.commands[0].query.offset, '1799000');
+    } finally { done(); }
+  });
+
+  test("audio and subtitles are chosen from the file's own, and nothing else", async () => {
+    const plex = await watching();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'subtitles', value: '0' });
+      assert.deepEqual([seen.commands[0].path, seen.commands[0].query.subtitleStreamID], ['/player/playback/setStreams', '0']);
+      assert.deepEqual(plex.live.players[0].playing.subtitles.filter((s) => s.selected).map((s) => s.id), ['0']);
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '70' });
+      assert.equal(seen.commands[1].query.audioStreamID, '70');
+      await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '201' }), /not one of its tracks/);
+      assert.equal(seen.commands.length, 2);
+    } finally { done(); }
+  });
+
+  test('stop clears the card and the session without waiting', async () => {
+    const plex = await watching();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'stop' });
+      assert.equal(seen.commands[0].path, '/player/playback/stop');
+      assert.equal(plex.live.players[0].playing, null);
+      assert.deepEqual(plex.live.sessions, []);
+    } finally { done(); }
+  });
+
+  test('Up Next plays the episode it named, from its start', async () => {
+    const plex = await watching();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'up_next' });
+      const command = seen.commands.find((c) => c.path === '/player/playback/playMedia');
+      assert.equal(command.query.key, '/library/metadata/51');
+      assert.equal(command.query.offset, '0');
+    } finally { done(); }
+  });
+
+  test('a command for nothing, or for nowhere, says so', async () => {
+    const plex = client({ appleTvs: [TV] });
+    await plex.refresh();
+    await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'pause' }), /Nothing is playing on Living Room/);
+    await assert.rejects(plex.handle({ kind: 'control', target: 'atv:nowhere', op: 'pause' }), /not available/);
+    await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'explode' }), /Unknown Plex command/);
+  });
+
+  test('moving to another room starts it there where it has got to, then stops it here', async () => {
+    // plex.tv has the Shield at an address of its own, so the two are told apart.
+    resources = [
+      { name: 'Bedroom Shield', product: 'Plex for Android (TV)', clientIdentifier: 'shield-id', provides: 'player',
+        presence: true, connections: [{ address: '127.0.0.1', port: realPlayer.address().port, local: true }] },
+    ];
+    const plex = await watching();
+    seen.realCommands.length = 0;
+    try {
+      assert.deepEqual(await plex.handle({ kind: 'move', from: 'atv:living', to: 'plex:shield-id' }), { kind: 'played', target: 'plex:shield-id' });
+      const [start] = seen.realCommands;
+      assert.equal(start.path, '/player/playback/playMedia');
+      assert.equal(start.query.key, '/library/metadata/50');
+      const offset = Number(start.query.offset);
+      assert.ok(offset >= 720000 && offset < 722000, `it started at ${offset}`);
+      assert.deepEqual(seen.commands.map((c) => c.path), ['/player/playback/stop']);
+      await assert.rejects(plex.handle({ kind: 'move', from: 'atv:living', to: 'atv:living' }), /already playing there/);
+    } finally {
+      resources = [];
+      done();
+    }
+  });
+
+  test('a room that will not start leaves it playing where it was', async () => {
+    const plex = await watching();
+    try {
+      await assert.rejects(plex.handle({ kind: 'move', from: 'atv:living', to: 'plex:nobody' }), /no longer available/);
+      assert.deepEqual(seen.commands, []);
+      assert.equal(plex.live.players[0].playing.state, 'playing');
+    } finally { done(); }
+  });
+});
+
+describe('showing a title on the television', () => {
+  test("it goes to Plex that is open and idle, as the title's own page", async () => {
+    seen.commands.length = 0;
+    const calls = [];
+    const plex = client({ appleTvs: [TV], calls });
+    await plex.refresh();
+    await plex.handle({ kind: 'show', id: '10', target: 'atv:living' });
+    const [command] = seen.commands;
+    assert.equal(command.path, '/player/mirror/details');
+    assert.equal(command.query.key, '/library/metadata/10');
+    assert.equal(command.query.machineIdentifier, MACHINE);
+    assert.equal(command.query.token, 'transient-abc');
+    assert.deepEqual(calls, [], 'nothing is woken or opened for it');
+  });
+
+  test('never over something that is playing, and never by waking anything', async () => {
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    try {
+      const plex = client({ appleTvs: [TV] });
+      await settle(plex);
+      seen.commands.length = 0;
+      await assert.rejects(plex.handle({ kind: 'show', id: '10', target: 'atv:living' }), /is playing something/);
+      assert.deepEqual(seen.commands, []);
+    } finally {
+      playing.video = null;
+      sessions = [];
+    }
+    const calls = [];
+    const asleep = client({ appleTvs: [TV], power: 'off', calls });
+    await asleep.refresh();
+    await assert.rejects(asleep.handle({ kind: 'show', id: '10', target: 'atv:living' }), /Plex is not open on Living Room/);
+    assert.deepEqual(calls, []);
+  });
+});
+
+describe('the players check', () => {
+  test('says what each part answered, for an Apple TV with Plex open', async () => {
+    playing.video = PILOT;
+    sessions = [PILOT_SESSION];
+    try {
+      const result = await client({ appleTvs: [TV] }).handle({ kind: 'check' });
+      assert.equal(result.kind, 'check');
+      assert.deepEqual(result.server.map((r) => [r.label, r.ok]), [
+        ['Plex Media Server', true],
+        ['Short-lived tokens', true],
+        ['Players the server has heard advertising', null],
+        ['Players plex.tv lists on this network', null],
+      ]);
+      assert.equal(result.server[0].detail, 'Basement');
+      const [tv] = result.players;
+      assert.equal(tv.name, 'Living Room');
+      const by = Object.fromEntries(tv.rows.map((r) => [r.label, r]));
+      assert.equal(by['Apple TV'].detail, 'On, showing Plex');
+      assert.equal(by['Plex remote control at 127.0.0.1'].ok, true);
+      assert.match(by['Plex remote control at 127.0.0.1'].detail, /Plex for Apple TV/);
+      assert.equal(by['Says what it is playing'].ok, true);
+      assert.match(by['Says what it is playing'].detail, /^playing, 720 s in · takes playPause/);
+      assert.match(by['Session on the server'].detail, /Bob's Show – Pilot \(playing\) · Plex for Apple TV/);
+      assert.ok(!JSON.stringify(result).includes(TOKEN));
+      assert.ok(!JSON.stringify(result).includes('transient-abc'));
+    } finally {
+      playing.video = null;
+      sessions = [];
+    }
+  });
+
+  test('says which thing to fix when Plex is not answering', async () => {
+    const tv = { ...TV, host: '127.0.0.2' };
+    const front = await client({ appleTvs: [tv] }).handle({ kind: 'check' });
+    const row = front.players[0].rows.find((r) => r.label.startsWith('Plex remote control'));
+    assert.equal(row.ok, false);
+    assert.match(row.detail, /nothing is listening on port \d+ — Plex is in front, so check "Advertise as player"/);
+    const elsewhere = await client({ appleTvs: [tv], app: 'Netflix' }).handle({ kind: 'check' });
+    assert.match(elsewhere.players[0].rows.find((r) => r.label.startsWith('Plex remote control')).detail, /open Plex on it and check again/);
+    // With nothing known to ask, the timeline row is left out rather than failed.
+    assert.equal(front.players[0].rows.some((r) => r.label === 'Says what it is playing'), false);
+  });
+});

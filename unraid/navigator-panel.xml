@@ -226,7 +226,7 @@
     Target="PLEX_URL"
     Default=""
     Mode=""
-    Description="Your Plex Media Server's LAN address, for example http://192.168.1.20:32400. Adds a Plex tab to the Apple TV screen to browse Plex and choose where to play. Use an address the Apple TVs can reach - they fetch the media from it themselves."
+    Description="Your Plex Media Server's LAN address, for example http://192.168.1.20:32400. Adds a Plex page to browse Plex, play on an Apple TV and control what is playing. Use an address the Apple TVs can reach - they fetch the media from it themselves."
     Type="Variable"
     Display="advanced"
     Required="false"

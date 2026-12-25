@@ -5,6 +5,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlaybackTest } from '~/components/PlaybackTest.tsx';
+import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, reloadPanel } from '~/net/auth.ts';
 import {
@@ -327,6 +328,8 @@ export function Settings() {
           Controls. Each panel remembers its own. Settings and any open panel are
           never remembered.
         </p>
+
+        {h?.plex === true ? <PlexSettings /> : null}
 
         <div class="section-head">
           <h2 class="section-title">Page layout</h2>

@@ -8,6 +8,8 @@ import { markActivity } from '~/state/ui.ts';
 import { getToken } from '~/net/auth.ts';
 import { controlsConfig } from '~/config/index.ts';
 import { AppleTvServiceLogo, appleTvServiceLogoUrl } from '~/components/AppleTvServiceLogo.tsx';
+import { PlexNow } from '~/components/PlexRemote.tsx';
+import { plexOnAppleTv, plexStateLabel } from '~/state/plex.ts';
 import type { AppleTvCommand, AppleTvState } from '@shared/protocol.ts';
 
 /**
@@ -56,8 +58,17 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
     markActivity();
   };
   const appLogo = tv.app ? appleTvServiceLogoUrl(tv.app) : null;
+  /*
+   * While Plex is playing here the card is Plex's: its poster, its scrubber,
+   * its audio and subtitle choices, Skip Intro. The Apple TV says very little
+   * about what an app is playing and can be asked to do less; Plex says all
+   * of it. The swipe pad beside it is unchanged — it is still how you get
+   * around the Apple TV, Plex included.
+   */
+  const plexPlayer = plexOnAppleTv(tv.id);
+  const plexPlaying = plexPlayer?.playing ?? null;
   const status = tv.pairing === 'pin' ? 'Enter PIN from TV' : tv.reachable ?
-    (tv.power === 'off' ? 'Off' : 'Connected') : 'Unavailable';
+    (tv.power === 'off' ? 'Off' : plexPlaying ? `${plexStateLabel(plexPlaying.state)} in Plex` : 'Connected') : 'Unavailable';
 
   return (
     <section class="apple-tv-card">
@@ -91,8 +102,10 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
       <div
         class="apple-tv-content"
         data-remote={remoteOpen ? 'open' : 'closed'}
+        data-plex={plexPlaying ? '' : undefined}
         onPointerDown={keepOpen}
       >
+        {plexPlayer && plexPlaying ? <PlexNow player={plexPlayer} playing={plexPlaying} /> : (
         <div class="apple-tv-media">
           {/* Live TV (YouTube TV, most sports apps) publishes no artwork at
               all, so the square used to sit empty under a perfectly good
@@ -129,6 +142,7 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
             </div>
           </div>
         </div>
+        )}
 
         {remoteOpen ? (
         <div class="apple-tv-remote" aria-label={`${tv.name} remote`}>

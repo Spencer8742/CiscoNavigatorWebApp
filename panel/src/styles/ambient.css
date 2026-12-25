@@ -583,6 +583,15 @@ html[data-look='ambient'] .plex-poster {
   box-shadow: none;
 }
 
+/* The rooms are on the sky too, so each is a piece of glass like a shelf. */
+html[data-look='ambient'] .plex-room {
+  border-color: var(--border);
+}
+
+html[data-look='ambient'] .plex-page-credits {
+  color: var(--text-dim);
+}
+
 html[data-look='ambient'] .plex-card-sub {
   color: var(--text-dim);
 }

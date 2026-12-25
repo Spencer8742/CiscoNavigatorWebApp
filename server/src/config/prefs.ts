@@ -248,6 +248,20 @@ export class PrefsStore {
       return null;
     }
 
+    /*
+     * Which Apple TV is this panel's. Chosen in Settings, so unlike the two
+     * above it is announced: another panel sharing the id should follow.
+     */
+    if (key === 'plexRoom') {
+      const id = rememberedIdOf(value);
+      if (id === undefined) return `"${String(value)}" is not a valid plexRoom (expected an id or null)`;
+      if (current.plexRoom === id) return null;
+
+      this.#apply(panelId, { plexRoom: id });
+      log.info(`Preference plexRoom = ${id ?? 'automatic'} (${who})`);
+      return null;
+    }
+
     if ((BOOLEAN_PREFS as readonly string[]).includes(key)) {
       if (typeof value !== 'boolean') {
         return `"${value}" is not valid for ${key} (expected true or false)`;
@@ -411,7 +425,7 @@ function readScope(
     if (lastPage) scope.lastPage = lastPage;
   }
 
-  for (const key of ['lastRoom', 'lastControlPage'] as const) {
+  for (const key of ['lastRoom', 'lastControlPage', 'plexRoom'] as const) {
     if (stored[key] === null || stored[key] === undefined) continue;
     const id = rememberedIdOf(stored[key]);
     if (id) scope[key] = id;

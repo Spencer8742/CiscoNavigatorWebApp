@@ -456,9 +456,16 @@ async function main(): Promise<void> {
   };
 
   let hub!: Hub;
+  // Built further down, once the things it needs exist; until then there is
+  // nobody to tell.
+  let plexClient: PlexClient | undefined;
   const appleTv = new AppleTvBridge(
     join(dirname(env.configPath), 'apple-tv.json'),
-    (states) => hub?.broadcastAppleTvs(states),
+    (states) => {
+      hub?.broadcastAppleTvs(states);
+      // Plex opening or closing on an Apple TV shows up here first.
+      plexClient?.appleTvsChanged(states);
+    },
   );
 
   // IINA on the Macs in controls.ssh marked `iina: true`, over the same SSH
@@ -483,7 +490,11 @@ async function main(): Promise<void> {
     runSsh: (host, command) => controls.runSsh(host, command),
     iinaWatch: (host, listener) => iina.watch(host, listener),
     iinaMpv: (host, args) => iina.mpv(host, args),
+    onLive: (live) => hub?.broadcastPlex(live),
+    // Players are only asked what they are doing while a panel can show it.
+    watching: () => (hub?.panelCount ?? 0) > 0,
   });
+  plexClient = plex;
 
   hub = new Hub(server, {
     auth,
@@ -583,6 +594,12 @@ async function main(): Promise<void> {
 
     onBrowse: (req) => sonosBrowser.browse(req),
     onPlex: (req) => plex.handle(req),
+    getPlexLive: () => {
+      // A panel connecting is the moment to look: the last reading may be
+      // from before the last one left.
+      plex.poke();
+      return plex.live;
+    },
 
     getSources: () => musicSourceList(),
     onLink: (sid, op) => linkService(sid, op),
@@ -705,6 +722,7 @@ async function main(): Promise<void> {
   });
 
   haClient.start();
+  plex.start();
   meetingRefresher.start();
   notificationRules.start();
   sonosClient.start();
@@ -1174,6 +1192,7 @@ async function main(): Promise<void> {
     castKeeper.stop();
     controls.stop();
     appleTv.stop();
+    plex.stop();
     hub.close();
     config.close();
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));
