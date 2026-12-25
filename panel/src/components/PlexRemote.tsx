@@ -1,0 +1,477 @@
+import { useEffect, useState } from 'preact/hooks';
+import { Artwork } from '~/components/Artwork.tsx';
+import { Icon } from '~/components/Icon.tsx';
+import { Pressable } from '~/components/Pressable.tsx';
+import { Progress } from '~/components/Progress.tsx';
+import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
+import { plex, plexControl } from '~/net/socket.ts';
+import { iinaPlayers } from '~/state/controls.ts';
+import {
+  plexHome,
+  plexLive,
+  plexMarkerOf,
+  plexPlayersById,
+  plexPositionOf,
+  plexStateLabel,
+} from '~/state/plex.ts';
+import { markActivity, showToast } from '~/state/ui.ts';
+import {
+  PLEX_STEP_BACK,
+  PLEX_STEP_FORWARD,
+  type PlexControlOp,
+  type PlexPlayerState,
+  type PlexPlaying,
+  type PlexSession,
+  type PlexStream,
+} from '@shared/protocol.ts';
+
+/**
+ * The Plex remote: what a player has on, and everything it can be asked to do
+ * about it.
+ *
+ * One component, drawn in three places — on an Apple TV's card while Plex is
+ * in front, in a sheet over the Plex page, and nowhere else — so the keys are
+ * the same keys wherever they are met.
+ *
+ * Which keys exist is the player's to say (`playing.can`). A Plex app that
+ * answers remote control gets all of them; an Apple TV whose Plex does not
+ * still gets play, pause and the two steps through the Apple TV itself, and
+ * nothing is drawn that would do nothing when pressed.
+ */
+
+/** A place a film could be carried on. */
+interface Destination {
+  id: string;
+  name: string;
+  appleTv: boolean;
+}
+
+/** How many other Apple TVs get a "Move to" key of their own before the rest go behind one. */
+const DIRECT_MOVES = 2;
+
+type Picker = 'audio' | 'subtitles' | 'move';
+
+export function PlexNow({ player, playing, inline = false }: {
+  player: PlexPlayerState;
+  playing: PlexPlaying;
+  /**
+   * Open a choice in place rather than in a sheet of its own. For when this
+   * is already inside one: a sheet opened from a sheet is laid out against
+   * the sheet under it, not the screen.
+   */
+  inline?: boolean;
+}) {
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const toggle = (which: Picker): void => {
+    markActivity();
+    setPicker((open) => (open === which ? null : which));
+  };
+  const [moving, setMoving] = useState<string | null>(null);
+  const can = (what: PlexPlaying['can'][number]): boolean => playing.can.includes(what);
+
+  const send = (op: PlexControlOp, value?: number | string): void => {
+    markActivity();
+    plexControl(player.id, op, value);
+  };
+
+  const places = destinationsFrom(player.id);
+  const direct = places.filter((place) => place.appleTv).slice(0, DIRECT_MOVES);
+  const more = places.length > direct.length;
+
+  const move = (to: Destination): void => {
+    if (moving) return;
+    markActivity();
+    setPicker(null);
+    setMoving(to.id);
+    plex({ kind: 'move', from: player.id, to: to.id })
+      .then(() => showToast(`Now playing on ${to.name}`))
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not move it', 'error'))
+      .finally(() => setMoving(null));
+  };
+
+  const chosen = (streams: PlexStream[]): string | undefined => streams.find((stream) => stream.selected)?.label;
+  const running = playing.state === 'playing';
+  const togglable = can('play') || can('pause');
+
+  const streams = picker === 'audio' ? playing.audio : playing.subtitles;
+  const choice =
+    picker === 'move' ? (
+      <>
+        {places.map((place) => (
+          <Pressable key={place.id} class="play-option" onPress={() => move(place)} ariaLabel={`Move to ${place.name}`}>
+            <Icon name={place.appleTv ? 'tv' : 'desktop'} size="1.3rem" />
+            <span class="truncate">{place.name}</span>
+          </Pressable>
+        ))}
+        <p class="sheet-hint">It starts there where it has got to here, and then stops here.</p>
+      </>
+    ) : picker ? (
+      <OptionRow
+        ariaLabel={PICKER_TITLE[picker]}
+        options={streams.map((stream) => ({ value: stream.id, label: stream.label }))}
+        value={streams.find((stream) => stream.selected)?.id}
+        onSelect={(value) => {
+          send(picker, value);
+          setPicker(null);
+        }}
+      />
+    ) : null;
+
+  return (
+    <div class="plex-now">
+      <div class="plex-now-art">
+        <Artwork src={playing.item.art} icon="tv" iconSize="2.5rem" />
+      </div>
+
+      <div class="plex-now-head">
+        <span class="apple-tv-app">
+          Plex{playing.state === 'buffering' ? ' · Buffering' : ''}
+          {playing.delivery ? ` · ${playing.delivery}` : ''}
+        </span>
+        <strong class="plex-now-title">{playing.item.title}</strong>
+        {playing.item.subtitle ? <span class="plex-now-sub truncate">{playing.item.subtitle}</span> : null}
+      </div>
+
+      {/* Its own block rather than more of the head: beside an open swipe pad
+          the poster shrinks to a thumbnail next to the title, and the keys
+          take the full width under both. */}
+      <div class="plex-now-controls">
+        <Progress
+          elapsed={playing.position}
+          elapsedAt={playing.positionAt}
+          duration={playing.duration}
+          running={running}
+          onSeek={can('seek') ? (seconds) => send('seek', seconds) : undefined}
+        />
+
+        <SkipRow playing={playing} onSkip={() => send('skip')} onNext={() => send('up_next')} />
+
+        <div class="apple-tv-transport plex-now-transport">
+          {can('previous') ? <Key icon="prev" label="Previous" onPress={() => send('previous')} /> : null}
+          {can('back') ? (
+            <Key icon="rewind" label={`Back ${PLEX_STEP_BACK} seconds`} onPress={() => send('back')} />
+          ) : null}
+          {togglable ? (
+            <Key
+              icon={running ? 'pause' : 'play'}
+              label={running ? 'Pause' : 'Play'}
+              primary
+              onPress={() => send('play_pause')}
+            />
+          ) : null}
+          {can('forward') ? (
+            <Key icon="forward" label={`Forward ${PLEX_STEP_FORWARD} seconds`} onPress={() => send('forward')} />
+          ) : null}
+          {can('next') ? <Key icon="next" label="Next" onPress={() => send('next')} /> : null}
+          {can('stop') ? <Key icon="stop" label="Stop" onPress={() => send('stop')} /> : null}
+        </div>
+
+        <div class="iina-pickers">
+          {can('subtitles') && playing.subtitles.length > 1 ? (
+            <Pressable class="iina-pick" onPress={() => toggle('subtitles')} ariaLabel="Subtitles">
+              <span class="iina-pick-label">Subtitles</span>
+              <span class="truncate">{chosen(playing.subtitles) ?? 'None'}</span>
+            </Pressable>
+          ) : null}
+          {can('audio') && playing.audio.length > 1 ? (
+            <Pressable class="iina-pick" onPress={() => toggle('audio')} ariaLabel="Audio track">
+              <span class="iina-pick-label">Audio</span>
+              <span class="truncate">{chosen(playing.audio) ?? 'Default'}</span>
+            </Pressable>
+          ) : null}
+          {direct.map((place) => (
+            <Pressable
+              key={place.id}
+              class="iina-pick plex-move"
+              onPress={() => move(place)}
+              disabled={moving !== null}
+              ariaLabel={`Move to ${place.name}`}
+            >
+              <span class="iina-pick-label">{moving === place.id ? 'Moving to' : 'Move to'}</span>
+              <span class="plex-move-name">
+                {moving === place.id ? <span class="spinner plex-spinner" /> : null}
+                <span class="truncate">{place.name}</span>
+              </span>
+            </Pressable>
+          ))}
+          {more ? (
+            <Pressable
+              class="iina-pick plex-move"
+              onPress={() => toggle('move')}
+              disabled={moving !== null}
+              ariaLabel="Move somewhere else"
+            >
+              <span class="iina-pick-label">{moving && !direct.some((d) => d.id === moving) ? 'Moving' : 'Move to'}</span>
+              <span class="plex-move-name">
+                {moving && !direct.some((d) => d.id === moving) ? <span class="spinner plex-spinner" /> : null}
+                <span>{direct.length ? 'Elsewhere…' : 'Choose…'}</span>
+              </span>
+            </Pressable>
+          ) : null}
+        </div>
+      </div>
+
+      {picker && inline ? (
+        <div class="plex-now-choice">
+          <div class="sheet-section-label">{PICKER_TITLE[picker]}</div>
+          {choice}
+        </div>
+      ) : picker ? (
+        <Sheet title={PICKER_TITLE[picker]} subtitle={playing.item.title} onClose={() => setPicker(null)}>
+          <SheetSection>{choice}</SheetSection>
+        </Sheet>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Skip Intro, Skip Credits and the next episode.
+ *
+ * Its own component because it is the one part of the remote that has to
+ * look at the clock: whether a marker is on screen depends on a position the
+ * panel is working out, so this ticks once a second — and only while there
+ * is a marker to wait for and the picture is moving.
+ */
+function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: () => void; onNext: () => void }) {
+  const [, setTick] = useState(0);
+  const waiting = playing.state === 'playing' && playing.markers.length > 0;
+
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, [waiting]);
+
+  const marker = playing.can.includes('seek') ? plexMarkerOf(playing) : null;
+  if (!marker && !playing.next) return null;
+
+  return (
+    <div class="iina-skip-row">
+      {marker ? (
+        <Pressable class="iina-skip" onPress={onSkip}>
+          {marker.kind === 'intro' ? 'Skip Intro' : 'Skip Credits'}
+          <Icon name="forward" size="1.1rem" />
+        </Pressable>
+      ) : null}
+      {playing.next ? (
+        <Pressable class="iina-next" onPress={onNext} ariaLabel={`Play next: ${playing.next.title}`}>
+          <Artwork src={playing.next.art} icon="tv" />
+          <span class="iina-next-text">
+            <span class="iina-next-label">Up next</span>
+            <span class="truncate">{playing.next.title}</span>
+          </span>
+          <Icon name="play" size="1.2rem" />
+        </Pressable>
+      ) : null}
+    </div>
+  );
+}
+
+const PICKER_TITLE: Record<Picker, string> = { audio: 'Audio', subtitles: 'Subtitles', move: 'Move to' };
+
+function Key({ icon, label, onPress, primary = false }: {
+  icon: string;
+  label: string;
+  onPress: () => void;
+  primary?: boolean;
+}) {
+  return (
+    <Pressable class={primary ? 'apple-tv-key is-primary' : 'apple-tv-key'} onPress={onPress} ariaLabel={label}>
+      <Icon name={icon} size="1.35rem" />
+    </Pressable>
+  );
+}
+
+/** Everywhere else this could be carried on: the other Apple TVs first, then anything else. */
+function destinationsFrom(id: string): Destination[] {
+  const players = plexLive.value.players.filter((player) => player.id !== id);
+  return [
+    ...players
+      .filter((player) => player.appleTv !== null)
+      .map((player) => ({ id: player.id, name: player.name, appleTv: true })),
+    ...iinaPlayers.value.map((mac) => ({ id: `mac:${mac.id}`, name: mac.name, appleTv: false })),
+    ...players
+      .filter((player) => player.appleTv === null && player.ready)
+      .map((player) => ({ id: player.id, name: player.name, appleTv: false })),
+  ];
+}
+
+/* ── Over the Plex page ─────────────────────────────────────────────────── */
+
+/**
+ * The remote for one player, as a sheet.
+ *
+ * Reads the player by id on every render rather than being handed it, so the
+ * sheet follows what it is showing — and closes itself when that stops,
+ * since a remote for nothing is only something to dismiss.
+ */
+export function PlexRemoteSheet({ id, onClose }: { id: string; onClose: () => void }) {
+  const player = plexPlayersById.value.get(id) ?? null;
+  const playing = player?.playing ?? null;
+
+  useEffect(() => {
+    if (!playing) onClose();
+  }, [playing === null]);
+
+  if (!player || !playing) return null;
+  return (
+    <Sheet title={player.name} subtitle={`${plexStateLabel(playing.state)} in Plex`} onClose={onClose}>
+      <PlexNow player={player} playing={playing} inline />
+    </Sheet>
+  );
+}
+
+/**
+ * Every room at a glance, along the foot of the Plex page.
+ *
+ * Only there while something is playing somewhere: a row of rooms all doing
+ * nothing is a row of posters the library does not get. While it is there it
+ * lists every room, so "the office is free" is as readable as "the living
+ * room is on episode four".
+ */
+export function PlexRooms() {
+  const [open, setOpen] = useState<string | null>(null);
+  const players = plexLive.value.players;
+  if (!players.some((player) => player.playing)) return null;
+  const home = plexHome.value;
+
+  return (
+    <>
+      <div class="plex-rooms" role="group" aria-label="Plex players">
+        {players.map((player) => (
+          <RoomCell
+            key={player.id}
+            player={player}
+            here={players.length > 1 && player.id === home}
+            onOpen={() => {
+              markActivity();
+              setOpen(player.id);
+            }}
+          />
+        ))}
+      </div>
+      {open ? <PlexRemoteSheet id={open} onClose={() => setOpen(null)} /> : null}
+    </>
+  );
+}
+
+function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boolean; onOpen: () => void }) {
+  const playing = player.playing;
+  useSlowTick(playing?.state === 'playing');
+
+  if (!playing) {
+    return (
+      <div class="plex-room is-idle">
+        <span class="plex-room-icon"><Icon name={player.appleTv ? 'tv' : 'desktop'} size="1.2rem" /></span>
+        <span class="plex-room-text">
+          <span class="plex-room-name truncate">{player.name}{here ? ' · this room' : ''}</span>
+          <span class="plex-room-what truncate">{player.ready ? 'Plex is open' : 'Nothing playing'}</span>
+        </span>
+      </div>
+    );
+  }
+
+  const fraction =
+    playing.duration && playing.duration > 0 ? Math.min(1, plexPositionOf(playing) / playing.duration) : 0;
+  const running = playing.state === 'playing';
+  const can = (what: PlexPlaying['can'][number]): boolean => playing.can.includes(what);
+  const send = (op: PlexControlOp): void => {
+    markActivity();
+    plexControl(player.id, op);
+  };
+
+  return (
+    <div class="plex-room is-playing">
+      <Pressable as="div" class="plex-room-main" onPress={onOpen} ariaLabel={`${player.name}: ${playing.item.title}. Open remote`}>
+        <Artwork src={playing.item.art} icon="tv" />
+        <span class="plex-room-text">
+          <span class="plex-room-name truncate">{player.name}{here ? ' · this room' : ''}</span>
+          <span class="plex-room-what truncate">
+            {playing.item.title}
+            {playing.item.subtitle ? ` · ${playing.item.subtitle}` : ''}
+          </span>
+        </span>
+      </Pressable>
+      {can('play') || can('pause') ? (
+        <Pressable
+          class="plex-room-key p-sm"
+          onPress={() => send('play_pause')}
+          ariaLabel={running ? `Pause ${player.name}` : `Play ${player.name}`}
+        >
+          <Icon name={running ? 'pause' : 'play'} size="1.2rem" />
+        </Pressable>
+      ) : null}
+      {can('stop') ? (
+        <Pressable class="plex-room-key p-sm" onPress={() => send('stop')} ariaLabel={`Stop ${player.name}`}>
+          <Icon name="stop" size="1.2rem" />
+        </Pressable>
+      ) : null}
+      <span class="plex-progress"><span style={{ transform: `scaleX(${fraction})` }} /></span>
+    </div>
+  );
+}
+
+/**
+ * Draw again every ten seconds while `running`.
+ *
+ * For a bar a few pixels tall that nobody is timing anything by: a tick a
+ * second per room, on a page whose job is browsing, would be the panel
+ * working to move something by less than it can show.
+ */
+function useSlowTick(running: boolean): void {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setTick((n) => n + 1), 10_000);
+    return () => clearInterval(timer);
+  }, [running]);
+}
+
+/* ── Who is watching ────────────────────────────────────────────────────── */
+
+/**
+ * Everything being watched from this server, by anyone, anywhere.
+ *
+ * The line under each says how it is getting there — played as it is, or
+ * converted on the way — which is the answer to "why is the server's fan on"
+ * and "why is it buffering in the bedroom" alike.
+ */
+export function PlexActivity() {
+  const sessions = plexLive.value.sessions;
+  return (
+    <div class="plex-section">
+      <div class="group-section">Server activity</div>
+      {sessions.length ? (
+        <div class="plex-libraries">
+          {sessions.map((session) => <SessionRow key={session.id} session={session} />)}
+        </div>
+      ) : (
+        <p class="browse-note">Nothing is being watched from this server right now.</p>
+      )}
+    </div>
+  );
+}
+
+function SessionRow({ session }: { session: PlexSession }) {
+  const who = [session.user, session.device].filter(Boolean).join(' on ');
+  const how = [
+    plexStateLabel(session.state),
+    session.delivery,
+    session.local ? null : 'Away from home',
+  ].filter(Boolean).join(' · ');
+  return (
+    <div class="browse-row plex-session">
+      <div class="browse-main">
+        <Artwork src={session.art} icon="tv" />
+        <div class="browse-meta">
+          <div class="browse-name truncate">
+            {session.title}
+            {session.subtitle ? <span class="plex-session-sub"> · {session.subtitle}</span> : null}
+          </div>
+          <div class="browse-sub truncate">{who}{who && how ? ' — ' : ''}{how}</div>
+        </div>
+      </div>
+    </div>
+  );
+}

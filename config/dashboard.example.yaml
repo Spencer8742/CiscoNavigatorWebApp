@@ -865,18 +865,12 @@ controls:
   # different key is refused before any credential is sent. Reinstalled the
   # Mac? Delete its line from that file.
   #
-  # `iina: true` also offers the host as a place to play Plex: the Plex tab
+  # `iina: true` also offers the host as a place to play Plex: the Plex page
   # lists it, and choosing it opens the file in IINA on that Mac (via an
   # iina:// link, over this same login). It needs IINA installed and someone
   # logged in to the Mac, and the Mac must be able to reach PLEX_URL. On
   # macOS 15+, allow IINA under Privacy & Security > Local Network, or it
-  # opens and plays nothing. `name` is what the Plex tab calls it.
-  #
-  # `infuse: true` does the same with Infuse (an infuse:// link), which plays
-  # some files IINA does not. It resumes where Plex left off and brings
-  # Plex's subtitle file, but Plex is not told how far it got, and there is
-  # no Infuse card. Allow Infuse Local Network access the same way. A Mac
-  # can have both; the Plex tab lists Infuse first.
+  # opens and plays nothing. `name` is what the Plex page calls it.
   #
   # For Plex watch state and the IINA card on the Apple TV page, add the mpv
   # option input-ipc-server = /tmp/iina-navigator.sock in IINA > Settings >
@@ -891,7 +885,6 @@ controls:
   #    host: 192.168.1.200
   #    username: spencer
   #    iina: true
-  #    infuse: true
   #    screens:
   #      - { name: Studio Display, x: 0, y: 0 }
   #      - { name: LG TV, x: 2560, y: 0 }

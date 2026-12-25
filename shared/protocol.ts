@@ -859,7 +859,8 @@ export const KEY_LIGHT_MAX_KELVIN = 7000;
 /** What a Plex row is. Plex's own `type`, narrowed to what the panel draws. */
 export type PlexKind =
   | 'library' | 'movie' | 'show' | 'season' | 'episode'
-  | 'artist' | 'album' | 'track' | 'clip' | 'folder';
+  | 'artist' | 'album' | 'track' | 'clip' | 'folder'
+  | 'collection' | 'playlist';
 
 /**
  * One row of the Plex browser.
@@ -892,13 +893,19 @@ export interface PlexItem {
   duration: number | null;
   /** Where it was left off, in seconds. Present when there is somewhere to resume. */
   resume: number | null;
-  /** Watched at least once. Only set for a single playable video. */
+  /**
+   * Watched at least once — or, for a show or a season, all of it. Left out
+   * for anything that cannot be watched, and where Plex did not say.
+   */
   watched?: boolean;
 }
 
 /** Somewhere a Plex item can be sent. */
 export interface PlexTarget {
-  /** `atv:<config id>` for a configured Apple TV, `plex:<machine id>` otherwise. */
+  /**
+   * `atv:<config id>` for a configured Apple TV, `mac:<ssh host id>` for IINA
+   * on a Mac, `plex:<machine id>` for any other Plex player.
+   */
   id: string;
   name: string;
   /** What it is, for the second line: "Apple TV", "Plex for Android (TV)"… */
@@ -907,23 +914,247 @@ export interface PlexTarget {
   appleTv: string | null;
 }
 
+/**
+ * An audio track or a set of subtitles, by Plex's own stream id.
+ *
+ * Subtitles always carry an entry with id `0`, which is "none" — Plex's own
+ * way of saying it, so it goes back to Plex unchanged.
+ */
+export interface PlexStream {
+  id: string;
+  label: string;
+  selected: boolean;
+}
+
+/** One file Plex holds for a title, when it holds more than one. */
+export interface PlexVersion {
+  /** Its place in Plex's list, which is what a player is told. */
+  index: number;
+  /** "4K · HEVC · 58 Mbps". */
+  label: string;
+}
+
+export interface PlexPerson {
+  name: string;
+  /** The part they play. Null for crew. */
+  role: string | null;
+  art: string | null;
+}
+
+/**
+ * Everything a title's own page shows beyond the row it was opened from.
+ *
+ * Asked for when the page opens rather than sent with every row: it is a
+ * second request to Plex per title, and a library page has sixty of them.
+ */
+export interface PlexDetails {
+  item: PlexItem;
+  tagline: string | null;
+  /** "PG-13", "Warner Bros." — facts the row's subtitle does not carry. */
+  facts: string[];
+  /** "4K", "Dolby Vision", "Atmos": what the file is, in the words on the box. */
+  badges: string[];
+  /** "Critics 92%", "Audience 8.4". */
+  ratings: { source: string; value: string }[];
+  genres: string[];
+  directors: string[];
+  cast: PlexPerson[];
+  /** Empty unless there is a choice to make. */
+  versions: PlexVersion[];
+  audio: PlexStream[];
+  subtitles: PlexStream[];
+  /** Trailers and extras, playable like anything else. */
+  extras: PlexItem[];
+  /** For a show or a season: the episode to carry on with. */
+  next: PlexItem | null;
+}
+
+/** How a library is ordered. Plex has dozens of these; a wall panel has four. */
+export type PlexSort = 'title' | 'added' | 'released' | 'rating';
+
+/** What narrows a library listing. All optional; none is the whole library. */
+export interface PlexFilter {
+  unwatched?: boolean;
+  sort?: PlexSort;
+  /** A genre id from a `genres` answer. */
+  genre?: string;
+}
+
+/** Something a player can be asked to do right now — a button to draw. */
+export type PlexControl =
+  | 'play' | 'pause' | 'stop' | 'seek' | 'back' | 'forward'
+  | 'next' | 'previous' | 'audio' | 'subtitles';
+
+/**
+ * What a panel asks of a player.
+ *
+ * `value` is seconds for `seek`, and a `PlexStream.id` for `audio` and
+ * `subtitles`. `skip` jumps past whichever marker is on screen; `up_next`
+ * goes to the episode being offered.
+ */
+export type PlexControlOp =
+  | 'play' | 'pause' | 'play_pause' | 'stop' | 'seek' | 'back' | 'forward'
+  | 'next' | 'previous' | 'skip' | 'up_next' | 'audio' | 'subtitles';
+
+/** How far `back` and `forward` move, in seconds. */
+export const PLEX_STEP_BACK = 10;
+export const PLEX_STEP_FORWARD = 30;
+
+/** An intro or the credits, as Plex found them. Seconds from the start. */
+export interface PlexMarker {
+  kind: 'intro' | 'credits';
+  from: number;
+  to: number;
+}
+
+/**
+ * What a player is playing through Plex.
+ *
+ * The position is sent with the moment it was read, like every other
+ * position on the panel (components/Progress.tsx): the panel moves the bar
+ * itself and only hears again when something actually changes.
+ *
+ * Markers are sent whole rather than as "skip is on screen now", for the same
+ * reason — which one applies depends on a position the panel is computing.
+ */
+export interface PlexPlaying {
+  item: PlexItem;
+  state: 'playing' | 'paused' | 'buffering';
+  /** Seconds, as of `positionAt`. */
+  position: number;
+  positionAt: number;
+  duration: number | null;
+  /** What it can be asked to do right now. */
+  can: PlexControl[];
+  audio: PlexStream[];
+  subtitles: PlexStream[];
+  markers: PlexMarker[];
+  /** The episode after this one. */
+  next: { id: string; title: string; art: string | null } | null;
+  /** "Direct Play", "Transcoding to 1080p"; null when the server does not say. */
+  delivery: string | null;
+}
+
+/**
+ * One place Plex plays, and what it is doing: every configured Apple TV,
+ * whether or not Plex is open on it, and any other Plex player on the LAN
+ * that is answering.
+ */
+export interface PlexPlayerState {
+  /** A `PlexTarget.id`. */
+  id: string;
+  name: string;
+  product: string;
+  appleTv: string | null;
+  /**
+   * Plex is open there and answering remote control. False for an Apple TV
+   * that is asleep or showing something else — it can still be played TO,
+   * since opening Plex is part of that.
+   */
+  ready: boolean;
+  playing: PlexPlaying | null;
+}
+
+/** Something being watched from this server, on any device, by anyone. */
+export interface PlexSession {
+  /** The server's own key for the session. */
+  id: string;
+  user: string | null;
+  /** The device's name — "Living Room", "Sam's iPhone". */
+  device: string;
+  product: string;
+  /** A `PlexPlayerState.id`, when it is one of the players above. */
+  target: string | null;
+  title: string;
+  subtitle: string | null;
+  art: string | null;
+  state: 'playing' | 'paused' | 'buffering';
+  position: number;
+  positionAt: number;
+  duration: number | null;
+  delivery: string | null;
+  /** On this network rather than away from home. */
+  local: boolean;
+}
+
+/** Plex as it is right now. Pushed whenever it changes. */
+export interface PlexLive {
+  players: PlexPlayerState[];
+  sessions: PlexSession[];
+}
+
+export const EMPTY_PLEX_LIVE: PlexLive = { players: [], sessions: [] };
+
+/** One line of the Plex players check: what was asked, and what answered. */
+export interface PlexCheckRow {
+  label: string;
+  /** Null for a line that is information rather than a pass or a fail. */
+  ok: boolean | null;
+  detail: string;
+}
+
+export interface PlexCheck {
+  id: string;
+  name: string;
+  rows: PlexCheckRow[];
+}
+
 /** Page size for Plex listings. Same reasoning as `BROWSE_PAGE`. */
 export const PLEX_PAGE = 60;
 
+/** The longest search worth sending. */
+export const PLEX_QUERY_MAX = 80;
+
 export type PlexRequest =
-  /** Continue Watching, Recently Added and the libraries, as one front page. */
+  /** Continue Watching, Recently Added, playlists and the libraries, as one front page. */
   | { kind: 'home' }
-  /** A library's contents, or an item's children (seasons, episodes, tracks). */
-  | { kind: 'open'; id: string; library?: boolean; offset?: number }
+  /**
+   * What is inside something: a library's titles, a show's seasons, a
+   * collection's films, a playlist's items.
+   *
+   * `of` is the kind of the thing being opened, from the row it was opened
+   * from. `view: 'collections'` lists a library's collections rather than
+   * its titles. `filter` only applies to a library.
+   */
+  | { kind: 'open'; id: string; of: PlexKind; view?: 'collections'; offset?: number; filter?: PlexFilter }
+  /** The genres a library has anything in, for the filter. */
+  | { kind: 'genres'; id: string }
+  | { kind: 'search'; query: string }
+  /** A title's own page. */
+  | { kind: 'details'; id: string }
   /** Everywhere this could be played right now. */
   | { kind: 'targets' }
   /**
    * Play an item somewhere.
    *
    * `target` is a `PlexTarget.id` from a `targets` answer. `resume` false
-   * starts from the beginning even when Plex has a place saved.
+   * starts from the beginning even when Plex has a place saved. `audio`,
+   * `subtitles` and `version` are choices made on the title's page, from its
+   * `details`; left out, Plex's own choice stands.
    */
-  | { kind: 'play'; id: string; target: string; resume: boolean };
+  | {
+      kind: 'play';
+      id: string;
+      target: string;
+      resume: boolean;
+      of?: PlexKind;
+      audio?: string;
+      subtitles?: string;
+      version?: number;
+    }
+  /** Ask a player to do something to what it is playing. */
+  | { kind: 'control'; target: string; op: PlexControlOp; value?: number | string }
+  /** Carry on watching in another room: start it there at the same place, stop it here. */
+  | { kind: 'move'; from: string; to: string }
+  /**
+   * Bring a title's page up on a player that has Plex open and idle. Never
+   * wakes anything or opens the app: it is for a television somebody is
+   * already sitting in front of.
+   */
+  | { kind: 'show'; id: string; target: string }
+  | { kind: 'mark'; id: string; watched: boolean }
+  /** Ask every configured Apple TV's Plex what it answers, for Settings. */
+  | { kind: 'check' };
 
 export type PlexResult =
   | {
@@ -933,9 +1164,14 @@ export type PlexResult =
       sections: { title: string; items: PlexItem[] }[];
     }
   | { kind: 'list'; items: PlexItem[]; offset: number; more: boolean }
+  | { kind: 'genres'; genres: { id: string; title: string }[] }
+  | { kind: 'search'; sections: { title: string; items: PlexItem[] }[] }
+  | { kind: 'details'; details: PlexDetails }
   | { kind: 'targets'; targets: PlexTarget[] }
   /** Where it ended up playing, for the confirmation. */
-  | { kind: 'played'; target: string };
+  | { kind: 'played'; target: string }
+  | { kind: 'ok' }
+  | { kind: 'check'; server: PlexCheckRow[]; players: PlexCheck[] };
 
 export type ServerMessage =
   /** Always first. Complete snapshot; the panel can render immediately. */
@@ -960,6 +1196,8 @@ export type ServerMessage =
       appleTvs: AppleTvState[];
       /** IINA on each Mac marked `iina: true`. */
       iina: IinaState[];
+      /** Every place Plex plays and what is on, plus the server's sessions. */
+      plex: PlexLive;
       /** Music services this household has. Empty until they are discovered. */
       sources: MusicSource[];
     }
@@ -995,6 +1233,7 @@ export type ServerMessage =
   | { t: 'displays'; displays: DisplayState[] }
   | { t: 'apple-tvs'; appleTvs: AppleTvState[] }
   | { t: 'iina'; players: IinaState[] }
+  | { t: 'plex-live'; live: PlexLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
   /** Backend link health changed. */
@@ -1188,6 +1427,8 @@ export type ClientMessage =
    */
   | { t: 'pref'; id: number; key: 'lastPage'; value: PanelPage | null }
   | { t: 'pref'; id: number; key: 'lastRoom' | 'lastControlPage'; value: string | null }
+  /** Which Apple TV is this panel's, for Plex. Null to let the panel work it out. */
+  | { t: 'pref'; id: number; key: 'plexRoom'; value: string | null }
   /**
    * Rearrange the player list.
    *
@@ -1436,6 +1677,23 @@ export interface PanelPrefs {
    * page. This is the same idea carried across a reload.
    */
   lastControlPage: string | null;
+  /**
+   * The Apple TV in the room this panel is in, by its `controls.appleTvs`
+   * id — where Plex plays when somebody presses Play without choosing, and
+   * whose controls the Plex page shows first.
+   *
+   * Null lets the panel work it out: an Apple TV with the same id as the
+   * panel (`?panel=office` and an Apple TV called `office`), else the one
+   * last looked at on the Apple TV screen. An id out of the user's YAML, so
+   * it is checked for shape here and for meaning by the panel, like
+   * `lastRoom`.
+   */
+  plexRoom: string | null;
+  /**
+   * Bring a title's page up on that Apple TV when it is opened on the panel,
+   * while Plex is open there and nothing is playing.
+   */
+  plexShowOnTv: boolean;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -1611,6 +1869,8 @@ export const DEFAULT_PREFS: PanelPrefs = {
   lastPage: null,
   lastRoom: null,
   lastControlPage: null,
+  plexRoom: null,
+  plexShowOnTv: true,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -1657,6 +1917,7 @@ export const BOOLEAN_PREFS = [
   'meetingPromptEverywhere',
   'alwaysListening',
   'layoutEditing',
+  'plexShowOnTv',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

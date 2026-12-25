@@ -13,12 +13,14 @@ import {
   roomos,
   tvs,
 } from '~/state/controls.ts';
+import { plexLive } from '~/state/plex.ts';
 import { setConfig } from '~/config/index.ts';
 import { connectionProblem, health, prefs, ready, showToast, socketState } from '~/state/ui.ts';
 import { diagnose } from '~/net/diagnose.ts';
 import type { KeyLightOp } from '@shared/config.ts';
 import {
   BOOLEAN_PREFS,
+  EMPTY_PLEX_LIVE,
   HEARTBEAT_MS,
   HEARTBEAT_TIMEOUT_MS,
   type AssistResult,
@@ -31,6 +33,7 @@ import {
   type PageButton,
   type PageLayout,
   type PlayerLayout,
+  type PlexControlOp,
   type PlexRequest,
   type PlexResult,
   type PhotoRef,
@@ -259,6 +262,7 @@ function handle(msg: ServerMessage): void {
       displays.value = msg.displays ?? [];
       appleTvs.value = msg.appleTvs;
       iinaPlayers.value = msg.iina ?? [];
+      plexLive.value = msg.plex ?? EMPTY_PLEX_LIVE;
       sources.value = msg.sources;
       socketState.value = 'connected';
       ready.value = true;
@@ -306,6 +310,10 @@ function handle(msg: ServerMessage): void {
 
     case 'iina':
       iinaPlayers.value = msg.players;
+      break;
+
+    case 'plex-live':
+      plexLive.value = msg.live;
       break;
 
     case 'config':
@@ -717,6 +725,7 @@ export function setPref(
 export function setPref(key: 'visiblePages', value: PanelPrefs['visiblePages']): boolean;
 export function setPref(key: 'lastPage', value: PanelPrefs['lastPage']): boolean;
 export function setPref(key: RememberedId, value: string | null): boolean;
+export function setPref(key: 'plexRoom', value: string | null): boolean;
 export function setPref(key: BooleanPref, value: boolean): boolean;
 export function setPref(
   key:
@@ -729,6 +738,7 @@ export function setPref(
     | 'visiblePages'
     | 'lastPage'
     | RememberedId
+    | 'plexRoom'
     | BooleanPref,
   value:
     | PanelPrefs['homeSide']
@@ -773,7 +783,7 @@ export function setPref(
   if (key === 'lastPage') {
     return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['lastPage'] });
   }
-  if (key === 'lastRoom' || key === 'lastControlPage') {
+  if (key === 'lastRoom' || key === 'lastControlPage' || key === 'plexRoom') {
     return send({ t: 'pref', id: nextId(), key, value: value as string | null });
   }
   return send({ t: 'pref', id: nextId(), key, value: value as boolean });
@@ -842,10 +852,13 @@ export function browse(req: BrowseRequest): Promise<BrowseResult> {
 }
 
 /**
- * Browse Plex, or send something from it to a player.
+ * Browse Plex, send something from it to a player, or ask a player to do
+ * something to what it is playing.
  *
- * A `play` aimed at an Apple TV opens Plex on it and waits for the app to
- * come up, so this allows longer than a browse before giving up.
+ * Anything that may have to open Plex on an Apple TV first — a `play`, a
+ * `move` to another room, the next episode — waits for the app to come up,
+ * so those are allowed longer than a browse before giving up. So is the
+ * players check, which knocks on every Apple TV in turn.
  */
 export function plex(req: PlexRequest): Promise<PlexResult> {
   return new Promise((resolve, reject) => {
@@ -856,8 +869,28 @@ export function plex(req: PlexRequest): Promise<PlexResult> {
     }
     const timer = setTimeout(() => {
       if (plexWaiters.delete(id)) reject(new Error('Plex did not respond'));
-    }, req.kind === 'play' ? 75_000 : 30_000);
+    }, plexSlow(req) ? 75_000 : 30_000);
     plexWaiters.set(id, { resolve, reject, timer });
+  });
+}
+
+function plexSlow(req: PlexRequest): boolean {
+  return (
+    req.kind === 'play' ||
+    req.kind === 'move' ||
+    req.kind === 'check' ||
+    (req.kind === 'control' && req.op === 'up_next')
+  );
+}
+
+/**
+ * A key on the Plex remote. Nothing comes back but a failure, which is said
+ * once as a toast: the state that follows arrives on its own, pushed like
+ * every other change to what a player is doing.
+ */
+export function plexControl(target: string, op: PlexControlOp, value?: number | string): void {
+  plex({ kind: 'control', target, op, ...(value === undefined ? {} : { value }) }).catch((err: unknown) => {
+    showToast(err instanceof Error ? err.message : 'Plex did not respond', 'error');
   });
 }
 

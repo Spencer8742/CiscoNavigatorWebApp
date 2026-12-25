@@ -848,6 +848,50 @@ describe('panel preferences', () => {
     await second.stop();
   });
 
+  test('each panel keeps its own room for Plex, and it outlives the backend', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+
+    const office = new PhotoPanel(first.panel.port, 'office');
+    const den = new PhotoPanel(first.panel.port, 'den');
+    await office.connect();
+    await den.connect();
+
+    assert.equal(office.prefs.plexRoom, null, 'a panel starts by working its room out for itself');
+    assert.equal(office.prefs.plexShowOnTv, true, 'and shows what is being browsed on the television');
+
+    office.send({ t: 'pref', id: 1, key: 'plexRoom', value: 'office_apple_tv' });
+    den.send({ t: 'pref', id: 1, key: 'plexShowOnTv', value: false });
+    await sleep(300);
+
+    assert.equal(office.prefs.plexRoom, 'office_apple_tv', 'the panel that chose is told it took');
+    assert.equal(den.prefs.plexRoom, null, 'and the other panel is not moved into its room');
+
+    office.close();
+    den.close();
+    await first.stop();
+
+    const second = await isolated();
+    const officeAgain = new PhotoPanel(second.panel.port, 'office');
+    const denAgain = new PhotoPanel(second.panel.port, 'den');
+    await officeAgain.connect();
+    await denAgain.connect();
+
+    assert.equal(officeAgain.prefs.plexRoom, 'office_apple_tv', 'the office panel is still in the office');
+    assert.equal(officeAgain.prefs.plexShowOnTv, true);
+    assert.equal(denAgain.prefs.plexRoom, null);
+    assert.equal(denAgain.prefs.plexShowOnTv, false, 'and the den still keeps its browsing to itself');
+
+    // Back to working it out: null is a value, not an absence.
+    officeAgain.send({ t: 'pref', id: 2, key: 'plexRoom', value: null });
+    await sleep(300);
+    assert.equal(officeAgain.prefs.plexRoom, null);
+
+    officeAgain.close();
+    denAgain.close();
+    await second.stop();
+  });
+
   test('recording a page does not disturb the other panels', async () => {
     rmSync(PREFS_FILE, { force: true });
     const t = await isolated();
@@ -1242,6 +1286,12 @@ media:
       ['lastRoom', ['kitchen']],
       ['lastControlPage', { id: 'lights' }],
       ['lastControlPage', 'y'.repeat(65)],
+      // An Apple TV's id, also out of the YAML, so held to the same shape.
+      ['plexRoom', 42],
+      ['plexRoom', ''],
+      ['plexRoom', 'z'.repeat(65)],
+      ['plexRoom', ['office']],
+      ['plexShowOnTv', 'false'],
       ['__proto__', 'polluted'],
       ['haToken', 'stolen'],
     ]) {
@@ -1281,6 +1331,8 @@ media:
         'photoScreensaverTime',
         'photoScreensaverWeather',
         'players',
+        'plexRoom',
+        'plexShowOnTv',
         'rememberPage',
         'screensaverMode',
         'showSettings',
@@ -1292,6 +1344,8 @@ media:
     assert.equal(t.panel.prefs.lastPage, null, 'no bad page name was applied');
     assert.equal(t.panel.prefs.lastRoom, null, 'nor a room id that is not one');
     assert.equal(t.panel.prefs.lastControlPage, null, 'nor a macro page id that is not one');
+    assert.equal(t.panel.prefs.plexRoom, null, 'nor an Apple TV id that is not one');
+    assert.equal(t.panel.prefs.plexShowOnTv, true, 'and the string "false" did not turn it off');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');
     await t.stop();
   });

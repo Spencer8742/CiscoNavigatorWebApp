@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { logger } from '~/lib/log.ts';
 import type { PanelAuth } from '~/http/auth.ts';
 import type { ConfigStore } from '~/config/load.ts';
-import { panelIdOf } from '@shared/protocol.ts';
+import { EMPTY_PLEX_LIVE, panelIdOf } from '@shared/protocol.ts';
 import { panelConfig } from '~/config/panel.ts';
 import type {
   BackendHealth,
@@ -16,6 +16,7 @@ import type {
   AssistResult,
   BrowseRequest,
   BrowseResult,
+  PlexLive,
   PlexRequest,
   PlexResult,
   KeyLightState,
@@ -83,6 +84,11 @@ export interface HubDeps {
   onBrowse?: (req: BrowseRequest) => Promise<BrowseResult>;
   /** Answer a Plex request, or throw with a user-visible reason. */
   onPlex?: (req: PlexRequest) => Promise<PlexResult>;
+  /**
+   * What every Plex player is doing, for the snapshot. Called once per
+   * connecting panel, which is also how Plex learns somebody is looking.
+   */
+  getPlexLive?: () => PlexLive;
   /** Current speakers and queues, sent in `hello`. */
   getPlayers: () => { players: Player[]; queues: PlayerQueue[] };
   /**
@@ -273,6 +279,7 @@ export class Hub {
       displays: this.#deps.getDisplays?.() ?? [],
       appleTvs: this.#deps.getAppleTvs(),
       iina: this.#deps.getIina(),
+      plex: this.#deps.getPlexLive?.() ?? EMPTY_PLEX_LIVE,
       sources: this.#deps.getSources(),
     });
   }
@@ -662,6 +669,10 @@ export class Hub {
 
   broadcastIina(players: IinaState[]): void {
     this.broadcast({ t: 'iina', players });
+  }
+
+  broadcastPlex(live: PlexLive): void {
+    this.broadcast({ t: 'plex-live', live });
   }
 
   #send(panel: Panel, msg: ServerMessage): void {

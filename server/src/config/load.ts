@@ -909,13 +909,20 @@ function sshHostList(v: unknown): SshHostConfig[] {
         );
       }
     }
+    if (raw['infuse'] !== undefined) {
+      // Said once, at load, rather than left to be wondered about: a Mac
+      // that used to be offered under "Play on" no longer is.
+      log.warn(
+        `${path}.infuse is ignored — playing Plex in Infuse was removed. ` +
+          'Plex plays on an Apple TV, another Plex player, or IINA (iina: true).',
+      );
+    }
     out.push({
       id,
       host,
       username,
       name: str(raw['name'], id, `${path}.name`),
       iina: bool(raw['iina'], false, `${path}.iina`),
-      infuse: bool(raw['infuse'], false, `${path}.infuse`),
       screens: screenList(raw['screens'], `${path}.screens`),
     });
   });

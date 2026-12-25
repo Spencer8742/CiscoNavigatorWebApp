@@ -1,20 +1,24 @@
 import { PlexBrowser } from '~/components/PlexBrowser.tsx';
-import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
+import { PlexRooms } from '~/components/PlexRemote.tsx';
 
 /**
  * Plex, as its own destination.
  *
- * "Play on" offers first whatever was last picked on the Apple TV screen — an
- * Apple TV or an IINA Mac — or the first Apple TV when nobody has picked yet.
- * `preferred` is a Plex target id.
+ * Two things share the screen: the library, and — along the foot of it,
+ * whenever something is playing — every room and what it has on, so a film
+ * can be paused from the page it is being chosen on. The rooms stay put
+ * while the browser above them goes from shelf to library to a title's own
+ * page; that is the point of their being outside it.
+ *
+ * Where Play sends things is this panel's room (state/plex.ts `plexHome`).
  */
 export function Plex() {
-  const selected = selectedAppleTv.value ?? appleTvs.value[0]?.id ?? null;
-  const preferred = selected === null ? null
-    : selected.startsWith('iina:') ? `mac:${selected.slice(5)}` : `atv:${selected}`;
   return (
     <div class="screen screen-enter">
-      <PlexBrowser preferred={preferred} />
+      <div class="plex-stage">
+        <PlexBrowser />
+      </div>
+      <PlexRooms />
     </div>
   );
 }

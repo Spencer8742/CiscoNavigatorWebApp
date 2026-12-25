@@ -3886,6 +3886,383 @@ html[data-theme='light'] .joinprompt {
   padding: var(--s-3) var(--s-4);
 }
 
+/* What a title's page says beyond its name: what the file is, what the
+   critics thought, who made it. Small type in one line each — the page is
+   still about the title, and these must not push the summary off it. */
+.plex-page-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin: var(--s-3) 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+}
+
+.plex-badge {
+  padding: 0.1rem var(--s-2);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  color: var(--text);
+}
+
+.plex-rating { margin-left: var(--s-1); }
+.plex-rating strong { color: var(--text); font-weight: 650; }
+
+.plex-page-tagline {
+  margin: var(--s-3) 0 0;
+  font-size: 0.9375rem;
+  font-style: italic;
+  color: var(--text);
+}
+
+.plex-page-tagline + .plex-page-summary { margin-top: var(--s-1); }
+
+.plex-page-credits {
+  margin: var(--s-2) 0 0;
+  font-size: 0.8125rem;
+  color: var(--text-faint);
+}
+
+.plex-page-action {
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.plex-play-all { min-width: 0; }
+.plex-play-all .plex-spinner,
+.browse-play .plex-spinner { width: 1.1rem; height: 1.1rem; }
+
+/* Beside "Play all": the same height, a step quieter. */
+.plex-page-more {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-weight: 560;
+}
+
+/* "Play on Living Room": the one thing on the page meant to be pressed. */
+.plex-play-here {
+  min-height: var(--touch);
+  justify-content: center;
+  font-size: 1.125rem;
+}
+
+.plex-choices { margin: 0 0 var(--s-3); }
+.plex-choices .iina-pick { flex: 1 1 8rem; max-width: none; }
+.iina-pick.is-open { border-color: var(--accent-dim); background: var(--accent-soft); }
+.plex-page-list > .option-row { margin-bottom: var(--s-4); }
+.plex-page-list > .sheet-section-label { margin-top: var(--s-4); }
+
+.plex-mark { color: var(--text-dim); }
+
+/* The cast: a row of faces that scrolls sideways, like a shelf. */
+.plex-cast,
+.plex-extras { padding-bottom: var(--s-2); }
+
+.plex-person {
+  flex: 0 0 5.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+  text-align: center;
+}
+.plex-person .browse-cover {
+  width: 4.25rem;
+  height: 4.25rem;
+  margin-bottom: var(--s-1);
+  border-radius: var(--r-full);
+}
+.plex-person-name { max-width: 100%; font-size: 0.8125rem; font-weight: 580; color: var(--text); }
+.plex-person-role { max-width: 100%; font-size: 0.75rem; color: var(--text-faint); }
+
+.plex-extras .plex-card { flex-basis: 6.5rem; }
+
+/* ── Finding things ──────────────────────────────────────────────────────
+   Search sits in the front page's header; a library's filters sit over its
+   posters. Both are one row and stay one row. */
+
+.plex-search {
+  flex: 0 1 24rem;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  color: var(--text-faint);
+}
+.plex-search .browse-input,
+.plex-search .browse-go { min-height: var(--touch-min); }
+
+.plex-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-4);
+}
+.plex-tools .browse-filter {
+  min-height: var(--touch-min);
+  padding: 0 var(--s-4);
+  font-size: 0.875rem;
+}
+.plex-tools-gap { flex: 1 1 auto; }
+
+/* ── What is playing ─────────────────────────────────────────────────────
+   components/PlexRemote.tsx. One block — poster, title, scrubber, keys — in
+   an Apple TV's card while Plex is in front, and in a sheet over the Plex
+   page. */
+
+/* The browser and its pages; the rooms go under it and are never covered. */
+.plex-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.plex-now {
+  display: grid;
+  grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr);
+  grid-template-areas:
+    'art head'
+    'art controls';
+  align-content: center;
+  column-gap: clamp(var(--s-4), 2.5vw, var(--s-7));
+  min-width: 0;
+}
+
+.plex-now-art {
+  grid-area: art;
+  align-self: center;
+  aspect-ratio: 2 / 3;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-3);
+}
+.plex-now-art .browse-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.plex-now-head {
+  grid-area: head;
+  align-self: end;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.plex-now-controls {
+  grid-area: controls;
+  align-self: start;
+  min-width: 0;
+}
+
+.plex-now-title {
+  margin-top: var(--s-2);
+  font-size: clamp(1.3rem, 2.2vw, 1.9rem);
+  line-height: 1.15;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.plex-now-sub { margin-top: var(--s-1); color: var(--text-dim); }
+.plex-now-controls .np-progress { margin-top: var(--s-4); }
+.plex-now-transport { flex-wrap: wrap; }
+
+/* The next episode takes what Skip Intro leaves, on the same line, rather
+   than dropping under it the moment the column narrows. */
+.plex-now .iina-next { flex: 1 1 11rem; }
+.plex-now .iina-pick { max-width: 12rem; }
+
+.plex-move-name {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+}
+.plex-move .plex-spinner { flex: 0 0 auto; width: 1rem; height: 1rem; }
+
+/* A choice opened in place, inside the sheet. */
+.plex-now-choice {
+  grid-column: 1 / -1;
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+/*
+ * In an Apple TV's card the split follows the remote, as it does for
+ * anything else playing there — but Plex has a scrubber and rows of keys of
+ * its own to fit. So an open remote gives up more of the width than it does
+ * to a title and a play button, the poster steps back to a thumbnail beside
+ * the title, and the keys run the full width under both: every row on one
+ * line, and nothing below the fold on a 10" panel.
+ */
+.apple-tv-content[data-plex][data-remote='open'] {
+  grid-template-columns: minmax(0, 48%) minmax(0, 1fr);
+}
+.apple-tv-content[data-plex][data-remote='open'] .plex-now {
+  grid-template-columns: 4rem minmax(0, 1fr);
+  grid-template-areas:
+    'art head'
+    'controls controls';
+  column-gap: var(--s-4);
+}
+.apple-tv-content[data-plex][data-remote='open'] .plex-now-head { align-self: center; }
+.apple-tv-content[data-plex][data-remote='open'] .plex-now-art { border-radius: var(--r-md); }
+.apple-tv-content[data-plex][data-remote='open'] .plex-now-title { font-size: clamp(1.2rem, 1.9vw, 1.6rem); }
+.apple-tv-content[data-plex][data-remote='closed'] .plex-now {
+  grid-template-columns: minmax(8rem, min(19rem, 34vh)) minmax(0, 1fr);
+}
+
+/* ── Every room, along the foot of the Plex page ─────────────────────── */
+
+.plex-rooms {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-6) var(--s-4);
+  min-width: 0;
+}
+
+.plex-room {
+  position: relative;
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  min-height: var(--touch);
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  overflow: hidden;
+}
+
+.plex-room.is-playing {
+  border-color: var(--accent-dim);
+  background: var(--surface-2);
+}
+
+/* A room with nothing on takes only what its name needs. */
+.plex-room.is-idle {
+  flex: 0 1 auto;
+  padding-right: var(--s-4);
+  color: var(--text-dim);
+}
+
+.plex-room-main {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+  text-align: left;
+}
+.plex-room-main .browse-cover {
+  width: 2rem;
+  height: 3rem;
+  border-radius: var(--r-sm);
+}
+
+.plex-room-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  color: var(--text-faint);
+}
+
+.plex-room-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plex-room-name {
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.plex-room.is-playing .plex-room-name { color: var(--accent); }
+.plex-room-what { font-size: 0.9375rem; font-weight: 560; color: var(--text); }
+.plex-room.is-idle .plex-room-what { font-weight: 500; color: var(--text-faint); }
+
+.plex-room-key {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.plex-room .plex-progress { height: 3px; }
+
+/* Who is watching: a row each, read rather than pressed. */
+.plex-session .browse-cover { width: 2.5rem; height: 3.75rem; }
+.plex-session-sub { font-weight: 480; color: var(--text-dim); }
+
+/* ── Settings → Plex: the players check ──────────────────────────────── */
+
+.plex-check { margin-top: var(--s-4); }
+.plex-check-group { margin-bottom: var(--s-4); }
+.plex-check-name {
+  margin: 0 0 var(--s-2);
+  font-size: 0.9375rem;
+  font-weight: 620;
+  color: var(--text);
+}
+
+.plex-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.plex-check-row:last-child { border-bottom: none; }
+
+.plex-check-mark { flex: 0 0 auto; padding-top: 0.1rem; color: var(--text-faint); }
+.plex-check-row[data-ok='yes'] .plex-check-mark { color: var(--ok); }
+.plex-check-row[data-ok='no'] .plex-check-mark { color: var(--danger); }
+
+.plex-check-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.plex-check-label { font-size: 0.9375rem; color: var(--text); }
+/* Wraps: this is the line that says what went wrong, and it has to be read whole. */
+.plex-check-detail {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 700px) {
   /* A phone: one column, and the page scrolls as a whole. */
   .plex-page {
@@ -3917,3 +4294,48 @@ html[data-theme='light'] .joinprompt {
   .plex-card, .plex-card.is-poster { flex-basis: 7rem; }
   .plex-grid { grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); }
 }
+
+@media (max-width: 700px) {
+  /* The search box takes a line to itself under the server's name. */
+  .plex-head { flex-wrap: wrap; }
+  .plex-search { flex: 1 1 100%; }
+
+  /* Rooms stack: side by side, two of them leave neither a title. */
+  .plex-rooms {
+    flex-direction: column;
+    gap: var(--s-2);
+    padding: var(--s-2) var(--s-4) var(--s-3);
+  }
+  .plex-room { flex: 0 0 auto; }
+  /* And a room with nothing on is a line of the screen a phone cannot spare. */
+  .plex-room.is-idle { display: none; }
+}
+
+@media (max-width: 560px) {
+  /* As for anything else on an Apple TV at this width: while the remote is
+     out the media side is the picture and nothing else. */
+  .apple-tv-content[data-plex][data-remote='open'] {
+    grid-template-columns: minmax(0, 5rem) minmax(0, 1fr);
+  }
+  .apple-tv-content[data-plex][data-remote='open'] .plex-now {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'art';
+  }
+  .apple-tv-content[data-plex][data-remote='open'] .plex-now-head,
+  .apple-tv-content[data-plex][data-remote='open'] .plex-now-controls { display: none; }
+
+  /* Everywhere else the keys go under the poster and the title, full width. */
+  .plex-now,
+  .apple-tv-content[data-plex][data-remote='closed'] .plex-now {
+    grid-template-columns: minmax(4rem, 5.5rem) minmax(0, 1fr);
+    grid-template-areas:
+      'art head'
+      'controls controls';
+    column-gap: var(--s-3);
+  }
+  .plex-now-head { align-self: center; }
+}
+
+/* A long track name ends in an ellipsis inside its key, not across the next one. */
+.iina-pick > .truncate,
+.iina-pick > .plex-move-name { max-width: 100%; }
