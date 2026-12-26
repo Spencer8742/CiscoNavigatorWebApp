@@ -15,7 +15,7 @@ import type {
   PlexSort,
   PlexTarget,
 } from '@shared/protocol.ts';
-import { PLEX_SLEEP_MAX_MINUTES } from '@shared/protocol.ts';
+import { PLEX_LIBRARIES_MAX, PLEX_SLEEP_MAX_MINUTES } from '@shared/protocol.ts';
 import { Companion, videoOf } from '~/plex/companion.ts';
 import { AUDIO, PLAYABLE, hasStream, kindOf, positionAt } from '~/plex/items.ts';
 import { PlexLibrary } from '~/plex/library.ts';
@@ -177,7 +177,10 @@ export class PlexClient {
     if (!this.enabled) throw new Error('Plex is not configured. Set PLEX_URL and PLEX_TOKEN.');
     switch (req?.kind) {
       case 'home':
-        return this.#library.home();
+        // No `libraries` at all is a page from before panels chose theirs.
+        return this.#library.home(shownOf(req.libraries), req.libraries === undefined);
+      case 'libraries':
+        return this.#library.libraries();
       case 'open': {
         const id = idOf(req.id);
         // `library: true` is how a panel still running the page from before
@@ -193,7 +196,7 @@ export class PlexClient {
         return this.#library.letters(idOf(req.id), filterOf(req.filter));
       case 'search':
         if (typeof req.query !== 'string') throw new Error('Nothing to search for');
-        return this.#library.search(req.query);
+        return this.#library.search(req.query, shownOf(req.libraries));
       case 'details':
         return { kind: 'details', details: await this.#library.details(idOf(req.id)) };
       case 'targets':
@@ -569,6 +572,20 @@ export class PlexClient {
 function idOf(raw: unknown): string {
   if (typeof raw !== 'string' || !ID_RE.test(raw)) throw new Error('Not a Plex item');
   return raw;
+}
+
+/**
+ * The libraries a panel says it has: a list of Plex's ids for them, or null
+ * for every library. Anything that is not a list is every library, and
+ * anything in a list that is not an id is not a library.
+ */
+function shownOf(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const ids: string[] = [];
+  for (const entry of raw.slice(0, PLEX_LIBRARIES_MAX)) {
+    if (typeof entry === 'string' && ID_RE.test(entry) && !ids.includes(entry)) ids.push(entry);
+  }
+  return ids;
 }
 
 function filterOf(raw: unknown): PlexFilter {

@@ -2,7 +2,7 @@ import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
 import type { PlexDetails, PlexFilter, PlexItem, PlexKind, PlexLetter, PlexResult, PlexSort } from '@shared/protocol.ts';
 import { logger } from '~/lib/log.ts';
 import { ID_RE } from '~/plex/server.ts';
-import type { PlexServer } from '~/plex/server.ts';
+import type { MediaContainer, PlexMetadata, PlexServer } from '~/plex/server.ts';
 import { AUDIO, detailsOf, itemsOf, kindOf, libraryOf } from '~/plex/items.ts';
 import type { ArtOf } from '~/plex/items.ts';
 
@@ -27,6 +27,11 @@ const SHELF = 20;
 const LETTERS_MAX = 64;
 /** One character, or a pair that is one (a surrogate, a digraph Plex groups by). */
 const LETTER_MAX = 4;
+/**
+ * How many shelves' worth is asked for when a panel has left libraries off,
+ * so that a shelf is still a shelf once theirs are taken out.
+ */
+const FILTERED_REACH = 4;
 /** How many of each kind a search shows. A wall panel is not a results page. */
 const SEARCH_EACH = 12;
 
@@ -59,14 +64,26 @@ export class PlexLibrary {
     this.#art = (path, shape) => server.artwork(path, shape);
   }
 
-  async home(): Promise<PlexResult> {
-    const page = { 'X-Plex-Container-Start': '0', 'X-Plex-Container-Size': String(SHELF) };
-    const [identity, sections, onDeck, recent, playlists] = await Promise.allSettled([
+  /**
+   * The front page.
+   *
+   * `shown` is the libraries the asking panel has, or null for all of them.
+   * With some left off, more is asked for than a shelf holds: what was added
+   * lately may be mostly a library this panel does not show — a library of
+   * trailers fills up daily — and a shelf cut to size first and filtered
+   * afterwards would be a short one.
+   *
+   * `legacy` is a page from before the libraries were links across its top:
+   * it finds them as the last section, so that is where they are put for it.
+   */
+  async home(shown: readonly string[] | null = null, legacy = false): Promise<PlexResult> {
+    const size = shown === null ? SHELF : SHELF * FILTERED_REACH;
+    const page = { 'X-Plex-Container-Start': '0', 'X-Plex-Container-Size': String(size) };
+    const [identity, sections, onDeck, recent] = await Promise.allSettled([
       this.#server.identity(),
       this.#server.get('/library/sections'),
       this.#server.get('/library/onDeck', page),
       this.#server.get('/library/recentlyAdded', page),
-      this.#server.get('/playlists', { playlistType: 'video', ...page }),
     ]);
     // The libraries are the page. Without them there is nothing to show, and
     // the reason is almost always the server or the token, so say which.
@@ -75,20 +92,23 @@ export class PlexLibrary {
 
     const out: { title: string; items: PlexItem[] }[] = [];
     const video = (item: PlexItem): boolean => !AUDIO.has(item.kind);
-    const deck = onDeck.status === 'fulfilled' ? itemsOf(onDeck.value.Metadata, this.#art).filter(video) : [];
+    const shelf = (list: PlexMetadata[] | undefined): PlexItem[] =>
+      itemsOf(inLibraries(list, shown), this.#art).filter(video).slice(0, SHELF);
+    const deck = onDeck.status === 'fulfilled' ? shelf(onDeck.value.Metadata) : [];
     if (deck.length) out.push({ title: 'Continue Watching', items: deck });
-    const added = recent.status === 'fulfilled' ? itemsOf(recent.value.Metadata, this.#art).filter(video) : [];
+    const added = recent.status === 'fulfilled' ? shelf(recent.value.Metadata) : [];
     if (added.length) out.push({ title: 'Recently Added', items: added });
-    const lists = playlists.status === 'fulfilled'
-      ? itemsOf(playlists.value.Metadata, this.#art).filter((item) => item.kind === 'playlist') : [];
-    if (lists.length) out.push({ title: 'Playlists', items: lists });
-    const libraries = (sections.value.Directory ?? [])
-      .filter((dir) => typeof dir.key === 'string' && ID_RE.test(dir.key) && LIBRARY_TYPES.has(dir.type ?? ''))
-      .map((dir) => libraryOf(dir, this.#art));
-    out.push({ title: 'Libraries', items: libraries });
+    const libraries = librariesOf(sections.value, this.#art)
+      .filter((library) => shown === null || shown.includes(library.id));
+    if (legacy) out.push({ title: 'Libraries', items: libraries });
     // The one to carry on with gets the top of the page to itself. It is
     // still first on its shelf here; the panel decides whether to say it twice.
-    return { kind: 'home', server: this.#server.name, sections: out, hero: deck[0] ?? null };
+    return { kind: 'home', server: this.#server.name, sections: out, hero: deck[0] ?? null, libraries };
+  }
+
+  /** Every movie and TV library, whatever any panel shows: what Settings chooses among. */
+  async libraries(): Promise<PlexResult> {
+    return { kind: 'libraries', libraries: librariesOf(await this.#server.get('/library/sections'), this.#art) };
   }
 
   /**
@@ -189,7 +209,7 @@ export class PlexLibrary {
     return { kind: 'genres', genres };
   }
 
-  async search(raw: string): Promise<PlexResult> {
+  async search(raw: string, shown: readonly string[] | null = null): Promise<PlexResult> {
     const query = raw.replace(/\s+/g, ' ').trim().slice(0, PLEX_QUERY_MAX);
     if (query.length < 2) return { kind: 'search', sections: [] };
     const body = await this.#server.get('/hubs/search', {
@@ -200,7 +220,7 @@ export class PlexLibrary {
     const sections: { title: string; items: PlexItem[] }[] = [];
     for (const [type, title] of SEARCH_HUBS) {
       const hub = (body.Hub ?? []).find((entry) => entry.type === type);
-      const items = itemsOf(hub?.Metadata, this.#art).filter((item) => item.kind === kindOf(type));
+      const items = itemsOf(inLibraries(hub?.Metadata, shown), this.#art).filter((item) => item.kind === kindOf(type));
       if (items.length) sections.push({ title, items });
     }
     return { kind: 'search', sections };
@@ -223,4 +243,22 @@ export class PlexLibrary {
       identifier: 'com.plexapp.plugins.library',
     });
   }
+}
+
+/** The movie and TV libraries of a `/library/sections` answer, in the server's order. */
+function librariesOf(sections: MediaContainer, art: ArtOf): PlexItem[] {
+  return (sections.Directory ?? [])
+    .filter((dir) => typeof dir.key === 'string' && ID_RE.test(dir.key) && LIBRARY_TYPES.has(dir.type ?? ''))
+    .map((dir) => libraryOf(dir, art));
+}
+
+/**
+ * What of a listing is from the libraries a panel has. A title that does not
+ * say which library it is from is kept: leaving a library off is a matter of
+ * tidiness, and an empty shelf on a server that does not say would be worse
+ * than a title too many.
+ */
+function inLibraries(list: PlexMetadata[] | undefined, shown: readonly string[] | null): PlexMetadata[] | undefined {
+  if (shown === null || !list) return list;
+  return list.filter((meta) => meta.librarySectionID === undefined || shown.includes(String(meta.librarySectionID)));
 }

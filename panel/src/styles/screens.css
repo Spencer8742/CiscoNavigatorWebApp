@@ -3670,6 +3670,7 @@ html[data-theme='light'] .joinprompt {
 
 .plex-body { flex: 1 1 auto; }
 
+/* Rows side by side where there is the width: the Server activity list. */
 .plex-libraries {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
@@ -4123,6 +4124,40 @@ html[data-theme='light'] .joinprompt {
 
 .plex-screen-head { align-items: center; }
 .plex-screen-head .screen-title { flex: 1 1 auto; min-width: 0; }
+
+/* The row under the page's name, on the front page: the server's name where
+   a panel shows it, and the way into each library. The links start where the
+   name ends and wrap under it on a screen too narrow for the row. */
+.plex-head.is-front {
+  flex-wrap: wrap;
+  gap: var(--s-2) var(--s-5);
+  margin-bottom: var(--s-3);
+}
+.plex-head.is-front .plex-title { flex: 0 1 auto; }
+
+.plex-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  min-width: 0;
+}
+
+.plex-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  max-width: 100%;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-5) 0 var(--s-4);
+  border-radius: var(--r-full);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+.plex-link svg { flex: 0 0 auto; color: var(--text-dim); }
 
 /* Carry on watching. A photograph with words on it, so the words are light
    on dark in either theme and the scrim under them is what makes them

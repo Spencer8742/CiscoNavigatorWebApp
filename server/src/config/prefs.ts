@@ -4,6 +4,7 @@ import { logger } from '~/lib/log.ts';
 import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
+  PLEX_LIBRARIES_MAX,
   SHOWN_DEVICES_MAX,
   LAYOUT_LIMITS,
   PAGE_BUTTON_LIMITS,
@@ -250,12 +251,29 @@ export class PrefsStore {
     }
 
     /*
+     * Which Plex libraries this panel has: ids out of the Plex server, held
+     * to the same shape and bound as the devices below.
+     */
+    if (key === 'plexLibraries') {
+      const libraries = idListOf(value, PLEX_LIBRARIES_MAX);
+      if (libraries === undefined) {
+        return `Invalid plexLibraries (expected null, or up to ${PLEX_LIBRARIES_MAX} library ids)`;
+      }
+      const now = current.plexLibraries;
+      if (libraries === null ? now === null : now !== null && sameStrings(now, libraries)) return null;
+
+      this.#apply(panelId, { plexLibraries: libraries });
+      log.info(`Preference plexLibraries = ${libraries === null ? 'every library' : libraries.join(', ') || '(none)'} (${who})`);
+      return null;
+    }
+
+    /*
      * Which playback devices have a screen on this panel. A list of ids out
      * of the user's YAML, held to the same shape as the remembered ones
      * above, and bounded because it is written to disk by a client.
      */
     if (key === 'shownDevices') {
-      const screens = shownDevicesOf(value);
+      const screens = idListOf(value, SHOWN_DEVICES_MAX);
       if (screens === undefined) {
         return `Invalid shownDevices (expected null, or up to ${SHOWN_DEVICES_MAX} device ids)`;
       }
@@ -467,8 +485,11 @@ function readScope(
 
   // An empty list is a choice — no device screens on this panel — and is
   // kept; only "absent" and `null` mean every device.
-  const shownDevices = shownDevicesOf(stored['shownDevices']);
+  const shownDevices = idListOf(stored['shownDevices'], SHOWN_DEVICES_MAX);
   if (shownDevices) scope.shownDevices = shownDevices;
+  // The same for Plex's libraries: none at all is a choice.
+  const plexLibraries = idListOf(stored['plexLibraries'], PLEX_LIBRARIES_MAX);
+  if (plexLibraries) scope.plexLibraries = plexLibraries;
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
@@ -529,12 +550,13 @@ function rememberedIdOf(raw: unknown): string | null | undefined {
 }
 
 /**
- * The devices that have a screen on a panel: a list of ids, `null` for every
- * device, or undefined if it is neither.
+ * A list a panel chose from — the devices that have a screen on it, the Plex
+ * libraries it has: a list of ids, `null` for all of them, or undefined if it
+ * is neither.
  */
-function shownDevicesOf(raw: unknown): string[] | null | undefined {
+function idListOf(raw: unknown, max: number): string[] | null | undefined {
   if (raw === null) return null;
-  if (!Array.isArray(raw) || raw.length > SHOWN_DEVICES_MAX) return undefined;
+  if (!Array.isArray(raw) || raw.length > max) return undefined;
   const ids: string[] = [];
   for (const entry of raw) {
     const id = rememberedIdOf(entry);

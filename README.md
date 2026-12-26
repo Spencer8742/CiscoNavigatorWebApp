@@ -231,9 +231,14 @@ or, chosen under **Settings → Plex → This panel's room**, another Plex
 player such as Plex HTPC on the computer beside it; Macs play through Plex
 HTPC, since playing in IINA was removed.
 
-The Plex page leads with the one to carry on with: the top of Continue
-Watching as a banner across the page, with a single **Resume** key that
-starts it in this panel's room. Pressing a title anywhere else opens it: the
+The Plex page leads with the libraries and the one to carry on with. Across
+the top, a key for each library — *Movies*, *TV Shows* — and under them the
+top of Continue Watching as a banner across the page, with a single
+**Resume** key that starts it in this panel's room. Then what is part-watched
+and what was added lately. **Settings → Plex → Libraries** chooses which
+libraries a panel has: one switched off — a library of trailers, the home
+videos — has no key, and none of its titles on the page or in a search.
+Pressing a title anywhere else opens it: the
 poster grows out of the card that was pressed, the title's own wide art takes
 the place of the landscape behind the whole panel, and the places it can be
 played are on the page. A season lists its episodes by their own frames, with

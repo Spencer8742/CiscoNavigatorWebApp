@@ -100,6 +100,14 @@ const ICONS: Record<string, PathSpec> = {
       'M8 20h8',
     ],
   },
+  /* A strip of film: a frame with sprocket holes down both edges. */
+  film: {
+    d: [
+      'M3.5 6A1.5 1.5 0 0 1 5 4.5h14A1.5 1.5 0 0 1 20.5 6v12a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18z',
+      'M7.5 4.5v15', 'M16.5 4.5v15',
+      'M3.5 9.5h4', 'M3.5 14.5h4', 'M16.5 9.5h4', 'M16.5 14.5h4',
+    ],
+  },
   /* A chevron in a rounded tile — reads as Plex without copying its mark. */
   plex: {
     d: [

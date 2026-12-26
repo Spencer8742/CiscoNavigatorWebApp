@@ -37,7 +37,10 @@ let realPlayer;
 const seen = {
   queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [],
   listings: [], parts: [], searches: [], frames: [], subtitleSearches: [], subtitleFetches: [], letters: [],
+  shelves: [],
 };
+/** Whether the server's trailers library has been filling up. Changed per test. */
+let trailers = false;
 /** Whether anything is part-watched. Changed per test. */
 let deckEmpty = false;
 /** Whether the server has fetched the subtitle that was asked for: the pilot then lists one more. */
@@ -153,18 +156,33 @@ before(async () => {
           { key: '2', title: 'TV', type: 'show' },
           { key: '3', title: 'Holiday Photos', type: 'photo' },
           { key: '4', title: 'Music', type: 'artist' },
+          { key: '5', title: 'Trailers', type: 'movie' },
         ] } });
       case '/library/onDeck':
         if (deckEmpty) return json(res, { MediaContainer: { size: 0 } });
+        seen.shelves.push({ path: url.pathname, size: url.searchParams.get('X-Plex-Container-Size') });
         return json(res, { MediaContainer: { Metadata: [
+          // A trailer somebody stopped half-way: first in line, as Plex has it.
+          ...(trailers ? [{ ratingKey: '61', type: 'movie', title: 'A Trailer', librarySectionID: 5, viewOffset: 30_000, duration: 120_000 }] : []),
           { ratingKey: '50', type: 'episode', title: 'Pilot', grandparentTitle: 'Some Show', parentIndex: 1, index: 1,
+            librarySectionID: 2,
             duration: 1_800_000, viewOffset: 600_000, grandparentThumb: '/library/metadata/40/thumb/1',
             thumb: '/library/metadata/50/thumb/3',
             grandparentArt: '/library/metadata/40/art/1', summary: `  It begins.\n\n${'A long evening follows. '.repeat(40)}` },
         ] } });
       case '/library/recentlyAdded':
-        // Only music was added lately, and music is not offered.
-        return json(res, { MediaContainer: { Metadata: [{ ratingKey: '70', type: 'album', title: 'An Album' }] } });
+        seen.shelves.push({ path: url.pathname, size: url.searchParams.get('X-Plex-Container-Size') });
+        // Only music was added lately, and music is not offered — unless the
+        // trailers have been arriving: a shelf and a half of them, then a film.
+        return json(res, { MediaContainer: { Metadata: [
+          { ratingKey: '70', type: 'album', title: 'An Album' },
+          ...(trailers ? [
+            ...Array.from({ length: 30 }, (_, i) => ({ ratingKey: String(600 + i), type: 'movie', title: `Trailer ${i}`, librarySectionID: 5 })),
+            { ratingKey: '10', type: 'movie', title: 'A Film', year: 1999, librarySectionID: '1' },
+            // One that does not say where it is from: kept, rather than guessed at.
+            { ratingKey: '11', type: 'movie', title: 'A Stray', year: 2001 },
+          ].slice(0, Number(url.searchParams.get('X-Plex-Container-Size')) - 1) : []),
+        ] } });
       case '/:/timeline':
       case '/:/scrobble':
       case '/:/unscrobble':
@@ -216,8 +234,11 @@ before(async () => {
         seen.searches.push(Object.fromEntries(url.searchParams));
         return json(res, { MediaContainer: { Hub: [
           { type: 'artist', title: 'Artists', Metadata: [{ ratingKey: '71', type: 'artist', title: 'Film Music' }] },
-          { type: 'show', title: 'Shows', Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show", year: 2020 }] },
-          { type: 'movie', title: 'Movies', Metadata: [{ ratingKey: '10', type: 'movie', title: 'A Film', year: 1999 }] },
+          { type: 'show', title: 'Shows', Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show", year: 2020, librarySectionID: 2 }] },
+          { type: 'movie', title: 'Movies', Metadata: [
+            { ratingKey: '10', type: 'movie', title: 'A Film', year: 1999, librarySectionID: 1 },
+            ...(trailers ? [{ ratingKey: '62', type: 'movie', title: 'A Film (Trailer)', librarySectionID: 5 }] : []),
+          ] },
           { type: 'actor', title: 'Actors', Metadata: [] },
         ] } });
       case '/library/sections/2/all':
@@ -357,10 +378,12 @@ function client({
 
 describe('browsing', () => {
   test('the front page has Continue Watching and the video libraries, and no token', async () => {
-    const result = await client().handle({ kind: 'home' });
+    const result = await client().handle({ kind: 'home', libraries: null });
     assert.equal(result.kind, 'home');
     assert.equal(result.server, 'Basement');
-    assert.deepEqual(result.sections.map((s) => s.title), ['Continue Watching', 'Playlists', 'Libraries']);
+    // The shelves are what to watch. The libraries are not one of them: they
+    // are the links across the top of the page. Playlists are not on it at all.
+    assert.deepEqual(result.sections.map((s) => s.title), ['Continue Watching']);
     const deck = result.sections[0].items[0];
     assert.equal(deck.kind, 'episode');
     assert.equal(deck.subtitle, 'Some Show · S1 E1');
@@ -368,10 +391,61 @@ describe('browsing', () => {
     assert.match(deck.art, /^\/img\/art\?k=[0-9a-f]{16}$/);
     // Photos cannot be played on a TV from here, and music is not wanted on
     // this page, so neither library is offered — nor a recently added album.
-    assert.deepEqual(result.sections[2].items.map((i) => i.title), ['Films', 'TV']);
-    assert.deepEqual(result.sections[1].items.map((i) => [i.kind, i.title, i.subtitle, i.browsable, i.playable]),
-      [['playlist', 'Friday Night', 'Playlist · 2 items', true, true]]);
+    assert.deepEqual(result.libraries.map((i) => [i.id, i.kind, i.title, i.subtitle, i.browsable]), [
+      ['1', 'library', 'Films', 'Movies', true],
+      ['2', 'library', 'TV', 'TV Shows', true],
+      ['5', 'library', 'Trailers', 'Movies', true],
+    ]);
     assert.ok(!JSON.stringify(result).includes(TOKEN), 'the Plex token must never reach the panel');
+  });
+
+  test('a panel that left libraries off gets its own: their links, and shelves without the rest', async () => {
+    trailers = true;
+    seen.shelves.length = 0;
+    try {
+      const every = await client().handle({ kind: 'home', libraries: null });
+      // Every library: a shelf's worth is asked for, and it is mostly trailers.
+      assert.deepEqual(seen.shelves.map((s) => s.size), ['20', '20']);
+      assert.equal(every.hero.title, 'A Trailer');
+      assert.ok(every.sections[1].items.every((i) => i.title.startsWith('Trailer')));
+
+      seen.shelves.length = 0;
+      const mine = await client().handle({ kind: 'home', libraries: ['1', '2'] });
+      assert.deepEqual(mine.libraries.map((i) => i.title), ['Films', 'TV']);
+      // More than a shelf is asked for, so that what is left is not a stub.
+      assert.deepEqual(seen.shelves.map((s) => s.size), ['80', '80']);
+      // The trailer is not what to carry on with, nor on the shelf.
+      assert.equal(mine.hero.id, '50');
+      assert.deepEqual(mine.sections.map((s) => [s.title, s.items.map((i) => i.title)]), [
+        ['Continue Watching', ['Pilot']],
+        // Thirty trailers were added since the film was; the film is still there.
+        ['Recently Added', ['A Film', 'A Stray']],
+      ]);
+
+      // The server's order, whatever order the panel listed them in; an id the
+      // server does not have, or that is not an id, is nobody's library.
+      const odd = await client().handle({ kind: 'home', libraries: ['99', '5', '../x', 5, '1', '1'] });
+      assert.deepEqual(odd.libraries.map((i) => i.title), ['Films', 'Trailers']);
+      // Every one switched off is a choice too, and not "all of them".
+      const none = await client().handle({ kind: 'home', libraries: [] });
+      assert.deepEqual(none.libraries, []);
+      assert.deepEqual(none.sections.map((s) => [s.title, s.items.map((i) => i.title)]), [['Recently Added', ['A Stray']]]);
+      assert.equal(none.hero, null);
+    } finally { trailers = false; }
+  });
+
+  test('Settings is told every library, whatever the panel shows', async () => {
+    const result = await client().handle({ kind: 'libraries' });
+    assert.equal(result.kind, 'libraries');
+    assert.deepEqual(result.libraries.map((i) => [i.id, i.title]), [['1', 'Films'], ['2', 'TV'], ['5', 'Trailers']]);
+  });
+
+  test('a page from before the libraries moved still finds them where it looks', async () => {
+    // A panel on the wall is not reloaded because the backend was updated. It
+    // asks without saying which libraries it has, and reads them as a section.
+    const result = await client().handle({ kind: 'home' });
+    assert.deepEqual(result.sections.map((s) => s.title), ['Continue Watching', 'Libraries']);
+    assert.deepEqual(result.sections[1].items.map((i) => i.title), ['Films', 'TV', 'Trailers']);
   });
 
   test('a title carries the wide art and a paragraph for the page it opens into', async () => {
@@ -385,8 +459,8 @@ describe('browsing', () => {
     assert.ok(deck.summary.length <= 361, `summary is ${deck.summary.length} characters`);
     assert.match(deck.summary, /\w…$/);
     // A library is a list, not a title.
-    assert.equal(result.sections[2].items[0].backdrop, null);
-    assert.equal(result.sections[2].items[0].summary, null);
+    assert.equal(result.libraries[0].backdrop, null);
+    assert.equal(result.libraries[0].summary, null);
   });
 
   test('the one to carry on with leads the front page, and is nobody when nothing is part-watched', async () => {
@@ -596,6 +670,20 @@ describe('search, filters and the things a library is grouped into', () => {
     // Films before shows whatever order Plex had them in; music and people left out.
     assert.deepEqual(result.sections.map((s) => [s.title, s.items.map((i) => i.title)]),
       [['Movies', ['A Film']], ['TV Shows', ["Bob's Show"]]]);
+  });
+
+  test('a search does not find what is in a library the panel left off', async () => {
+    trailers = true;
+    try {
+      const every = await client().handle({ kind: 'search', query: 'film' });
+      assert.deepEqual(every.sections[0].items.map((i) => i.title), ['A Film', 'A Film (Trailer)']);
+      const mine = await client().handle({ kind: 'search', query: 'film', libraries: ['1', '2'] });
+      assert.deepEqual(mine.sections.map((s) => [s.title, s.items.map((i) => i.title)]),
+        [['Movies', ['A Film']], ['TV Shows', ["Bob's Show"]]]);
+      // Only the shows: a shelf with nothing left in it is not drawn.
+      const shows = await client().handle({ kind: 'search', query: 'film', libraries: ['2'] });
+      assert.deepEqual(shows.sections.map((s) => s.title), ['TV Shows']);
+    } finally { trailers = false; }
   });
 
   test('a search too short to mean anything asks Plex nothing', async () => {

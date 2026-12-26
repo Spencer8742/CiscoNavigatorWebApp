@@ -858,6 +858,7 @@ describe('panel preferences', () => {
     await office.connect();
 
     assert.equal(living.prefs.shownDevices, null, 'a panel starts with every device');
+    assert.equal(living.prefs.plexLibraries, null, 'and every Plex library');
     assert.equal(living.prefs.plexScreensaver, true, 'with Plex allowed onto its idle screen');
     assert.equal(living.prefs.plexOtherPlayers, true, 'and with players from outside the config listed');
 
@@ -865,11 +866,15 @@ describe('panel preferences', () => {
     living.send({ t: 'pref', id: 1, key: 'shownDevices', value: ['living-room'] });
     living.send({ t: 'pref', id: 2, key: 'lastDevice', value: 'living-room' });
     living.send({ t: 'pref', id: 5, key: 'plexOtherPlayers', value: false });
+    // And the films and the shows, without the server's other libraries.
+    living.send({ t: 'pref', id: 6, key: 'plexLibraries', value: ['1', '2'] });
     office.send({ t: 'pref', id: 1, key: 'plexScreensaver', value: false });
     await sleep(300);
 
     assert.deepEqual(living.prefs.shownDevices, ['living-room'], 'the panel that chose is told it took');
     assert.equal(office.prefs.shownDevices, null, 'and the office still shows everything');
+    assert.deepEqual(living.prefs.plexLibraries, ['1', '2']);
+    assert.equal(office.prefs.plexLibraries, null, 'every library included');
 
     living.close();
     office.close();
@@ -885,14 +890,18 @@ describe('panel preferences', () => {
     assert.equal(livingAgain.prefs.lastDevice, 'living-room', 'and still on the device it was left on');
     assert.equal(livingAgain.prefs.plexScreensaver, true);
     assert.equal(livingAgain.prefs.plexOtherPlayers, false, 'with nothing from outside the room');
+    assert.deepEqual(livingAgain.prefs.plexLibraries, ['1', '2'], 'and with the two libraries it was given');
     assert.equal(officeAgain.prefs.shownDevices, null);
+    assert.equal(officeAgain.prefs.plexLibraries, null);
     assert.equal(officeAgain.prefs.plexOtherPlayers, true, 'while the office still lists everything');
     assert.equal(officeAgain.prefs.plexScreensaver, false, 'the office keeps Plex off its idle screen');
 
     // None at all is a choice, and not the same one as "all of them".
     livingAgain.send({ t: 'pref', id: 3, key: 'shownDevices', value: [] });
+    livingAgain.send({ t: 'pref', id: 7, key: 'plexLibraries', value: [] });
     await sleep(300);
     assert.deepEqual(livingAgain.prefs.shownDevices, []);
+    assert.deepEqual(livingAgain.prefs.plexLibraries, []);
     livingAgain.close();
     officeAgain.close();
     await second.stop();
@@ -901,11 +910,14 @@ describe('panel preferences', () => {
     const livingThird = new PhotoPanel(third.panel.port, 'living-room');
     await livingThird.connect();
     assert.deepEqual(livingThird.prefs.shownDevices, [], 'an empty list comes back empty, not as everything');
+    assert.deepEqual(livingThird.prefs.plexLibraries, [], 'for libraries as for devices');
 
     // And null puts every device back, future ones included.
     livingThird.send({ t: 'pref', id: 4, key: 'shownDevices', value: null });
+    livingThird.send({ t: 'pref', id: 8, key: 'plexLibraries', value: null });
     await sleep(300);
     assert.equal(livingThird.prefs.shownDevices, null);
+    assert.equal(livingThird.prefs.plexLibraries, null);
 
     livingThird.close();
     await third.stop();
@@ -1395,6 +1407,12 @@ media:
       ['shownDevices', ['']],
       ['shownDevices', ['y'.repeat(65)]],
       ['shownDevices', Array.from({ length: 33 }, (_, i) => `tv-${i}`)],
+      // Which Plex libraries a panel has: the same.
+      ['plexLibraries', '1'],
+      ['plexLibraries', ['1', '1']],
+      ['plexLibraries', ['1', 2]],
+      ['plexLibraries', ['']],
+      ['plexLibraries', Array.from({ length: 33 }, (_, i) => String(i))],
       ['__proto__', 'polluted'],
       ['haToken', 'stolen'],
     ]) {
@@ -1436,6 +1454,7 @@ media:
         'photoScreensaverWeather',
         'players',
         'plexAutoSkip',
+        'plexLibraries',
         'plexOtherPlayers',
         'plexRoom',
         'plexScreensaver',
@@ -1461,6 +1480,7 @@ media:
     assert.equal(t.panel.prefs.plexOtherPlayers, true, 'or hide the players that are not in the config');
     assert.equal(t.panel.prefs.plexServerDetails, true, 'or take the server\'s details off the page');
     assert.equal(t.panel.prefs.plexSound, null, 'and nothing that is not an id became the room\'s speaker');
+    assert.equal(t.panel.prefs.plexLibraries, null, 'nor did a list that is not one take a library off the page');
     assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');
     assert.equal(t.panel.prefs.shownDevices, null, 'and the panel still has every device');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');

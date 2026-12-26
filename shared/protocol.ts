@@ -1105,8 +1105,18 @@ export const PLEX_PAGE = 60;
 export const PLEX_QUERY_MAX = 80;
 
 export type PlexRequest =
-  /** Continue Watching, Recently Added, playlists and the libraries, as one front page. */
-  | { kind: 'home' }
+  /**
+   * Continue Watching, Recently Added and the libraries, as one front page.
+   *
+   * `libraries` is which libraries this panel has (`PanelPrefs.plexLibraries`):
+   * a list is exactly those, by id, and everything from any other library is
+   * left off the page; null is every library. A page that sends no
+   * `libraries` at all is one from before panels chose, and is answered as
+   * it used to be, with the libraries as the last of `sections`.
+   */
+  | { kind: 'home'; libraries?: string[] | null }
+  /** Every movie and TV library the server has, whatever this panel shows: for Settings, to choose among. */
+  | { kind: 'libraries' }
   /**
    * What is inside something: a library's titles, a show's seasons, a
    * collection's films, a playlist's items.
@@ -1124,7 +1134,8 @@ export type PlexRequest =
    * order of any other sort has no letters in it.
    */
   | { kind: 'letters'; id: string; filter?: PlexFilter }
-  | { kind: 'search'; query: string }
+  /** `libraries` as for `home`: a panel that left a library off does not find its titles either. */
+  | { kind: 'search'; query: string; libraries?: string[] | null }
   /** A title's own page. */
   | { kind: 'details'; id: string }
   /** Everywhere this could be played right now. */
@@ -1186,7 +1197,11 @@ export type PlexResult =
        * is part-way through or next in line.
        */
       hero: PlexItem | null;
+      /** The libraries this panel has, in the server's order: the links across the top of the page. */
+      libraries: PlexItem[];
     }
+  /** Every movie and TV library the server has. */
+  | { kind: 'libraries'; libraries: PlexItem[] }
   /** `total` is how many there are in all, of which `items` is one page from `offset`. */
   | { kind: 'list'; items: PlexItem[]; offset: number; more: boolean; total: number }
   | { kind: 'genres'; genres: { id: string; title: string }[] }
@@ -1465,6 +1480,8 @@ export type ClientMessage =
    * `visiblePages`, or null for every one of them.
    */
   | { t: 'pref'; id: number; key: 'shownDevices'; value: string[] | null }
+  /** Which Plex libraries this panel has: the whole list, or null for every one of them. */
+  | { t: 'pref'; id: number; key: 'plexLibraries'; value: string[] | null }
   /** Which Apple TV is this panel's, for Plex. Null to let the panel work it out. */
   | { t: 'pref'; id: number; key: 'plexRoom'; value: string | null }
   /** The speaker this panel's television plays through. Null for none. */
@@ -1811,6 +1828,19 @@ export interface PanelPrefs {
    * `plexRoom` — it is checked for shape here and for meaning by the panel.
    */
   plexSound: string | null;
+  /**
+   * Which of the server's movie and TV libraries this panel has, by Plex's
+   * own ids for them. One left off is off this panel's Plex page: no link to
+   * it, and nothing of its in Continue Watching, Recently Added or search —
+   * the trailers library, the home videos, on the panel that is for choosing
+   * a film.
+   *
+   * The same shape as `shownDevices`, for the same reason: `null`, the
+   * default, is every library, including one added to the server later; a
+   * list is exactly that list. Ids are the server's, so they are checked for
+   * shape here and for meaning by the backend that asks Plex.
+   */
+  plexLibraries: string[] | null;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -1995,6 +2025,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexOtherPlayers: true,
   plexServerDetails: true,
   plexSound: null,
+  plexLibraries: null,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -2003,6 +2034,9 @@ export const DEFAULT_PREFS: PanelPrefs = {
 
 /** How many device screens a panel may name. A house has a handful of televisions. */
 export const SHOWN_DEVICES_MAX = 32;
+
+/** The most Plex libraries a panel can list as its own. A server has a handful. */
+export const PLEX_LIBRARIES_MAX = 32;
 
 /** Caps, so a compromised panel cannot write unbounded data to disk. */
 export const LAYOUT_LIMITS = { sections: 12, playersPerSection: 100, hidden: 200 } as const;
