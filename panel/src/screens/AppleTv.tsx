@@ -6,33 +6,32 @@ import { IinaRemote, iinaStatus } from '~/components/IinaRemote.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { appleTvCommand } from '~/net/socket.ts';
 import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
-import { activeDevice, deviceScreens, markActivity, narrow, playbackDevices } from '~/state/ui.ts';
+import { activeDevice, markActivity, panelDevices, playbackDevices } from '~/state/ui.ts';
 import { Arrange, tagFlow } from '~/layout/Arrange.tsx';
 
 /**
- * One playback device's screen: an Apple TV, or IINA on a Mac marked
+ * The playback devices: each Apple TV, and IINA on each Mac marked
  * `iina: true` — the other place Plex plays.
  *
- * Each device has a screen of its own, reached from the navigation, and
- * Settings chooses which of them a panel shows. So this draws exactly one
- * device and says whose screen it is in the one place a screen says that:
- * its title. The device's name, what it is doing and its power key are the
- * head of the screen, and the card under it is all controls.
+ * One page, one item in the navigation, showing one device at a time. Which
+ * devices are on it is the panel's own list (Settings › Playback devices),
+ * so a panel given one room has that room's remote and nothing to choose,
+ * and a panel given several has a row of tabs across the top.
  *
- * On a phone the navigation has no room for a key per device, so the page is
- * one destination there and the devices are a row of tabs across the top of
- * it — the same screens, picked from here rather than from the bar.
+ * The device's name, what it is doing and its power key are the head of the
+ * screen — the one place a screen says what it is — and the card under it is
+ * all controls.
  */
 export function AppleTv() {
-  const screens = deviceScreens.value;
+  const screens = panelDevices.value;
   const device = activeDevice.value;
   const tv = device?.kind === 'apple-tv' ? appleTvs.value.find((item) => item.id === device.key) ?? null : null;
   const mac =
     device?.kind === 'mac' ? iinaPlayers.value.find((item) => `iina:${item.id}` === device.key) ?? null : null;
 
-  // Arriving here with nothing chosen, or with a device that has since lost
-  // its screen, is arriving at the first one: say so, so that Plex's "the
-  // one last looked at" and the remembered place agree with what is shown.
+  // Arriving here with nothing chosen, or with a device this panel no longer
+  // has, is arriving at the first one: say so, so that Plex's "the one last
+  // looked at" and the remembered place agree with what is shown.
   const key = device?.key ?? null;
   useEffect(() => {
     if (key && key !== selectedAppleTv.value) selectedAppleTv.value = key;
@@ -41,7 +40,7 @@ export function AppleTv() {
   const status = tv ? appleTvStatus(tv) : mac ? iinaStatus(mac) : null;
 
   const switcher =
-    narrow.value && screens.length > 1 ? (
+    screens.length > 1 ? (
       <div class="apple-tv-switcher" role="tablist" aria-label="Playback devices">
         {screens.map((entry) => (
           <Pressable

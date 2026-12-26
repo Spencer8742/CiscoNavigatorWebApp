@@ -80,9 +80,9 @@
   align-items: center;
   padding: var(--s-4) var(--s-2);
   gap: var(--s-2);
-  /* A panel showing every page and a screen for every playback device has
-     more items than a short screen has rail. They close up first (below),
-     and past that the rail scrolls: nothing is ever off the end of it. */
+  /* A panel showing every page has more items than a short screen has rail.
+     They close up first (below), and past that the rail scrolls: nothing is
+     ever off the end of it. */
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
@@ -130,8 +130,8 @@
   font-weight: 560;
   letter-spacing: 0.02em;
   opacity: 0.9;
-  /* A device is called what its owner called it: two lines at most, inside
-     the rail, rather than one long name pushing through its side. */
+  /* The device page is called what its owner called the device: two lines
+     at most, inside the rail, rather than a long name pushing through it. */
   display: -webkit-box;
   max-width: 100%;
   overflow: hidden;

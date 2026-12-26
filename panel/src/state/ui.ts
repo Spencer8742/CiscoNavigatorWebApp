@@ -216,11 +216,16 @@ export const revealed = signal(false);
 export const stageArt = signal<string | null>(null);
 
 /* ── Playback devices ────────────────────────────────────────────────────
-   Every Apple TV, and every Mac with IINA, is somewhere something plays, and
-   each has a screen of its own. They all live on the one `apple-tv` route:
-   which device that route is showing is `selectedAppleTv`, so a device is a
-   place within a page exactly as a room is within Rooms — and the page list,
-   the remembered page and the layout editor all go on meaning what they did. */
+   Every Apple TV, and every Mac with IINA, is somewhere something plays.
+   They share ONE page — one item in the navigation — and which of them that
+   page is showing is `selectedAppleTv`: a place within a page, as a room is
+   within Rooms.
+
+   Which of them a panel has at all is `prefs.shownDevices`, and that list is
+   the whole answer. A device a panel does not show is not a tab on that
+   page, not somewhere Plex on that panel offers to play or to move to, not
+   a room in its row, and never the panel's own room. It is what lets a
+   panel on a bedroom wall be the bedroom's and nothing else. */
 
 export interface PlaybackDevice {
   /** An Apple TV's config id, or `iina:<id>` for a Mac. */
@@ -238,75 +243,71 @@ export const playbackDevices = computed<PlaybackDevice[]>(() => [
 ]);
 
 /**
- * Whether a device has a screen on this panel.
+ * Whether this panel has a device at all. No list is every device.
  *
- * The `apple-tv` page is the switch for the whole set, as it always was; the
- * list picks among them, and no list is all of them.
+ * Not the same question as whether the page is in the navigation: a panel
+ * can leave the page off and still be somewhere Plex plays to the room.
  */
 export function deviceShown(key: string): boolean {
-  if (!prefs.value.visiblePages.includes('apple-tv')) return false;
-  const chosen = prefs.value.deviceScreens;
+  const chosen = prefs.value.shownDevices;
   return chosen === null || chosen.includes(key);
 }
 
 /**
- * What to store when one device's screen is switched on or off in Settings.
+ * What to store when one device is switched on or off in Settings.
  *
- * The answer is both prefs, because the two together are the truth: the page
- * has to be on for any device to show, so switching one on turns the page
- * on, and every device on is stored as "no list" so that a device added to
- * the config later arrives switched on, as it does on a panel nobody set up.
- * Ids no longer in the config drop out of the list here.
+ * Every device on is stored as "no list", so that a device added to the
+ * config later arrives switched on, as it does on a panel nobody set up; a
+ * list is exactly that list. Ids no longer in the config drop out here.
  */
-export function deviceScreensAfter(
-  current: Pick<PanelPrefs, 'visiblePages' | 'deviceScreens'>,
+export function shownDevicesAfter(
+  chosen: readonly string[] | null,
   all: readonly string[],
   key: string,
-): Pick<PanelPrefs, 'visiblePages' | 'deviceScreens'> {
-  const pageOn = current.visiblePages.includes('apple-tv');
-  const chosen = current.deviceScreens;
-  const shown = all.filter((id) => pageOn && (chosen === null || chosen.includes(id)));
+): string[] | null {
+  const shown = all.filter((id) => chosen === null || chosen.includes(id));
   const next = shown.includes(key)
     ? shown.filter((id) => id !== key)
     : all.filter((id) => id === key || shown.includes(id));
-  return {
-    visiblePages:
-      next.length > 0 && !pageOn
-        ? PANEL_PAGES.filter((page) => page === 'apple-tv' || current.visiblePages.includes(page))
-        : current.visiblePages,
-    deviceScreens: next.length === all.length ? null : next,
-  };
+  return next.length === all.length ? null : next;
 }
 
-/** The devices that have a screen on this panel, in config order. */
-export const deviceScreens = computed<PlaybackDevice[]>(() =>
+/** The devices this panel has, in config order. */
+export const panelDevices = computed<PlaybackDevice[]>(() =>
   playbackDevices.value.filter((device) => deviceShown(device.key)),
 );
 
 /**
- * The device the `apple-tv` route is showing: the one last opened, while it
- * still has a screen here, and otherwise the first that does.
+ * The device the page is showing: the one last opened, while this panel
+ * still has it, and otherwise the first it has.
  */
 export const activeDevice = computed<PlaybackDevice | null>(() => {
-  const screens = deviceScreens.value;
-  return screens.find((device) => device.key === selectedAppleTv.value) ?? screens[0] ?? null;
+  const devices = panelDevices.value;
+  return devices.find((device) => device.key === selectedAppleTv.value) ?? devices[0] ?? null;
 });
 
-/** Go to one device's screen. */
-export function openDevice(key: string): void {
-  if (kiosk.value) return;
-  selectedAppleTv.value = key;
-  navigate('apple-tv');
-  markActivity();
-}
+/**
+ * What the device page is called in the navigation and in Settings.
+ *
+ * A panel with one device has, in effect, a page for that device, so it is
+ * named after it — "Living Room", with a television or a Mac for its icon.
+ * With several it is what they are: Apple TVs, or players when a Mac is
+ * among them.
+ */
+export const devicePage = computed<{ label: string; icon: string }>(() => {
+  const devices = panelDevices.value;
+  const only = devices.length === 1 ? devices[0] : undefined;
+  if (only) return { label: only.name, icon: only.kind === 'mac' ? 'desktop' : 'tv' };
+  return { label: devices.some((device) => device.kind === 'mac') ? 'Players' : 'Apple TV', icon: 'tv' };
+});
 
 export const visibleRoutes = computed<readonly Route[]>(() => {
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.
   const plexEnabled = health.value?.plex === true;
-  // The device page is one only while some device has a screen here. With no
-  // device in the config at all it stays, to say what to add.
-  const devices = playbackDevices.value.length === 0 || deviceScreens.value.length > 0;
+  // The device page is one only while this panel has a device to put on it.
+  // With no device in the config at all it stays, to say what to add.
+  const devices = playbackDevices.value.length === 0 || panelDevices.value.length > 0;
   const pages = PANEL_PAGES.filter(
     (page) =>
       prefs.value.visiblePages.includes(page) &&
@@ -325,26 +326,6 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
 });
 
 /**
- * What the navigation lists: a page, or one playback device's screen.
- *
- * The device page is the one route that is several destinations, so here it
- * becomes one item per device. Not on a phone: a bar across 390px holds the
- * pages and no more, so there the page stays one item and the devices are a
- * row of tabs at the top of it, as they were everywhere before.
- */
-export type NavItem = { route: Route; device: PlaybackDevice | null };
-
-export const navItems = computed<NavItem[]>(() => {
-  const screens = deviceScreens.value;
-  const each = !narrow.value && screens.length > 0;
-  return visibleRoutes.value.flatMap((r): NavItem[] =>
-    r === 'apple-tv' && each
-      ? screens.map((device) => ({ route: r, device }))
-      : [{ route: r, device: null }],
-  );
-});
-
-/**
  * The nav track collapses when there is nowhere else to go.
  *
  * One destination means the bar or rail is a label for the screen you are
@@ -352,7 +333,7 @@ export const navItems = computed<NavItem[]>(() => {
  * so. The shell drops the whole grid track rather than hiding the bar inside
  * it, so the screen actually gets the space.
  */
-export const navHidden = computed(() => navItems.value.length <= 1);
+export const navHidden = computed(() => visibleRoutes.value.length <= 1);
 
 export function isRouteVisible(value: Route): boolean {
   return visibleRoutes.value.includes(value);

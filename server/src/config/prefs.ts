@@ -4,7 +4,7 @@ import { logger } from '~/lib/log.ts';
 import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
-  DEVICE_SCREENS_MAX,
+  SHOWN_DEVICES_MAX,
   LAYOUT_LIMITS,
   PAGE_BUTTON_LIMITS,
   PAGE_LAYOUT_LIMITS,
@@ -254,16 +254,16 @@ export class PrefsStore {
      * of the user's YAML, held to the same shape as the remembered ones
      * above, and bounded because it is written to disk by a client.
      */
-    if (key === 'deviceScreens') {
-      const screens = deviceScreensOf(value);
+    if (key === 'shownDevices') {
+      const screens = shownDevicesOf(value);
       if (screens === undefined) {
-        return `Invalid deviceScreens (expected null, or up to ${DEVICE_SCREENS_MAX} device ids)`;
+        return `Invalid shownDevices (expected null, or up to ${SHOWN_DEVICES_MAX} device ids)`;
       }
-      const now = current.deviceScreens;
+      const now = current.shownDevices;
       if (screens === null ? now === null : now !== null && sameStrings(now, screens)) return null;
 
-      this.#apply(panelId, { deviceScreens: screens });
-      log.info(`Preference deviceScreens = ${screens === null ? 'every device' : screens.join(', ') || '(none)'} (${who})`);
+      this.#apply(panelId, { shownDevices: screens });
+      log.info(`Preference shownDevices = ${screens === null ? 'every device' : screens.join(', ') || '(none)'} (${who})`);
       return null;
     }
 
@@ -452,8 +452,8 @@ function readScope(
 
   // An empty list is a choice — no device screens on this panel — and is
   // kept; only "absent" and `null` mean every device.
-  const deviceScreens = deviceScreensOf(stored['deviceScreens']);
-  if (deviceScreens) scope.deviceScreens = deviceScreens;
+  const shownDevices = shownDevicesOf(stored['shownDevices']);
+  if (shownDevices) scope.shownDevices = shownDevices;
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
@@ -517,9 +517,9 @@ function rememberedIdOf(raw: unknown): string | null | undefined {
  * The devices that have a screen on a panel: a list of ids, `null` for every
  * device, or undefined if it is neither.
  */
-function deviceScreensOf(raw: unknown): string[] | null | undefined {
+function shownDevicesOf(raw: unknown): string[] | null | undefined {
   if (raw === null) return null;
-  if (!Array.isArray(raw) || raw.length > DEVICE_SCREENS_MAX) return undefined;
+  if (!Array.isArray(raw) || raw.length > SHOWN_DEVICES_MAX) return undefined;
   const ids: string[] = [];
   for (const entry of raw) {
     const id = rememberedIdOf(entry);

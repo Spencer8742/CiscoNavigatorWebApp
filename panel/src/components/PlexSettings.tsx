@@ -3,9 +3,8 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
-import { appleTvs } from '~/state/controls.ts';
 import { plexHome, plexTargetName } from '~/state/plex.ts';
-import { prefs } from '~/state/ui.ts';
+import { panelDevices, prefs } from '~/state/ui.ts';
 import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
 
 /**
@@ -19,8 +18,13 @@ import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
  * This asks each of them in turn and says what came back.
  */
 export function PlexSettings() {
-  const tvs = appleTvs.value;
-  const chosen = prefs.value.plexRoom;
+  // Only the devices this panel has: one switched off for it under Playback
+  // devices cannot be its room.
+  const devices = panelDevices.value;
+  const tvs = devices.filter((device) => device.kind === 'apple-tv');
+  // A room chosen earlier that this panel no longer has reads as Automatic,
+  // which is what it now is.
+  const picked = tvs.find((tv) => tv.key === prefs.value.plexRoom)?.key ?? null;
   const showOnTv = prefs.value.plexShowOnTv;
   const autoSkip = prefs.value.plexAutoSkip;
   const idle = prefs.value.plexScreensaver;
@@ -33,33 +37,47 @@ export function PlexSettings() {
       <div class="section-head">
         <h2 class="section-title">Plex</h2>
       </div>
-      {tvs.length > 0 ? (
+      {devices.length > 0 ? (
         <>
-          <div class="settings-page-grid" role="group" aria-label="This panel's room for Plex">
-            <RoomChoice
-              label="Automatic"
-              state={chosen === null ? (homeName ?? 'On') : 'Off'}
-              active={chosen === null}
-              onPress={() => setPref('plexRoom', null)}
-            />
-            {tvs.map((tv) => (
-              <RoomChoice
-                key={tv.id}
-                label={tv.name}
-                state={chosen === tv.id ? 'This room' : 'Off'}
-                active={chosen === tv.id}
-                onPress={() => setPref('plexRoom', tv.id)}
-              />
-            ))}
-          </div>
-          <p class="settings-note">
-            <strong>This panel's room.</strong> Play on the Plex page starts things on this Apple TV
-            without asking where, and its controls come first; every other player stays one tap
-            away. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches this
-            panel's{panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
-            then the one device this panel shows when Playback devices above leaves it only one,
-            and otherwise the one last opened.
-          </p>
+          {devices.length > 1 && tvs.length > 0 ? (
+            <>
+              <div class="settings-page-grid" role="group" aria-label="This panel's room for Plex">
+                <RoomChoice
+                  label="Automatic"
+                  state={picked === null ? (homeName ?? 'On') : 'Off'}
+                  active={picked === null}
+                  onPress={() => setPref('plexRoom', null)}
+                />
+                {tvs.map((tv) => (
+                  <RoomChoice
+                    key={tv.key}
+                    label={tv.name}
+                    state={picked === tv.key ? 'This room' : 'Off'}
+                    active={picked === tv.key}
+                    onPress={() => setPref('plexRoom', tv.key)}
+                  />
+                ))}
+              </div>
+              <p class="settings-note">
+                <strong>This panel's room.</strong> Play on the Plex page starts things on this Apple TV
+                without asking where, and its controls come first; the panel's other players stay one
+                tap away. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches
+                this panel's{panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
+                and otherwise the one last opened.
+              </p>
+            </>
+          ) : devices.length === 1 ? (
+            <p class="settings-note">
+              <strong>This panel's room</strong> is {homeName ?? 'its one device'}: it is the only
+              device this panel has (Playback devices, above), so Play on the Plex page starts
+              things there without asking where.
+            </p>
+          ) : (
+            <p class="settings-note">
+              <strong>This panel's room</strong> is the Mac last opened on its device page
+              {homeName ? <> — {homeName}, at the moment</> : null}.
+            </p>
+          )}
 
           <div class="settings-page-grid" role="group" aria-label="Plex on the television">
             <Pressable
@@ -110,8 +128,9 @@ export function PlexSettings() {
         </>
       ) : (
         <p class="settings-note">
-          No Apple TVs are configured, so Plex plays wherever is chosen each time. Add them under{' '}
-          <code>controls.appleTvs</code> in <code>dashboard.yaml</code>.
+          This panel has no Apple TV or Mac to play on, so Plex plays wherever is chosen each
+          time. Add them under <code>controls.appleTvs</code> in <code>dashboard.yaml</code>, or
+          switch one on under Playback devices above.
         </p>
       )}
 

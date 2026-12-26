@@ -160,11 +160,11 @@ function applyStored(): void {
     controlPage.value = stored.lastControlPage;
   }
 
-  // Which playback device's screen, like the macro page above: set whether
-  // or not the panel comes back to that page, so that going there later
-  // opens the device it was left on. Not checked against the config — a
-  // device that is gone, or has no screen here now, simply is not found and
-  // the first one that has is shown.
+  // Which playback device's tab, like the macro page above: set whether or
+  // not the panel comes back to that page, so that going there later opens
+  // the device it was left on. Not checked against the config — a device
+  // that is gone, or that this panel no longer has, simply is not found and
+  // the first one it does have is shown.
   if (stored.lastDevice) selectedAppleTv.value = stored.lastDevice;
 
   const target = stored.lastPage;

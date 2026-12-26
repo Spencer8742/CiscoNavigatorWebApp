@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'preact/hooks';
 import { config, ui } from '~/config/index.ts';
 import {
-  deviceScreensAfter,
+  devicePage,
   deviceShown,
   health,
   linkStatus,
   playbackDevices,
   prefs,
+  shownDevicesAfter,
   socketState,
   type PlaybackDevice,
 } from '~/state/ui.ts';
@@ -326,12 +327,7 @@ export function Settings() {
           <h2 class="section-title">Visible pages</h2>
         </div>
         <div class="settings-page-grid" role="group" aria-label="Visible pages">
-          {/* With playback devices in the config, each has a switch of its
-              own below and this page's switch would only be a second way to
-              say "none of them". */}
-          {PANEL_PAGES.filter(
-            (page) => (page !== 'plex' || h?.plex === true) && (page !== 'apple-tv' || devices.length === 0),
-          ).map((page) => (
+          {PANEL_PAGES.filter((page) => page !== 'plex' || h?.plex === true).map((page) => (
             <PageToggle key={page} page={page} />
           ))}
         </div>
@@ -347,15 +343,34 @@ export function Settings() {
             </div>
             <div class="settings-page-grid" role="group" aria-label="Playback devices">
               {devices.map((device) => (
-                <DeviceScreenToggle key={device.key} device={device} all={devices.map((d) => d.key)} />
+                <DeviceShownToggle key={device.key} device={device} all={devices.map((d) => d.key)} />
               ))}
+              {h?.plex === true ? (
+                <Pressable
+                  class={prefs.value.plexOtherPlayers ? 'settings-page is-active' : 'settings-page'}
+                  onPress={() => setPref('plexOtherPlayers', !prefs.value.plexOtherPlayers)}
+                  ariaPressed={prefs.value.plexOtherPlayers}
+                  ariaLabel={`Other Plex players ${prefs.value.plexOtherPlayers ? 'shown' : 'hidden'}`}
+                >
+                  <span class="truncate">Other Plex players</span>
+                  <span class="settings-page-state">{prefs.value.plexOtherPlayers ? 'On' : 'Off'}</span>
+                </Pressable>
+              ) : null}
             </div>
             <p class="settings-note">
-              Every Apple TV, and every Mac that plays through IINA, has a screen of its own in
-              the navigation. Choose which of them this panel shows: a panel in the living room
-              can show the Living Room and nothing else, and one in the office all of them. Each
-              panel keeps its own choice. A device switched off here is only off this panel's
-              navigation — Plex can still play to it and move things there.
+              Which Apple TVs and Macs this panel has. They share one page in the navigation
+              {' '}— named after the device when there is only one — and a device switched off
+              here is gone from this panel altogether: off that page, and not somewhere Plex
+              offers to play, move things to, or show as a room. So a panel in the living room
+              can be given the Living Room and nothing else, and one in the office all of them.
+              Each panel keeps its own choice.
+              {h?.plex === true ? (
+                <>
+                  {' '}<strong>Other Plex players</strong> is everything not listed here — a
+                  phone, a tablet, a television's own Plex app; switch it off as well to keep a
+                  room's panel to that room.
+                </>
+              ) : null}
             </p>
           </>
         ) : null}
@@ -566,6 +581,9 @@ const PAGE_LABELS: Record<PanelPage, string> = {
 
 function PageToggle({ page }: { page: PanelPage }) {
   const active = prefs.value.visiblePages.includes(page);
+  // The device page goes by the name it has in the navigation, which is the
+  // device's own on a panel that was given one.
+  const label = page === 'apple-tv' ? devicePage.value.label : PAGE_LABELS[page];
   const toggle = () => {
     const visiblePages = active
       ? prefs.value.visiblePages.filter((item) => item !== page)
@@ -578,28 +596,23 @@ function PageToggle({ page }: { page: PanelPage }) {
       class={active ? 'settings-page is-active' : 'settings-page'}
       onPress={toggle}
       ariaPressed={active}
-      ariaLabel={`${PAGE_LABELS[page]} ${active ? 'visible' : 'hidden'}`}
+      ariaLabel={`${label} ${active ? 'visible' : 'hidden'}`}
     >
-      <span>{PAGE_LABELS[page]}</span>
+      <span class="truncate">{label}</span>
       <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
     </Pressable>
   );
 }
 
-/** Whether one playback device has a screen on this panel. */
-function DeviceScreenToggle({ device, all }: { device: PlaybackDevice; all: string[] }) {
+/** Whether this panel has one playback device. */
+function DeviceShownToggle({ device, all }: { device: PlaybackDevice; all: string[] }) {
   const active = deviceShown(device.key);
-  const toggle = () => {
-    const next = deviceScreensAfter(prefs.value, all, device.key);
-    if (next.visiblePages !== prefs.value.visiblePages) setPref('visiblePages', next.visiblePages);
-    setPref('deviceScreens', next.deviceScreens);
-  };
   return (
     <Pressable
       class={active ? 'settings-page is-active' : 'settings-page'}
-      onPress={toggle}
+      onPress={() => setPref('shownDevices', shownDevicesAfter(prefs.value.shownDevices, all, device.key))}
       ariaPressed={active}
-      ariaLabel={`${device.name} screen ${active ? 'shown' : 'hidden'}`}
+      ariaLabel={`${device.name} ${active ? 'shown' : 'hidden'}`}
     >
       <span class="truncate">{device.name}</span>
       <span class="settings-page-state">{active ? 'On' : 'Off'}</span>

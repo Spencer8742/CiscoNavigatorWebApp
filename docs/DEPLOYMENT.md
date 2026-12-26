@@ -395,8 +395,8 @@ whatever Plex is playing in each room.
   to choose; a title's own page has a *Play on Living Room* button and every
   other player listed under it. A film with a saved position offers *Resume*
   or *Start over*.
-- **The remote.** While Plex plays on an Apple TV, that Apple TV's own
-  screen becomes Plex's: the poster, a scrub bar you can drag,
+- **The remote.** While Plex plays on an Apple TV, that Apple TV's card on
+  the device page becomes Plex's: the poster, a scrub bar you can drag,
   back 10 s / play-pause / forward 30 s / previous / next / stop, **Skip
   Intro** and **Skip Credits** while Plex's markers are on screen, **Up
   Next** for an episode, and **audio** and **subtitle** pickers. The swipe
@@ -471,19 +471,27 @@ whatever Plex is playing in each room.
   answer.
 - **Which room a panel is in.** By default a panel takes the Apple TV whose
   `id` matches its own — a panel opened as `…/?panel=office` and an Apple TV
-  with `id: office` — then the one device the panel has a screen for, when
-  Settings › Playback devices leaves it only one, and otherwise the one last
-  opened. Settings › Plex › *This panel's room* sets it by hand.
-- **A screen for each device, and which ones a panel shows.** Every Apple
-  TV, and every Mac that plays through IINA, has a screen of its own in the
-  navigation, named after it. Settings › Playback devices has a switch for
-  each, kept per panel: a panel in the living room can show the Living Room
-  and nothing else, and one in the office all of them. With every device on
-  — the default — one added to `dashboard.yaml` later appears by itself;
-  once a panel has a list of its own, a new device is off there until it is
-  switched on. A device left off a panel is only off its navigation: Plex
-  on that panel can still play to it and move things there. On a phone the
-  devices share one navigation item, with a row of tabs across the top.
+  with `id: office` — then the only device the panel has, when Settings ›
+  Playback devices leaves it one, and otherwise the one last opened.
+  Settings › Plex › *This panel's room* sets it by hand, among the devices
+  the panel has.
+- **Which devices a panel has: a panel for each room.** The Apple TVs, and
+  the Macs that play through IINA, share one page in the navigation, with a
+  tab for each. Settings › Playback devices has a switch per device, kept
+  per panel, and a device switched off there is gone from that panel
+  altogether: it has no tab, Plex does not offer it under *Play on* or
+  *Move to*, it is not in the row of rooms along the foot of the Plex page,
+  what is playing on it is left out of the activity list, and it is never
+  the panel's own room. *Other Plex players* is the same switch for
+  everything that is not in `dashboard.yaml` — a phone, a tablet, a
+  television's own Plex app. So a panel on the living-room wall can be
+  given the Living Room and nothing else: its page is then called *Living
+  Room*, has no tabs, and Play starts things there without asking. A panel
+  in the office can keep all of them. With every device on — the default —
+  one added to `dashboard.yaml` later appears by itself; once a panel has a
+  list of its own, a new device is off there until it is switched on. The
+  page itself can still be left out of the navigation under *Visible pages*
+  without taking the devices away from Plex.
 - **Settings › Plex › Check Plex players** asks, for each Apple TV, the
   things that have to answer for it to be a Plex player, and says what came
   back: whether the Apple TV is on and showing Plex, whether Plex answers
@@ -522,8 +530,8 @@ whatever Plex is playing in each room.
     player would: resume points follow what you watched, the film shows
     under Now Playing on the Plex dashboard as *IINA* on your Mac, and at
     90% it is marked watched.
-  - **The Mac gets a screen of its own**, beside the Apple TVs' in the
-    navigation: the poster and title, a seek bar, back 10 s / play-pause / forward
+  - **The Mac gets a tab on the device page**, beside the Apple TVs:
+    the poster and title, a seek bar, back 10 s / play-pause / forward
     30 s / stop / fullscreen, and two volumes — IINA's own, and the Mac's
     output (hidden when the output has none, as over HDMI).
   - **Skip Intro / Skip Credits** appear while Plex's intro and credits
