@@ -4,6 +4,7 @@ import { logger } from '~/lib/log.ts';
 import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
+  DEVICE_SCREENS_MAX,
   LAYOUT_LIMITS,
   PAGE_BUTTON_LIMITS,
   PAGE_LAYOUT_LIMITS,
@@ -236,7 +237,7 @@ export class PrefsStore {
      * what is not plausibly an id, and the panel decides at restore whether
      * the id still means anything.
      */
-    if (key === 'lastRoom' || key === 'lastControlPage') {
+    if (key === 'lastRoom' || key === 'lastControlPage' || key === 'lastDevice') {
       const id = rememberedIdOf(value);
       if (id === undefined) {
         return `"${String(value)}" is not a valid ${key} (expected an id or null)`;
@@ -245,6 +246,24 @@ export class PrefsStore {
 
       this.#apply(panelId, { [key]: id } as Partial<PanelPrefs>, false);
       log.debug(`Preference ${key} = ${id ?? 'none'} (${who})`);
+      return null;
+    }
+
+    /*
+     * Which playback devices have a screen on this panel. A list of ids out
+     * of the user's YAML, held to the same shape as the remembered ones
+     * above, and bounded because it is written to disk by a client.
+     */
+    if (key === 'deviceScreens') {
+      const screens = deviceScreensOf(value);
+      if (screens === undefined) {
+        return `Invalid deviceScreens (expected null, or up to ${DEVICE_SCREENS_MAX} device ids)`;
+      }
+      const now = current.deviceScreens;
+      if (screens === null ? now === null : now !== null && sameStrings(now, screens)) return null;
+
+      this.#apply(panelId, { deviceScreens: screens });
+      log.info(`Preference deviceScreens = ${screens === null ? 'every device' : screens.join(', ') || '(none)'} (${who})`);
       return null;
     }
 
@@ -425,11 +444,16 @@ function readScope(
     if (lastPage) scope.lastPage = lastPage;
   }
 
-  for (const key of ['lastRoom', 'lastControlPage', 'plexRoom'] as const) {
+  for (const key of ['lastRoom', 'lastControlPage', 'lastDevice', 'plexRoom'] as const) {
     if (stored[key] === null || stored[key] === undefined) continue;
     const id = rememberedIdOf(stored[key]);
     if (id) scope[key] = id;
   }
+
+  // An empty list is a choice — no device screens on this panel — and is
+  // kept; only "absent" and `null` mean every device.
+  const deviceScreens = deviceScreensOf(stored['deviceScreens']);
+  if (deviceScreens) scope.deviceScreens = deviceScreens;
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
@@ -487,6 +511,22 @@ function rememberedIdOf(raw: unknown): string | null | undefined {
   const id = raw.trim();
   if (!id || id.length > REMEMBERED_ID_MAX) return undefined;
   return id;
+}
+
+/**
+ * The devices that have a screen on a panel: a list of ids, `null` for every
+ * device, or undefined if it is neither.
+ */
+function deviceScreensOf(raw: unknown): string[] | null | undefined {
+  if (raw === null) return null;
+  if (!Array.isArray(raw) || raw.length > DEVICE_SCREENS_MAX) return undefined;
+  const ids: string[] = [];
+  for (const entry of raw) {
+    const id = rememberedIdOf(entry);
+    if (!id || ids.includes(id)) return undefined;
+    ids.push(id);
+  }
+  return ids;
 }
 
 function sanitizeVisiblePages(raw: unknown): PanelPage[] | null {

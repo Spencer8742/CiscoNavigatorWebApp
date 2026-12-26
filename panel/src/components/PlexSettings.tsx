@@ -23,6 +23,7 @@ export function PlexSettings() {
   const chosen = prefs.value.plexRoom;
   const showOnTv = prefs.value.plexShowOnTv;
   const autoSkip = prefs.value.plexAutoSkip;
+  const idle = prefs.value.plexScreensaver;
   const home = plexHome.value;
   const homeName = plexTargetName(home);
   const panel = getPanelId();
@@ -56,7 +57,8 @@ export function PlexSettings() {
             without asking where, and its controls come first; every other player stays one tap
             away. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches this
             panel's{panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
-            and otherwise the one last opened on the Apple TV page.
+            then the one device this panel shows when Playback devices above leaves it only one,
+            and otherwise the one last opened.
           </p>
 
           <div class="settings-page-grid" role="group" aria-label="Plex on the television">
@@ -78,6 +80,15 @@ export function PlexSettings() {
               <span>Skip intros automatically</span>
               <span class="settings-page-state">{autoSkip ? 'On' : 'Off'}</span>
             </Pressable>
+            <Pressable
+              class={idle ? 'settings-page is-active' : 'settings-page'}
+              onPress={() => setPref('plexScreensaver', !idle)}
+              ariaPressed={idle}
+              ariaLabel={`Show Plex on the idle screen ${idle ? 'on' : 'off'}`}
+            >
+              <span>Show on the idle screen</span>
+              <span class="settings-page-state">{idle ? 'On' : 'Off'}</span>
+            </Pressable>
           </div>
           <p class="settings-note">
             <strong>Show on TV.</strong> Opening a film or a show on this panel brings its page up on
@@ -88,6 +99,13 @@ export function PlexSettings() {
             <strong>Skip intros.</strong> This panel presses Skip Intro for its room as soon as an
             intro starts, once per episode — wind back and it plays. It needs Plex to have found the
             intro, and this panel to be on.
+          </p>
+          <p class="settings-note">
+            <strong>Idle screen.</strong> While something plays in this panel's room, the idle
+            screen is its poster, its title and how far in it is — in place of the album art when
+            the screensaver is set to <strong>Music</strong>, and as the line in the corner when
+            it is set to <strong>Both</strong>. Photos and Landscape never show it. Paused, the
+            panel goes back to what it idles on otherwise.
           </p>
         </>
       ) : (

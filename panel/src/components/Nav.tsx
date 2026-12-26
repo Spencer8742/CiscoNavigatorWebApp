@@ -4,16 +4,19 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { controlPages, ui } from '~/config/index.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import {
+  activeDevice,
   controlPage,
   linkStatus,
   markActivity,
   narrow,
   navHidden,
+  navItems,
   navigate,
   openAssistAndListen,
+  openDevice,
   prefs,
   route,
-  visibleRoutes,
+  type PlaybackDevice,
   type Route,
 } from '~/state/ui.ts';
 
@@ -67,19 +70,28 @@ export function Nav() {
 
   return (
     <nav class="nav" data-pos={pos} aria-label="Primary">
-      {visibleRoutes.value.map((r) => (
-        <Pressable
-          key={r}
-          class={r === active ? 'nav-item is-active' : 'nav-item'}
-          onPress={() => navigate(r)}
-          ariaLabel={LABELS[r]}
-          ariaPressed={r === active}
-        >
-          <span class="nav-item-marker" />
-          <Icon name={ICONS[r]} size="1.55rem" weight={r === active ? 2 : 1.7} />
-          <span class="nav-item-label">{LABELS[r]}</span>
-        </Pressable>
-      ))}
+      {navItems.value.map(({ route: r, device }) => {
+        // A device's screen is the device page showing that device.
+        const here = r === active && (!device || device.key === activeDevice.value?.key);
+        const label = device ? device.name : LABELS[r];
+        return (
+          <Pressable
+            key={device ? `device:${device.key}` : r}
+            class={here ? 'nav-item is-active' : 'nav-item'}
+            onPress={() => (device ? openDevice(device.key) : navigate(r))}
+            ariaLabel={label}
+            ariaPressed={here}
+          >
+            <span class="nav-item-marker" />
+            {device ? (
+              <DeviceGlyph device={device} size="1.55rem" weight={here ? 2 : 1.7} />
+            ) : (
+              <Icon name={ICONS[r]} size="1.55rem" weight={here ? 2 : 1.7} />
+            )}
+            <span class="nav-item-label">{label}</span>
+          </Pressable>
+        );
+      })}
 
       {!deviceInfo().isRoomNavigator ? (
         // Disabled, not hidden, when the microphone is off in Settings: a
@@ -111,6 +123,60 @@ export function Nav() {
         <span class="visually-hidden">Connection {status}</span>
       </div>
     </nav>
+  );
+}
+
+/**
+ * Two letters to tell one television from another: the initials of a name of
+ * several words ("Living Room" is LR), the start of a name of one ("Office"
+ * is Of).
+ */
+export function deviceMonogram(name: string): string {
+  const words = name.trim().split(/[\s_-]+/).filter(Boolean);
+  if (words.length === 0) return '';
+  const letters = words.length > 1 ? `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}` : (words[0] ?? '').slice(0, 2);
+  return letters.charAt(0).toUpperCase() + (words.length > 1 ? letters.charAt(1).toUpperCase() : letters.charAt(1).toLowerCase());
+}
+
+/**
+ * A playback device's mark: a screen with its initials on it.
+ *
+ * In the Ambient dock the icon is the whole label, and three televisions
+ * would be three identical icons. A name is too long to print at that size
+ * and a number says nothing, so the screen carries the room's initials — a
+ * television for an Apple TV, a monitor on its stand for a Mac. Drawn on the
+ * same 24-unit grid and with the same stroke as every other icon, so it sits
+ * in the dock as one of them.
+ */
+export function DeviceGlyph({ device, size, weight = 1.7 }: { device: PlaybackDevice; size: string; weight?: number }) {
+  const mac = device.kind === 'mac';
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width={size}
+      height={size}
+      fill="none"
+      stroke="currentColor"
+      stroke-width={weight}
+      stroke-linecap="round"
+      stroke-linejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M3 5.5A1.5 1.5 0 0 1 4.5 4h15A1.5 1.5 0 0 1 21 5.5v10a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 15.5z" />
+      <path d={mac ? 'M9 20.5h6M12 17v3.5' : 'M8 20.5h8'} />
+      <text
+        x="12"
+        y="13.3"
+        text-anchor="middle"
+        fill="currentColor"
+        stroke="none"
+        font-size="7.2"
+        font-weight="700"
+        letter-spacing="0.2"
+      >
+        {deviceMonogram(device.name)}
+      </text>
+    </svg>
   );
 }
 

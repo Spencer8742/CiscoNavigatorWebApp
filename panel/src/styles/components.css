@@ -80,7 +80,14 @@
   align-items: center;
   padding: var(--s-4) var(--s-2);
   gap: var(--s-2);
+  /* A panel showing every page and a screen for every playback device has
+     more items than a short screen has rail. They close up first (below),
+     and past that the rail scrolls: nothing is ever off the end of it. */
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
+.nav[data-pos='left']::-webkit-scrollbar { display: none; }
 
 .nav[data-pos='bottom'] {
   flex-direction: row;
@@ -106,7 +113,10 @@
 
 .nav[data-pos='left'] .nav-item {
   width: 100%;
-  height: var(--touch-lg);
+  /* The full height while there is room, less when there is not, and never
+     less than an icon over two lines of label. */
+  flex: 0 1 var(--touch-lg);
+  min-height: 3.5rem;
 }
 
 .nav[data-pos='bottom'] .nav-item {
@@ -120,6 +130,16 @@
   font-weight: 560;
   letter-spacing: 0.02em;
   opacity: 0.9;
+  /* A device is called what its owner called it: two lines at most, inside
+     the rail, rather than one long name pushing through its side. */
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .nav-item.is-active {

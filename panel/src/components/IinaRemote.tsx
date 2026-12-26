@@ -17,8 +17,14 @@ const CONTINUE_MAX = 6;
 
 type Picker = 'sub' | 'audio' | 'speed' | 'screen' | null;
 
+/** What IINA on a Mac is doing, for the head of its screen. */
+export function iinaStatus(player: IinaState): { text: string; live: boolean } {
+  if (!player.active) return { text: 'IINA · nothing playing', live: false };
+  return { text: player.paused ? 'Paused in IINA' : 'Playing in IINA', live: true };
+}
+
 /**
- * IINA on a Mac, as a card on the Apple TV screen.
+ * IINA on a Mac: the card on that Mac's own screen.
  *
  * What it shows is read from mpv every few seconds while something plays;
  * opening the card asks for a reading straight away, so it is not blank
@@ -50,20 +56,13 @@ export function IinaRemote({ player }: { player: IinaState }) {
   const chosen = (tracks: IinaTrack[]) => tracks.find((track) => track.selected)?.label;
 
   return (
-    <section class="apple-tv-card">
-      <header class="apple-tv-head">
-        <div class="apple-tv-identity">
-          <span class="apple-tv-logo"><Icon name="desktop" size="1.5rem" /></span>
-          <div>
-            <h2>{player.name}</h2>
-            <span class="apple-tv-status" data-live={active ? '' : undefined}>
-              {active ? (player.paused ? 'Paused in IINA' : 'Playing in IINA') : 'IINA · nothing playing'}
-            </span>
-          </div>
-        </div>
-      </header>
-
-      <div class="apple-tv-content iina-content" data-remote="closed" onPointerDown={markActivity}>
+    <section class="apple-tv-card is-mac">
+      <div
+        class="apple-tv-content iina-content"
+        data-remote="closed"
+        data-idle={active ? undefined : ''}
+        onPointerDown={markActivity}
+      >
         <div class="apple-tv-media">
           <div class="apple-tv-art" data-empty={art ? undefined : ''}>
             {art ? (
@@ -75,9 +74,13 @@ export function IinaRemote({ player }: { player: IinaState }) {
             ) : <Icon name={active && !player.paused ? 'play' : 'desktop'} size="3rem" />}
           </div>
           <div class="apple-tv-now">
-            <span class="apple-tv-app">IINA</span>
-            <strong>{active ? player.title ?? 'Playing' : 'Nothing playing'}</strong>
-            {active ? null : <span>Play something from the Plex page on this Mac, or pick up below.</span>}
+            <div class="apple-tv-now-text">
+              <span class="apple-tv-app">IINA</span>
+              <strong>{active ? player.title ?? 'Playing' : 'Nothing playing'}</strong>
+              {active ? null : (
+                <span class="apple-tv-now-sub">Play something from the Plex page on this Mac, or pick up below.</span>
+              )}
+            </div>
             {active && player.duration && player.duration > 0 ? (
               <Progress
                 elapsed={player.position}

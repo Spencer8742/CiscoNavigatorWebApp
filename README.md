@@ -209,6 +209,19 @@ The **Slideshow** and **Now Playing** buttons still show photographs and the
 track: a screensaver started by hand shows what the button says, whatever the
 idle screen is set to.
 
+### Playback devices, and what plays on the idle screen
+
+Every Apple TV, and every Mac that plays through IINA, has a screen of its own
+in the navigation, named after it — its remote, and Plex's controls while Plex
+is playing there. **Settings → Playback devices** chooses which of them a
+panel shows, per panel: the panel in the living room can show the Living Room
+and nothing else, the one in the office all of them.
+
+While something plays in a panel's room, that panel idles on it: the poster,
+the title and how far in it is when the screensaver is set to **Music**, the
+title in the corner when it is set to **Both**. **Settings → Plex → Show on
+the idle screen** turns that off for a panel.
+
 On the Plex page, pressing a title opens it: the poster grows out of the card
 that was pressed, the title's own wide art takes the place of the landscape
 behind the whole panel, and the places it can be played are on the page.

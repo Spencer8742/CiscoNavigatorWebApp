@@ -134,6 +134,16 @@ export function PlexNow({ player, playing, inline = false }: {
         }
       : undefined;
 
+  // How many keys the last row holds, counted here because the row is laid
+  // out by that number: see `pickColumns`.
+  const picks =
+    (can('subtitles') ? 1 : 0) +
+    (can('audio') && playing.audio.length > 1 ? 1 : 0) +
+    (chapters.length ? 1 : 0) +
+    (can('stop') ? 1 : 0) +
+    direct.length +
+    (more ? 1 : 0);
+
   const streams = picker === 'audio' ? playing.audio : playing.subtitles;
   const choice =
     picker === 'find' ? (
@@ -258,7 +268,7 @@ export function PlexNow({ player, playing, inline = false }: {
           {can('stop') ? <Key icon="stop" label="Stop" onPress={() => send('stop')} /> : null}
         </div>
 
-        <div class="iina-pickers">
+        <div class="iina-pickers" style={{ '--n': pickColumns(picks) }}>
           {can('subtitles') ? (
             <Pressable
               class={picker === 'subtitles' || picker === 'find' ? 'iina-pick is-open' : 'iina-pick'}
@@ -382,6 +392,17 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
       ) : null}
     </div>
   );
+}
+
+/**
+ * How many columns a row of keys is laid out in, so that it comes out as
+ * whole rows: up to four keys are one row, five or six are two rows of
+ * three, seven or eight two rows of four. A short last row stretches to the
+ * same edges, so the block is a rectangle whatever the film offers.
+ */
+function pickColumns(count: number): number {
+  if (count <= 4) return Math.max(1, count);
+  return Math.ceil(count / Math.ceil(count / 4));
 }
 
 const PICKER_TITLE: Record<Picker, string> = {

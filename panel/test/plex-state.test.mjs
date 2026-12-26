@@ -21,8 +21,8 @@ import { build } from 'esbuild';
 const bundle = await build({
   stdin: {
     contents: `export {
-        plexChapterAt, plexHome, plexIntroDue, plexLive, plexMarkerOf, plexPositionOf, plexPreviewAt,
-        plexSleepLabel, plexTargetName, startPlexAutoSkip,
+        plexChapterAt, plexHome, plexIdle, plexIntroDue, plexLine, plexLive, plexMarkerOf, plexPositionOf,
+        plexPreviewAt, plexSleepLabel, plexTargetName, startPlexAutoSkip,
       } from './state/plex.ts';
       export { appleTvs, iinaPlayers, selectedAppleTv } from './state/controls.ts';
       export { prefs } from './state/ui.ts';`,
@@ -55,12 +55,12 @@ globalThis.window = saved;
 const tv = (id, name) => ({ id, name, reachable: true });
 const TVS = [tv('living-room', 'Living Room'), tv('office', 'Office')];
 
-function reset({ panel = null, room = null, selected = null, tvs = TVS, macs = [] } = {}) {
+function reset({ panel = null, room = null, selected = null, tvs = TVS, macs = [], screens = null, idle = true } = {}) {
   globalThis.__panelId = panel;
   mod.appleTvs.value = tvs;
   mod.iinaPlayers.value = macs;
   mod.selectedAppleTv.value = selected;
-  mod.prefs.value = { ...mod.prefs.value, plexRoom: room };
+  mod.prefs.value = { ...mod.prefs.value, plexRoom: room, deviceScreens: screens, plexScreensaver: idle };
 }
 
 test('a panel plays in the room chosen in Settings before anything else', () => {
@@ -97,27 +97,85 @@ test('a Mac last looked at is the room only when no Apple TV claims the panel', 
   assert.equal(mod.plexHome.value, 'atv:living-room');
 });
 
+test('a panel given one device screen of several is that device\'s panel', () => {
+  // Nothing chosen, nothing matching: the one screen this panel shows is its room…
+  reset({ panel: 'hallway', selected: 'living-room', screens: ['office'] });
+  assert.equal(mod.plexHome.value, 'atv:office');
+  // …a Mac included…
+  const macs = [{ id: 'studio', name: 'Mac Studio' }];
+  reset({ panel: 'hallway', macs, screens: ['iina:studio'] });
+  assert.equal(mod.plexHome.value, 'mac:studio');
+  // …but a room chosen in Settings, or the panel's own name, still comes first.
+  reset({ panel: 'hallway', room: 'living-room', screens: ['office'] });
+  assert.equal(mod.plexHome.value, 'atv:living-room');
+  reset({ panel: 'living-room', screens: ['office'] });
+  assert.equal(mod.plexHome.value, 'atv:living-room');
+  // Two screens say nothing about which room this is.
+  reset({ panel: 'hallway', selected: 'office', screens: ['living-room', 'office'] });
+  assert.equal(mod.plexHome.value, 'atv:office');
+});
+
+test('Plex takes the idle screen only while this panel\'s room is playing', () => {
+  const live = (state) => ({
+    players: [
+      { id: 'atv:living-room', name: 'Living Room', product: 'Apple TV', appleTv: 'living-room', ready: true, sleep: null,
+        playing: state ? playing({ state }) : null },
+      { id: 'atv:office', name: 'Office', product: 'Apple TV', appleTv: 'office', ready: true, sleep: null,
+        playing: playing() },
+    ],
+    sessions: [],
+  });
+
+  reset({ panel: 'living-room' });
+  mod.plexLive.value = live('playing');
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room');
+  // A second or two of buffering is still the film.
+  mod.plexLive.value = live('buffering');
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room');
+  // Paused, and stopped, the panel idles on what it would have otherwise —
+  // whatever the office is watching.
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexIdle.value, null);
+  mod.plexLive.value = live(null);
+  assert.equal(mod.plexIdle.value, null);
+
+  // Switched off for this panel, it never does.
+  reset({ panel: 'living-room', idle: false });
+  mod.plexLive.value = live('playing');
+  assert.equal(mod.plexIdle.value, null);
+
+  mod.plexLive.value = { players: [], sessions: [] };
+});
+
+test('a playing title reads as one line for the corner of the slideshow', () => {
+  assert.equal(mod.plexLine(playing({ item: { id: '1', title: 'Pilot', subtitle: 'Severance · S1 E1' } })), 'Pilot — Severance · S1 E1');
+  assert.equal(mod.plexLine(playing({ item: { id: '2', title: 'Arrival', subtitle: null } })), 'Arrival');
+});
+
 test('a room chosen in Settings that no longer exists falls back rather than playing nowhere', () => {
   reset({ panel: 'office', room: 'bedroom' });
   assert.equal(mod.plexHome.value, 'atv:office');
 });
 
-const playing = (over = {}) => ({
-  item: { id: '1', title: 'Pilot' },
-  state: 'playing',
-  position: 100,
-  positionAt: 1_000_000,
-  duration: 1200,
-  can: ['seek'],
-  audio: [],
-  subtitles: [],
-  markers: [{ kind: 'intro', from: 90, to: 150 }, { kind: 'credits', from: 1100, to: 1200 }],
-  next: null,
-  delivery: null,
-  chapters: [],
-  previews: null,
-  ...over,
-});
+// A declaration, so the tests above it can use it too.
+function playing(over = {}) {
+  return {
+    item: { id: '1', title: 'Pilot' },
+    state: 'playing',
+    position: 100,
+    positionAt: 1_000_000,
+    duration: 1200,
+    can: ['seek'],
+    audio: [],
+    subtitles: [],
+    markers: [{ kind: 'intro', from: 90, to: 150 }, { kind: 'credits', from: 1100, to: 1200 }],
+    next: null,
+    delivery: null,
+    chapters: [],
+    previews: null,
+    ...over,
+  };
+}
 
 test('the position moves with the clock while playing and stands still while paused', () => {
   assert.equal(mod.plexPositionOf(playing(), 1_000_000 + 30_000), 130);

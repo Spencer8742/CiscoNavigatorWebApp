@@ -11,7 +11,7 @@ import {
 } from '@shared/protocol.ts';
 import { getPanelId } from '~/net/auth.ts';
 import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
-import { prefs } from '~/state/ui.ts';
+import { deviceScreens, playbackDevices, prefs } from '~/state/ui.ts';
 
 /**
  * Plex as it is right now: every place it plays and what each is doing.
@@ -38,7 +38,9 @@ export function plexOnAppleTv(id: string): PlexPlayerState | null {
  * In order: the Apple TV chosen in Settings; the one named like this panel
  * (`?panel=office` and an Apple TV with the id `office`), which is how two
  * panels in two rooms each find their own without anybody setting anything;
- * whatever was last looked at on the Apple TV screen, which may be a Mac
+ * the one device this panel has a screen for, when it was given exactly one
+ * of several — a panel set up to show only the Living Room is the Living
+ * Room's; whatever was last looked at on a device screen, which may be a Mac
  * running IINA; the first Apple TV.
  */
 export const plexHome = computed<string | null>(() => {
@@ -49,6 +51,10 @@ export const plexHome = computed<string | null>(() => {
   const chosen = tvCalled(prefs.value.plexRoom) ?? tvCalled(getPanelId());
   if (chosen) return `atv:${chosen}`;
 
+  const screens = deviceScreens.value;
+  const only = screens.length === 1 && playbackDevices.value.length > 1 ? screens[0] : undefined;
+  if (only) return only.kind === 'mac' ? `mac:${only.key.slice(5)}` : `atv:${only.key}`;
+
   const selected = selectedAppleTv.value;
   if (selected?.startsWith('iina:')) {
     const mac = selected.slice(5);
@@ -57,6 +63,26 @@ export const plexHome = computed<string | null>(() => {
   const looked = tvCalled(selected) ?? tvs[0]?.id ?? null;
   return looked ? `atv:${looked}` : null;
 });
+
+/**
+ * What Plex puts on the idle screen: this panel's room, while something is
+ * playing there. Null when the panel has that switched off, when the room is
+ * idle, and when it is paused — a paused film is a television nobody is
+ * watching, and the photographs are the better thing to look at meanwhile.
+ * Buffering counts as playing: it is a second or two in the middle of it.
+ */
+export const plexIdle = computed<PlexPlayerState | null>(() => {
+  if (!prefs.value.plexScreensaver) return null;
+  const home = plexHome.value;
+  const player = home ? plexPlayersById.value.get(home) : undefined;
+  if (!player?.playing || player.playing.state === 'paused') return null;
+  return player;
+});
+
+/** One line for a playing title: "Who Is Alive? — Severance · S2 E3". */
+export function plexLine(playing: PlexPlaying): string {
+  return playing.item.subtitle ? `${playing.item.title} — ${playing.item.subtitle}` : playing.item.title;
+}
 
 /** The name of a place Plex plays, for "Play on Living Room". */
 export function plexTargetName(id: string | null): string | null {
