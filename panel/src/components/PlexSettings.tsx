@@ -22,6 +22,7 @@ export function PlexSettings() {
   const tvs = appleTvs.value;
   const chosen = prefs.value.plexRoom;
   const showOnTv = prefs.value.plexShowOnTv;
+  const autoSkip = prefs.value.plexAutoSkip;
   const home = plexHome.value;
   const homeName = plexTargetName(home);
   const panel = getPanelId();
@@ -68,11 +69,25 @@ export function PlexSettings() {
               <span>Show on TV while browsing</span>
               <span class="settings-page-state">{showOnTv ? 'On' : 'Off'}</span>
             </Pressable>
+            <Pressable
+              class={autoSkip ? 'settings-page is-active' : 'settings-page'}
+              onPress={() => setPref('plexAutoSkip', !autoSkip)}
+              ariaPressed={autoSkip}
+              ariaLabel={`Skip intros automatically ${autoSkip ? 'on' : 'off'}`}
+            >
+              <span>Skip intros automatically</span>
+              <span class="settings-page-state">{autoSkip ? 'On' : 'Off'}</span>
+            </Pressable>
           </div>
           <p class="settings-note">
-            Opening a film or a show on this panel brings its page up on the room's Apple TV too —
-            only while Plex is already open there with nothing playing. It never wakes a television
-            or interrupts one.
+            <strong>Show on TV.</strong> Opening a film or a show on this panel brings its page up on
+            the room's Apple TV too — only while Plex is already open there with nothing playing. It
+            never wakes a television or interrupts one.
+          </p>
+          <p class="settings-note">
+            <strong>Skip intros.</strong> This panel presses Skip Intro for its room as soon as an
+            intro starts, once per episode — wind back and it plays. It needs Plex to have found the
+            intro, and this panel to be on.
           </p>
         </>
       ) : (

@@ -16,14 +16,16 @@ import type {
   PlexSort,
   PlexTarget,
 } from '@shared/protocol.ts';
+import { PLEX_SLEEP_MAX_MINUTES } from '@shared/protocol.ts';
 import { Companion, videoOf } from '~/plex/companion.ts';
 import { PlexIina } from '~/plex/iina.ts';
-import { AUDIO, PLAYABLE, hasStream, kindOf } from '~/plex/items.ts';
+import { AUDIO, PLAYABLE, hasStream, kindOf, positionAt } from '~/plex/items.ts';
 import { PlexLibrary } from '~/plex/library.ts';
-import { PlexLiveWatcher, positionAt } from '~/plex/live.ts';
+import { PlexLiveWatcher } from '~/plex/live.ts';
 import { PlexPlayers } from '~/plex/players.ts';
-import { ID_RE, PlexServer, messageOf } from '~/plex/server.ts';
+import { ID_RE, PlexServer, messageOf, sleep } from '~/plex/server.ts';
 import type { PlexEnv, PlexMetadata } from '~/plex/server.ts';
+import { PlexSubtitles } from '~/plex/subtitles.ts';
 
 export { iinaCommand } from '~/plex/iina.ts';
 export { parseTimelines } from '~/plex/companion.ts';
@@ -43,6 +45,8 @@ const log = logger('plex');
  *  - `players.ts`    finding players, and getting an Apple TV into Plex
  *  - `companion.ts`  Plex's remote-control protocol: commands and timelines
  *  - `live.ts`       what every player is doing now, and the remote for each
+ *  - `sleep.ts`      stopping a player later: in a while, or at the end
+ *  - `subtitles.ts`  finding a subtitle a file does not have, and fetching it
  *  - `iina.ts`       a Mac with IINA, which needs none of the above to play
  *
  * ## Playing
@@ -73,6 +77,12 @@ const OPS: readonly PlexControlOp[] = [
 const STREAM_ID_RE = /^\d{1,12}$/;
 /** How long after starting something the players are asked what they are doing. */
 const STARTED_MS = 1_500;
+/** A language as a subtitle search takes one: "en", "pt", "fil". */
+const LANGUAGE_RE = /^[a-z]{2,3}$/;
+/** What a panel was handed for a found subtitle: a digest, never an address. */
+const FOUND_KEY_RE = /^[0-9a-f]{16}$/;
+/** What a subtitle can be fetched for: something with speech in it and a picture to put the words on. */
+const SUBTITLED = new Set<PlexKind>(['movie', 'episode', 'clip']);
 
 export interface PlexDeps {
   art: MediaArt;
@@ -101,6 +111,8 @@ export interface PlexDeps {
   playerPort?: number;
   /** Overridable for tests: how long to wait for an Apple TV. */
   readyMs?: number;
+  /** Overridable for tests: how long between looks for a subtitle the server is fetching. */
+  subtitlePaceMs?: number;
 }
 
 /** What a play is told beyond "this, there". */
@@ -122,6 +134,8 @@ export class PlexClient {
   readonly #companion: Companion;
   readonly #live: PlexLiveWatcher;
   readonly #iina: PlexIina;
+  readonly #subtitles: PlexSubtitles;
+  readonly #paceMs: number;
 
   constructor(env: PlexEnv, deps: PlexDeps) {
     this.#deps = deps;
@@ -137,6 +151,8 @@ export class PlexClient {
       ...(deps.watching ? { watching: deps.watching } : {}),
     });
     this.#iina = new PlexIina(this.#server, deps);
+    this.#paceMs = deps.subtitlePaceMs ?? 1_000;
+    this.#subtitles = new PlexSubtitles(this.#server, this.#paceMs);
   }
 
   get enabled(): boolean {
@@ -227,6 +243,24 @@ export class PlexClient {
       case 'mark':
         await this.#library.mark(idOf(req.id), req.watched === true);
         return { kind: 'ok' };
+      case 'sleep': {
+        if (typeof req.target !== 'string') throw new Error('Choose a player');
+        const after = req.after;
+        const minutes = typeof after === 'number' && Number.isInteger(after) && after >= 1 && after <= PLEX_SLEEP_MAX_MINUTES;
+        if (after !== null && after !== 'end' && !minutes) throw new Error('Not a length of time');
+        this.#live.sleep(req.target, after);
+        return { kind: 'ok' };
+      }
+      case 'subtitles': {
+        const item = this.#subtitled(req.target);
+        const asked = typeof req.language === 'string' ? req.language.toLowerCase() : '';
+        const found = await this.#subtitles.search(item, LANGUAGE_RE.test(asked) ? asked : 'en');
+        return { kind: 'subtitles', found };
+      }
+      case 'subtitle': {
+        if (typeof req.key !== 'string' || !FOUND_KEY_RE.test(req.key)) throw new Error('Search for subtitles again');
+        return this.#fetchSubtitle(req.target, req.key);
+      }
       case 'check':
         return this.check();
       default:
@@ -377,6 +411,71 @@ export class PlexClient {
     } catch (error) {
       throw new Error(`It is playing in the other room now, but ${this.#live.nameOf(from)} did not stop (${messageOf(error)}).`);
     }
+  }
+
+  /* ── Subtitles a file does not have ──────────────────────────────────── */
+
+  /** What a player is playing, as a title subtitles can be fetched for. */
+  #subtitled(target: unknown): string {
+    if (typeof target !== 'string') throw new Error('Choose a player');
+    const playing = this.#live.playingAt(target);
+    if (!playing) throw new Error(`Nothing is playing on ${this.#live.nameOf(target)}`);
+    if (!SUBTITLED.has(playing.item.kind)) throw new Error('There are no subtitles to find for that');
+    return playing.item.id;
+  }
+
+  /**
+   * Fetch a found subtitle for what a player is playing, and put it on.
+   *
+   * The fetching is the server's (subtitles.ts). Putting it on is asked of
+   * the player like any other subtitle — but this one did not exist when the
+   * player loaded the film, and a player may only know the tracks it loaded.
+   * So it is watched for a moment: one that says it is still showing
+   * something else is started again where it was, which makes it load the
+   * film afresh with the new subtitle already chosen. One that does not say
+   * is left alone, having been asked.
+   */
+  async #fetchSubtitle(target: unknown, key: string): Promise<PlexResult> {
+    const item = this.#subtitled(target);
+    const room = target as string;
+    const added = await this.#subtitles.fetch(item, key);
+    await this.#live.reread(room);
+    if (this.#live.playingAt(room)?.item.id !== item) {
+      // It ended or moved on while the server was fetching. It is the file's now all the same.
+      return { kind: 'subtitle', label: added.label, restarted: false };
+    }
+    try {
+      await this.#live.control(room, 'subtitles', added.id);
+      const restarted = !(await this.#took(room, item, added.id)) && (await this.#again(room, item, added.id));
+      return { kind: 'subtitle', label: added.label, restarted };
+    } catch (error) {
+      throw new Error(
+        `Plex has the subtitle now, but ${this.#live.nameOf(room)} did not switch to it (${messageOf(error)}). ` +
+          'It will be on the next time this is played.',
+      );
+    }
+  }
+
+  /** Whether the player came to show a subtitle it was just asked for — or does not say. */
+  async #took(target: string, item: string, id: string): Promise<boolean> {
+    for (let look = 0; look < 2; look++) {
+      await sleep(this.#paceMs * 3);
+      const playing = await this.#live.reread(target);
+      // Stopped, or on to something else: there is nothing left to put it on.
+      if (playing?.item.id !== item) return true;
+      const on = this.#live.subtitlesOn(target);
+      if (on === undefined || on === id) return true;
+    }
+    return false;
+  }
+
+  /** Start what a player is playing again, where it is, with a subtitle chosen. */
+  async #again(target: string, item: string, subtitles: string): Promise<boolean> {
+    const playing = this.#live.playingAt(target);
+    if (playing?.item.id !== item) return false;
+    const at = positionAt(playing, Date.now());
+    await this.play(item, target, { resume: true, offsetMs: Math.round(at * 1000), subtitles });
+    return true;
   }
 
   /* ── The players check ───────────────────────────────────────────────── */

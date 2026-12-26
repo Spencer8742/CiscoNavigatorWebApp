@@ -1008,6 +1008,51 @@ export interface PlexMarker {
 }
 
 /**
+ * A chapter of a film, as Plex has it. Seconds from the start.
+ *
+ * Sent only when there is more than one: a film that is a single chapter has
+ * nowhere to jump to.
+ */
+export interface PlexChapter {
+  title: string;
+  from: number;
+  to: number;
+  /** A still from where it starts, on this origin like every other picture. */
+  art: string | null;
+}
+
+/** How far apart the frames of a film's preview strip are asked for, in seconds. */
+export const PLEX_PREVIEW_STEP = 10;
+
+/**
+ * A sleep timer on a player: stop at a time, or when what is playing ends.
+ *
+ * `at` is the backend's clock, like every other moment it sends.
+ */
+export type PlexSleep = { kind: 'time'; at: number } | { kind: 'end' };
+
+/** The lengths a sleep timer is offered in, in minutes. */
+export const PLEX_SLEEP_MINUTES = [15, 30, 45, 60, 90] as const;
+/** The longest one the backend will hold. */
+export const PLEX_SLEEP_MAX_MINUTES = 12 * 60;
+
+/** A subtitle the server can fetch for a title that does not have it yet. */
+export interface PlexFoundSubtitle {
+  /** From a `subtitles` answer, and only good for the title it was found for. */
+  key: string;
+  /** What the provider calls it — usually the release it was timed to. */
+  title: string;
+  /** "English". */
+  language: string;
+  /** "OpenSubtitles"; null when the server does not say. */
+  provider: string | null;
+  /** Written for the deaf and hard of hearing: sounds as well as speech. */
+  hearingImpaired: boolean;
+  /** Only the lines spoken in another language. */
+  forced: boolean;
+}
+
+/**
  * What a player is playing through Plex.
  *
  * The position is sent with the moment it was read, like every other
@@ -1029,6 +1074,14 @@ export interface PlexPlaying {
   audio: PlexStream[];
   subtitles: PlexStream[];
   markers: PlexMarker[];
+  /** Empty when the file has none, or only one. */
+  chapters: PlexChapter[];
+  /**
+   * Where a frame of the film is found, for the picture over the scrub bar:
+   * an artwork path on this origin that takes `&n=<milliseconds>`. Null when
+   * the server has made no preview thumbnails for the file.
+   */
+  previews: string | null;
   /** The episode after this one. */
   next: { id: string; title: string; art: string | null } | null;
   /** "Direct Play", "Transcoding to 1080p"; null when the server does not say. */
@@ -1053,6 +1106,8 @@ export interface PlexPlayerState {
    */
   ready: boolean;
   playing: PlexPlaying | null;
+  /** A sleep timer set on it, by any panel. */
+  sleep: PlexSleep | null;
 }
 
 /** Something being watched from this server, on any device, by anyone. */
@@ -1153,6 +1208,19 @@ export type PlexRequest =
    */
   | { kind: 'show'; id: string; target: string }
   | { kind: 'mark'; id: string; watched: boolean }
+  /**
+   * Stop a player later: in `after` minutes, or `'end'` for when what it is
+   * playing finishes. Null takes the timer off. Held by the backend, so it
+   * fires whether or not a panel is still connected.
+   */
+  | { kind: 'sleep'; target: string; after: number | 'end' | null }
+  /**
+   * Subtitles the server can fetch for what a player is playing, in one
+   * language (a two- or three-letter code; English when left out).
+   */
+  | { kind: 'subtitles'; target: string; language?: string }
+  /** Fetch one of them and put it on. `key` is from the `subtitles` answer. */
+  | { kind: 'subtitle'; target: string; key: string }
   /** Ask every configured Apple TV's Plex what it answers, for Settings. */
   | { kind: 'check' };
 
@@ -1171,6 +1239,12 @@ export type PlexResult =
   /** Where it ended up playing, for the confirmation. */
   | { kind: 'played'; target: string }
   | { kind: 'ok' }
+  | { kind: 'subtitles'; found: PlexFoundSubtitle[] }
+  /**
+   * A fetched subtitle is on. `restarted` when the player would not switch
+   * to a track it had not seen and was started again where it was instead.
+   */
+  | { kind: 'subtitle'; label: string; restarted: boolean }
   | { kind: 'check'; server: PlexCheckRow[]; players: PlexCheck[] };
 
 export type ServerMessage =
@@ -1694,6 +1768,12 @@ export interface PanelPrefs {
    * while Plex is open there and nothing is playing.
    */
   plexShowOnTv: boolean;
+  /**
+   * Skip an intro on that Apple TV as soon as it starts, without anybody
+   * pressing Skip Intro. This panel does the pressing, so it only happens
+   * while this panel is on.
+   */
+  plexAutoSkip: boolean;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -1871,6 +1951,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   lastControlPage: null,
   plexRoom: null,
   plexShowOnTv: true,
+  plexAutoSkip: false,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -1918,6 +1999,7 @@ export const BOOLEAN_PREFS = [
   'alwaysListening',
   'layoutEditing',
   'plexShowOnTv',
+  'plexAutoSkip',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

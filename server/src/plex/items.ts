@@ -1,4 +1,5 @@
 import type {
+  PlexChapter,
   PlexDetails,
   PlexItem,
   PlexKind,
@@ -26,6 +27,8 @@ const SUMMARY_MAX = 360;
 /** The cast is a row of faces, not the credits. */
 const CAST_MAX = 12;
 const EXTRAS_MAX = 12;
+/** More chapters than this is a file somebody cut by the minute, not a list to read. */
+const CHAPTERS_MAX = 60;
 
 export const PLAYABLE = new Set<PlexKind>(['movie', 'episode', 'clip', 'track', 'season', 'album', 'playlist']);
 export const BROWSABLE = new Set<PlexKind>([
@@ -232,7 +235,7 @@ export function streamsOf(
   return { audio, subtitles };
 }
 
-function streamLabel(stream: PlexStreamRaw): string {
+export function streamLabel(stream: PlexStreamRaw): string {
   return stream.extendedDisplayTitle ?? stream.displayTitle ?? stream.title ?? stream.languageCode ?? 'Unknown';
 }
 
@@ -247,6 +250,34 @@ export function hasStream(meta: PlexMetadata, type: 2 | 3, id: string): boolean 
   return false;
 }
 
+/**
+ * The streams to offer for what is playing: the session's own list — which
+ * is the list for the file actually being played, and says which are on —
+ * plus any subtitles the library has gained for that same file since. A
+ * subtitle fetched while the film plays is in the library at once, and in
+ * the session's list only when the server gets round to it.
+ */
+export function streamSource(session: PlexMetadata | null, meta: PlexMetadata): PlexMetadata {
+  const part = session?.Media?.[0]?.Part?.[0];
+  if (!session || !part?.Stream?.length) return meta;
+  const same = (meta.Media ?? []).flatMap((media) => media.Part ?? [])
+    .find((candidate) => typeof candidate.id === 'number' && candidate.id === part.id);
+  const have = new Set(part.Stream.map((stream) => stream.id));
+  const added = (same?.Stream ?? []).filter((stream) => stream.streamType === 3 && !have.has(stream.id));
+  if (added.length === 0) return session;
+  return { Media: [{ Part: [{ ...part, Stream: [...part.Stream, ...added.map((stream) => ({ ...stream, selected: false }))] }] }] };
+}
+
+/** Where something is now, from where it was when last read. */
+export function positionAt(
+  playing: { state: string; position: number; positionAt: number; duration: number | null },
+  now: number,
+): number {
+  const moved = playing.state === 'playing' ? Math.max(0, (now - playing.positionAt) / 1000) : 0;
+  const at = playing.position + moved;
+  return playing.duration !== null ? Math.min(playing.duration, at) : at;
+}
+
 export function markersOf(meta: PlexMetadata): PlexMarker[] {
   const out: PlexMarker[] = [];
   for (const m of meta.Marker ?? []) {
@@ -256,6 +287,33 @@ export function markersOf(meta: PlexMetadata): PlexMarker[] {
     out.push({ kind: m.type, from: m.startTimeOffset / 1000, to: m.endTimeOffset / 1000 });
   }
   return out;
+}
+
+/**
+ * A film's chapters, in order.
+ *
+ * Most files name theirs "Chapter 1", or not at all, so a missing name is
+ * numbered rather than left blank. A chapter with no end runs to the start of
+ * the next. One chapter is the whole film and is not a list.
+ */
+export function chaptersOf(meta: PlexMetadata, art: ArtOf): PlexChapter[] {
+  const raw = (meta.Chapter ?? [])
+    .filter((c) => typeof c.startTimeOffset === 'number' && c.startTimeOffset >= 0)
+    .sort((a, b) => (a.startTimeOffset as number) - (b.startTimeOffset as number))
+    .slice(0, CHAPTERS_MAX);
+  if (raw.length < 2) return [];
+  const length = typeof meta.duration === 'number' ? meta.duration : null;
+  return raw.map((c, i) => {
+    const from = c.startTimeOffset as number;
+    const next = raw[i + 1]?.startTimeOffset;
+    const end = typeof c.endTimeOffset === 'number' && c.endTimeOffset > from ? c.endTimeOffset : (next ?? length ?? from);
+    return {
+      title: c.tag?.trim() || `Chapter ${i + 1}`,
+      from: from / 1000,
+      to: Math.max(from, end) / 1000,
+      art: art(c.thumb, 'still'),
+    };
+  });
 }
 
 /* ── A title's page ──────────────────────────────────────────────────────── */

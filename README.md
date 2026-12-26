@@ -214,7 +214,9 @@ that was pressed, the title's own wide art takes the place of the landscape
 behind the whole panel, and the places it can be played are on the page.
 Each panel has a room: Play starts a title on that room's Apple TV without
 asking where, and while Plex is playing the panel is its remote — a scrub
-bar, Skip Intro, audio and subtitles, and *Move to* another room. A strip
+bar that shows the frame under your finger, chapters, Skip Intro (pressed
+for you, if you like), audio and subtitles — including fetching a subtitle
+the file does not have — a sleep timer, and *Move to* another room. A strip
 along the foot of the page shows what every room has on.
 
 ## Controls: the macro pages

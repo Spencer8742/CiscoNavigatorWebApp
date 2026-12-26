@@ -13,7 +13,7 @@ import { fileURLToPath, URL } from 'node:url';
  * runner are stubs that record what they were asked to do.
  */
 
-const { PlexClient, MediaArt, iinaCommand, parseTimelines } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
+const { PlexClient, MediaArt, SleepTimers, iinaCommand, parseTimelines } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
 
 const TOKEN = 'plex-secret-token';
 const MACHINE = 'server-machine-id';
@@ -36,8 +36,10 @@ let player;
 let realPlayer;
 const seen = {
   queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [],
-  listings: [], parts: [], searches: [],
+  listings: [], parts: [], searches: [], frames: [], subtitleSearches: [], subtitleFetches: [],
 };
+/** Whether the server has fetched the subtitle that was asked for: the pilot then lists one more. */
+let fetchedSubtitle = false;
 let pmsUrl;
 let playerPort;
 /** What plex.tv lists. Changed per test. */
@@ -51,7 +53,7 @@ let sessions = [];
  * video timeline, or null for nothing playing. `silent` makes it refuse the
  * question, as a Plex app that does not offer remote control does.
  */
-const playing = { video: null, silent: false };
+const playing = { video: null, silent: false, obeys: false };
 
 const PILOT = {
   state: 'playing', time: '720000', duration: '1800000', ratingKey: '50', key: '/library/metadata/50',
@@ -95,6 +97,10 @@ function fakePlayer(commands, mine = false) {
         target: req.headers['x-plex-target-client-identifier'],
         token: req.headers['x-plex-token'] ?? null,
       });
+      // A player that switches subtitles when told says so in its next timeline.
+      if (mine && playing.obeys && playing.video && url.searchParams.get('subtitleStreamID')) {
+        playing.video = { ...playing.video, subtitleStreamID: url.searchParams.get('subtitleStreamID') };
+      }
       res.writeHead(200);
       res.end();
       return;
@@ -112,8 +118,31 @@ before(async () => {
 
   pms = await listen((req, res) => {
     const url = new URL(req.url, 'http://x');
-    if (req.headers['x-plex-token'] !== TOKEN) return json(res, {}, 401);
+    // A picture is fetched with the token in its address, as Plex's own apps do.
+    if ((req.headers['x-plex-token'] ?? url.searchParams.get('X-Plex-Token')) !== TOKEN) return json(res, {}, 401);
+    const frame = /^\/library\/parts\/950\/indexes\/sd\/(\d+)$/.exec(url.pathname);
+    if (frame) {
+      seen.frames.push(frame[1]);
+      res.writeHead(200, { 'content-type': 'image/jpeg' });
+      return res.end(Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+    }
     switch (url.pathname) {
+      case '/library/metadata/50/subtitles':
+        if (req.method === 'PUT') {
+          seen.subtitleFetches.push(Object.fromEntries(url.searchParams));
+          // The server answers at once and fetches afterwards.
+          if (url.searchParams.get('key') === '/library/streams/ondemand/abc') setTimeout(() => { fetchedSubtitle = true; }, 30);
+          res.writeHead(200);
+          return res.end();
+        }
+        seen.subtitleSearches.push(Object.fromEntries(url.searchParams));
+        return json(res, { MediaContainer: { Stream: [
+          { key: '/library/streams/ondemand/abc', streamType: 3, codec: 'srt', language: 'English', languageCode: 'eng',
+            title: 'Bobs.Show.S01E01.1080p.WEB', providerTitle: 'OpenSubtitles', score: 12 },
+          { key: '/library/streams/ondemand/def', streamType: 3, codec: 'srt', language: 'English', languageCode: 'eng',
+            title: 'Bobs.Show.S01E01.SDH', providerTitle: 'OpenSubtitles', hearingImpaired: 1 },
+          { streamType: 3, title: 'No key, so nothing to fetch' },
+        ] } });
       case '/':
         return json(res, { MediaContainer: { machineIdentifier: MACHINE, friendlyName: 'Basement' } });
       case '/library/sections':
@@ -169,6 +198,7 @@ before(async () => {
         }] } });
       case '/library/parts/901':
       case '/library/parts/902':
+      case '/library/parts/950':
         seen.parts.push({ method: req.method, path: url.pathname, query: Object.fromEntries(url.searchParams) });
         res.writeHead(200);
         return res.end();
@@ -224,12 +254,18 @@ before(async () => {
             { type: 'credits', startTimeOffset: 1_700_000, endTimeOffset: 1_790_000 },
             { type: 'commercial', startTimeOffset: 500_000, endTimeOffset: 600_000 },
           ],
-          Media: [{ Part: [{ key: '/library/parts/902/1700000000/file.mp4', Stream: [
+          Chapter: [
+            { tag: 'Cold Open', startTimeOffset: 0, endTimeOffset: 30_000, thumb: '/library/media/5/chapterImages/1' },
+            { startTimeOffset: 30_000, endTimeOffset: 600_000, thumb: '/library/media/5/chapterImages/2' },
+            { tag: '  ', startTimeOffset: 600_000 },
+          ],
+          Media: [{ Part: [{ id: 950, indexes: 'sd', key: '/library/parts/902/1700000000/file.mp4', Stream: [
             { id: 70, streamType: 2, key: '/library/streams/70', selected: true, displayTitle: 'English (AAC Stereo)' },
             { id: 71, streamType: 2, displayTitle: 'Commentary (AAC Stereo)' },
             { id: 76, streamType: 3, displayTitle: 'English (embedded)' },
             { id: 77, streamType: 3, key: '/library/streams/77', displayTitle: "Bob's English (SRT)", languageCode: 'eng' },
             { id: 78, streamType: 3, key: '/elsewhere/78' },
+            ...(fetchedSubtitle ? [{ id: 79, streamType: 3, key: '/library/streams/79', displayTitle: 'English (SRT External)' }] : []),
           ] }] }] }] } });
       case '/library/metadata/51':
         return json(res, { MediaContainer: { Metadata: [{ ratingKey: '51', type: 'episode', title: 'Second', grandparentTitle: "Bob's Show",
@@ -287,9 +323,13 @@ after(() => {
 
 const MAC = { id: 'mac_studio', host: '10.0.0.5', username: 'spencer', name: 'Mac Studio', iina: true };
 
-function client({ appleTvs = [], power = 'on', app = 'Plex', calls = [], ssh = [], sshAnswer = null, listeners = [], mpv = [], lives = [] } = {}) {
+function client({
+  appleTvs = [], power = 'on', app = 'Plex', calls = [], ssh = [], sshAnswer = null, listeners = [], mpv = [], lives = [],
+  art = new MediaArt(),
+} = {}) {
   return new PlexClient({ url: pmsUrl, token: TOKEN, enabled: true }, {
-    art: new MediaArt(),
+    art,
+    subtitlePaceMs: 20,
     appleTvs: () => appleTvs,
     appleTvStates: () => appleTvs.map((tv) => ({ id: tv.id, power, reachable: true, app, playback: 'idle' })),
     appleTvCommand: async (device, op) => { calls.push(['command', device, op]); return null; },
@@ -1206,5 +1246,333 @@ describe('the players check', () => {
     assert.match(elsewhere.players[0].rows.find((r) => r.label.startsWith('Plex remote control')).detail, /open Plex on it and check again/);
     // With nothing known to ask, the timeline row is left out rather than failed.
     assert.equal(front.players[0].rows.some((r) => r.label === 'Says what it is playing'), false);
+  });
+});
+
+/* ── Chapters, the preview strip, sleep timers, and subtitles a file lacks ── */
+
+/** The pilot playing on the Apple TV, already read. `video` overrides what the player says. */
+async function pilotOn(extra = {}, video = {}) {
+  playing.video = { ...PILOT, ...video };
+  sessions = [PILOT_SESSION];
+  const plex = client({ appleTvs: [TV], ...extra });
+  await settle(plex);
+  seen.commands.length = 0;
+  seen.parts.length = 0;
+  return plex;
+}
+function pilotOff(plex) {
+  plex?.stop();
+  playing.video = null;
+  playing.obeys = false;
+  sessions = [];
+  fetchedSubtitle = false;
+}
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('chapters and the preview strip', () => {
+  test("a film's chapters are listed in order, and one with no name is numbered", async () => {
+    const plex = await pilotOn();
+    try {
+      const now = plex.live.players[0].playing;
+      assert.deepEqual(now.chapters.map((c) => [c.title, c.from, c.to]), [
+        ['Cold Open', 0, 30],
+        ['Chapter 2', 30, 600],
+        // No end of its own: it runs to the end of the film.
+        ['Chapter 3', 600, 1800],
+      ]);
+      for (const chapter of now.chapters.slice(0, 2)) assert.match(chapter.art, /^\/img\/art\?k=[0-9a-f]{16}$/);
+      assert.equal(now.chapters[2].art, null);
+      assert.ok(seen.metaQueries.some((q) => q.includeChapters === '1' && q.includeMarkers === '1'));
+    } finally { pilotOff(plex); }
+  });
+
+  test('a file with no chapters and no preview thumbnails says so with nothing', async () => {
+    const plex = await pilotOn({}, { ratingKey: '10', key: '/library/metadata/10', duration: '5400000' });
+    try {
+      const now = plex.live.players[0].playing;
+      assert.equal(now.item.id, '10');
+      assert.deepEqual(now.chapters, []);
+      assert.equal(now.previews, null);
+    } finally { pilotOff(plex); }
+  });
+
+  /*
+   * The strip is hundreds of pictures, so it is one key and a number. The
+   * number is the only thing a panel chooses, and it has to stay a number:
+   * anything else in that place would be the panel writing part of an
+   * address this backend then fetches with the Plex token on it.
+   */
+  test('a frame is fetched from the server by its moment, and only a whole number names one', async () => {
+    const art = new MediaArt();
+    const plex = await pilotOn({ art });
+    const proxy = await listen((req, res) => {
+      const url = new URL(req.url, 'http://x');
+      void art.serve(res, url.searchParams.get('k'), url.searchParams.get('n'));
+    });
+    const at = (path) => fetch(`http://127.0.0.1:${proxy.address().port}${path}`);
+    try {
+      const previews = plex.live.players[0].playing.previews;
+      assert.match(previews, /^\/img\/art\?k=[0-9a-f]{16}$/);
+      assert.ok(!JSON.stringify(plex.live).includes(TOKEN));
+
+      seen.frames.length = 0;
+      const frame = await at(`${previews}&n=720000`);
+      assert.equal(frame.status, 200);
+      assert.equal(frame.headers.get('content-type'), 'image/jpeg');
+      assert.deepEqual(seen.frames, ['720000']);
+
+      for (const bad of ['12/../../../clients', '1e3', '-5', '12?x=1', '', '12345678901']) {
+        const refused = await at(`${previews}&n=${encodeURIComponent(bad)}`);
+        assert.equal(refused.status, 400, `"${bad}" is not a moment`);
+      }
+      // A strip's key is not a picture without a moment, and a poster's key is not a strip.
+      assert.equal((await at(previews)).status, 404);
+      assert.equal((await at(`${plex.live.players[0].playing.item.art}&n=5`)).status, 404);
+      assert.deepEqual(seen.frames, ['720000'], 'nothing else reached the server');
+    } finally {
+      proxy.close();
+      pilotOff(plex);
+    }
+  });
+
+  test('a run of pictures can only be registered where the number lands in a path', () => {
+    const art = new MediaArt();
+    assert.match(art.registerSeries('http://10.0.0.2:32400/library/parts/9/indexes/sd/', '?X-Plex-Token=t'), /^\/img\/art\?k=/);
+    // The digits would become the port, or the end of the host name.
+    assert.equal(art.registerSeries('http://10.0.0.2:3240'), null);
+    assert.equal(art.registerSeries('http://10.0.0.'), null);
+    assert.equal(art.registerSeries('file:///etc/'), null);
+    assert.equal(art.registerSeries('not an address'), null);
+  });
+});
+
+describe('a sleep timer', () => {
+  test('is set in minutes, shown on the player, and taken off again', async () => {
+    const lives = [];
+    const plex = await pilotOn({ lives });
+    try {
+      const told = lives.length;
+      const before = Date.now();
+      assert.deepEqual(await plex.handle({ kind: 'sleep', target: 'atv:living', after: 30 }), { kind: 'ok' });
+      const sleep = plex.live.players[0].sleep;
+      assert.equal(sleep.kind, 'time');
+      assert.ok(sleep.at >= before + 30 * 60_000 && sleep.at <= Date.now() + 30 * 60_000);
+      assert.equal(lives.length, told + 1, 'panels are told at once');
+      // Reading the players again does not lose it.
+      assert.equal((await plex.refresh()).players[0].sleep.kind, 'time');
+      await plex.handle({ kind: 'sleep', target: 'atv:living', after: null });
+      assert.equal(plex.live.players[0].sleep, null);
+      assert.deepEqual(seen.commands, [], 'nothing was stopped');
+    } finally { pilotOff(plex); }
+  });
+
+  test('a length that is not one, or a player with nothing on, is refused', async () => {
+    const plex = await pilotOn();
+    try {
+      for (const after of [0, -5, 1.5, 'soon', 100_000, undefined, {}]) {
+        await assert.rejects(plex.handle({ kind: 'sleep', target: 'atv:living', after }), /Not a length of time/);
+      }
+      await assert.rejects(plex.handle({ kind: 'sleep', target: 'atv:nowhere', after: 30 }), /not available/);
+      playing.video = null;
+      await plex.refresh();
+      await assert.rejects(plex.handle({ kind: 'sleep', target: 'atv:living', after: 30 }), /Nothing is playing/);
+    } finally { pilotOff(plex); }
+  });
+
+  test('"at the end" stops it in the last seconds, before the next episode can start', async () => {
+    // Three and a half seconds from the end of a thirty-minute episode.
+    const plex = await pilotOn({}, { time: '1796500' });
+    try {
+      await plex.handle({ kind: 'sleep', target: 'atv:living', after: 'end' });
+      assert.deepEqual(plex.live.players[0].sleep, { kind: 'end' });
+      assert.deepEqual(seen.commands, []);
+      await pause(900);
+      assert.deepEqual(seen.commands.map((c) => c.path), ['/player/playback/stop']);
+      assert.equal(plex.live.players[0].sleep, null);
+      assert.equal(plex.live.players[0].playing, null);
+    } finally { pilotOff(plex); }
+  });
+
+  test('"at the end" waits while it is paused, and for as long as there is left', async () => {
+    const plex = await pilotOn({}, { time: '1796500', state: 'paused' });
+    try {
+      await plex.handle({ kind: 'sleep', target: 'atv:living', after: 'end' });
+      await pause(900);
+      assert.deepEqual(seen.commands, [], 'paused at the end is not the end');
+      assert.deepEqual(plex.live.players[0].sleep, { kind: 'end' });
+      // Wound back to the middle and playing: the end is a quarter of an hour off again.
+      playing.video = { ...PILOT, time: '900000' };
+      await plex.refresh();
+      await pause(600);
+      assert.deepEqual(seen.commands, []);
+    } finally { pilotOff(plex); }
+  });
+
+  test('"at the end" stops the next episode if the player got to it first', async () => {
+    const plex = await pilotOn();
+    try {
+      await plex.handle({ kind: 'sleep', target: 'atv:living', after: 'end' });
+      // Skip Credits on the Siri Remote: the player is on the next one already.
+      playing.video = { ...PILOT, ratingKey: '51', key: '/library/metadata/51', time: '2000' };
+      sessions = [{ ...PILOT_SESSION, ratingKey: '51', title: 'Second', viewOffset: 2000 }];
+      await plex.refresh();
+      await pause(100);
+      assert.deepEqual(seen.commands.map((c) => c.path), ['/player/playback/stop']);
+      assert.equal(plex.live.players[0].sleep, null);
+    } finally { pilotOff(plex); }
+  });
+
+  test('stopping it by hand takes the timer off with it', async () => {
+    const plex = await pilotOn();
+    try {
+      await plex.handle({ kind: 'sleep', target: 'atv:living', after: 60 });
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'stop' });
+      assert.equal(plex.live.players[0].sleep, null);
+    } finally { pilotOff(plex); }
+  });
+
+  /*
+   * The timers themselves, against a clock short enough to wait for. The
+   * minutes above are validated in the client; here a "minute" is whatever
+   * the test says it is.
+   */
+  test('a timer in minutes stops whatever is playing when it runs out, and only then', async () => {
+    const stopped = [];
+    let changes = 0;
+    const film = { item: { id: '10' }, state: 'playing', position: 100, positionAt: Date.now(), duration: 5400 };
+    const timers = new SleepTimers({
+      playingAt: () => film,
+      stop: async (target) => { stopped.push(target); },
+      onChange: () => { changes += 1; },
+    });
+    timers.set('atv:living', 0.005, film);
+    assert.equal(timers.armed, true);
+    assert.equal(timers.of('atv:living').kind, 'time');
+    timers.seen();
+    assert.deepEqual(stopped, []);
+    await pause(450);
+    assert.deepEqual(stopped, ['atv:living']);
+    assert.equal(timers.armed, false);
+    assert.equal(changes, 2, 'once when set, once when it went off');
+  });
+
+  test('a timer that runs out over nothing stops nothing', async () => {
+    const stopped = [];
+    const timers = new SleepTimers({ playingAt: () => null, stop: async (t) => { stopped.push(t); }, onChange: () => {} });
+    timers.set('atv:living', 0.002, { item: { id: '10' }, state: 'playing', position: 0, positionAt: Date.now(), duration: 60 });
+    await pause(250);
+    assert.deepEqual(stopped, []);
+    assert.equal(timers.armed, false);
+  });
+
+  test('"at the end" needs an end', () => {
+    const timers = new SleepTimers({ playingAt: () => null, stop: async () => {}, onChange: () => {} });
+    assert.throws(
+      () => timers.set('atv:living', 'end', { item: { id: '10' }, state: 'playing', position: 0, positionAt: Date.now(), duration: null }),
+      /how long/,
+    );
+    assert.equal(timers.armed, false);
+  });
+});
+
+describe('subtitles a file does not have', () => {
+  test('the server is asked what it can fetch, and the panel is given names for them, not addresses', async () => {
+    const plex = await pilotOn();
+    try {
+      seen.subtitleSearches.length = 0;
+      const result = await plex.handle({ kind: 'subtitles', target: 'atv:living' });
+      assert.equal(result.kind, 'subtitles');
+      assert.deepEqual(seen.subtitleSearches, [{ language: 'en', hearingImpaired: '0', forced: '0' }]);
+      assert.deepEqual(result.found.map((f) => [f.title, f.language, f.provider, f.hearingImpaired, f.forced]), [
+        ['Bobs.Show.S01E01.1080p.WEB', 'English', 'OpenSubtitles', false, false],
+        ['Bobs.Show.S01E01.SDH', 'English', 'OpenSubtitles', true, false],
+      ]);
+      for (const found of result.found) assert.match(found.key, /^[0-9a-f]{16}$/);
+      assert.ok(!JSON.stringify(result).includes('/library/streams'));
+      // A language is a couple of letters; anything else is English.
+      await plex.handle({ kind: 'subtitles', target: 'atv:living', language: 'FR' });
+      await plex.handle({ kind: 'subtitles', target: 'atv:living', language: 'en&key=/x' });
+      assert.deepEqual(seen.subtitleSearches.slice(1).map((q) => q.language), ['fr', 'en']);
+    } finally { pilotOff(plex); }
+  });
+
+  test('one is fetched by the server, chosen for the file, and put on the player', async () => {
+    const plex = await pilotOn();
+    playing.obeys = true;
+    try {
+      seen.subtitleFetches.length = 0;
+      const { found } = await plex.handle({ kind: 'subtitles', target: 'atv:living' });
+      const result = await plex.handle({ kind: 'subtitle', target: 'atv:living', key: found[0].key });
+      assert.deepEqual(result, { kind: 'subtitle', label: 'English (SRT External)', restarted: false });
+      assert.deepEqual(seen.subtitleFetches, [{
+        key: '/library/streams/ondemand/abc', codec: 'srt', language: 'eng', hearingImpaired: '0', forced: '0', providerTitle: 'OpenSubtitles',
+      }]);
+      // Chosen on the server, as picking it in a Plex app would.
+      assert.deepEqual(seen.parts.map((p) => [p.method, p.path, p.query.subtitleStreamID]), [['PUT', '/library/parts/950', '79']]);
+      // And the player is told to show a track that was not there when it loaded the film.
+      assert.deepEqual(seen.commands.map((c) => [c.path, c.query.subtitleStreamID]), [['/player/playback/setStreams', '79']]);
+      const subtitles = plex.live.players[0].playing.subtitles;
+      assert.deepEqual(subtitles.filter((s) => s.selected).map((s) => [s.id, s.label]), [['79', 'English (SRT External)']]);
+    } finally { pilotOff(plex); }
+  });
+
+  test('a player that will not switch to a track it never loaded is started again where it was', async () => {
+    const plex = await pilotOn();
+    try {
+      const { found } = await plex.handle({ kind: 'subtitles', target: 'atv:living' });
+      const result = await plex.handle({ kind: 'subtitle', target: 'atv:living', key: found[0].key });
+      assert.equal(result.restarted, true);
+      assert.deepEqual(seen.commands.map((c) => c.path), ['/player/playback/setStreams', '/player/playback/playMedia']);
+      const again = seen.commands[1];
+      assert.equal(again.query.key, '/library/metadata/50');
+      const offset = Number(again.query.offset);
+      assert.ok(offset >= 720_000 && offset < 725_000, `it started again at ${offset}`);
+    } finally { pilotOff(plex); }
+  });
+
+  test('a key the panel made up, or one found for another title, fetches nothing', async () => {
+    const plex = await pilotOn();
+    try {
+      seen.subtitleFetches.length = 0;
+      const { found } = await plex.handle({ kind: 'subtitles', target: 'atv:living' });
+      await assert.rejects(plex.handle({ kind: 'subtitle', target: 'atv:living', key: '/library/streams/ondemand/abc' }), /Search for subtitles again/);
+      await assert.rejects(plex.handle({ kind: 'subtitle', target: 'atv:living', key: '0123456789abcdef' }), /out of date/);
+      // The same key, with something else on: it was found for the pilot.
+      playing.video = { ...PILOT, ratingKey: '10', key: '/library/metadata/10', duration: '5400000' };
+      await plex.refresh();
+      await assert.rejects(plex.handle({ kind: 'subtitle', target: 'atv:living', key: found[0].key }), /out of date/);
+      assert.deepEqual(seen.subtitleFetches, []);
+    } finally { pilotOff(plex); }
+  });
+
+  test('a subtitle the server never delivers is said to have failed, not left spinning', async () => {
+    const plex = await pilotOn();
+    try {
+      const { found } = await plex.handle({ kind: 'subtitles', target: 'atv:living' });
+      // The second result is one this fake never fetches.
+      await assert.rejects(plex.handle({ kind: 'subtitle', target: 'atv:living', key: found[1].key }), /did not add that subtitle/);
+      assert.deepEqual(seen.commands, [], 'the player is told nothing when there is nothing to show');
+      assert.deepEqual(seen.parts, []);
+    } finally { pilotOff(plex); }
+  });
+
+  test('there is nothing to find for nothing', async () => {
+    const plex = client({ appleTvs: [TV] });
+    await plex.refresh();
+    await assert.rejects(plex.handle({ kind: 'subtitles', target: 'atv:living' }), /Nothing is playing on Living Room/);
+    await assert.rejects(plex.handle({ kind: 'subtitle', target: 'atv:living', key: '0123456789abcdef' }), /Nothing is playing/);
+  });
+});
+
+describe('two panels pressing the same key', () => {
+  test('a seek to where it already is, is not sent', async () => {
+    const plex = await pilotOn();
+    try {
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 90 });
+      // The second panel's Skip Intro, a moment later.
+      await plex.handle({ kind: 'control', target: 'atv:living', op: 'seek', value: 90 });
+      assert.deepEqual(seen.commands.map((c) => c.query.offset), ['90000']);
+    } finally { pilotOff(plex); }
   });
 });

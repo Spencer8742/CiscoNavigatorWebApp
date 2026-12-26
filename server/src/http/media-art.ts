@@ -40,6 +40,16 @@ const log = logger('media-art');
  *
  * The registry is bounded and evicts oldest-first: it is a lookup table for
  * what is currently on screen, not a cache.
+ *
+ * ## Pictures that come in a run
+ *
+ * A film's preview strip is one picture every few seconds — hundreds of them,
+ * of which a drag along the scrub bar wants a handful. Registering each would
+ * push everything else out of the table, so a run is registered once, as the
+ * two halves of an address with a whole number between them, and the panel
+ * says which number (`&n=`). That keeps the promise above: the host, the path
+ * and the credentials are still the backend's; the panel picks digits, and
+ * digits cannot leave the place they are put.
  */
 
 /** Roughly a few library pages' worth. Well under a megabyte of strings. */
@@ -58,10 +68,16 @@ const ALLOWED_TYPES = new Set([
 
 /** Keys are hex digests, so this rejects anything the registry did not mint. */
 const KEY_RE = /^[0-9a-f]{16}$/;
+/** A place in a run: a whole number, and nothing that could be more of a URL. */
+const INDEX_RE = /^\d{1,10}$/;
+/** A run per film being watched; a house has a few televisions, not dozens. */
+const MAX_SERIES = 32;
 
 export class MediaArt {
   /** key → upstream URL. Insertion-ordered, which is what makes eviction FIFO. */
   readonly #urls = new Map<string, string>();
+  /** key → the two halves of an upstream URL a whole number goes between. */
+  readonly #series = new Map<string, { before: string; after: string }>();
 
   /**
    * Register an artwork URL and return the path the panel should use.
@@ -98,14 +114,46 @@ export class MediaArt {
     return `/img/art?k=${key}`;
   }
 
-  async serve(res: ServerResponse, key: string | null): Promise<void> {
-    if (!key || !KEY_RE.test(key)) {
+  /**
+   * Register a run of pictures that differ by one whole number, and return
+   * the path the panel should use — to which it adds `&n=<number>`.
+   *
+   * `before` and `after` are the address on either side of the number. Both
+   * come from the backend; see "Pictures that come in a run" above.
+   */
+  registerSeries(before: string, after = ''): string | null {
+    if (before.length + after.length > 2000) return null;
+    let probe: URL;
+    try {
+      probe = new URL(`${before}0${after}`);
+    } catch {
+      return null;
+    }
+    if (probe.protocol !== 'http:' && probe.protocol !== 'https:') return null;
+    // The number has to land in the path or the query: an address that ends
+    // before its path would let the digits become part of the host or port.
+    if (!before.startsWith(`${probe.origin}/`)) return null;
+
+    const key = createHash('sha256').update(`${before}\u0000${after}`).digest('hex').slice(0, 16);
+    this.#series.delete(key);
+    this.#series.set(key, { before, after });
+    while (this.#series.size > MAX_SERIES) {
+      const oldest = this.#series.keys().next().value;
+      if (oldest === undefined) break;
+      this.#series.delete(oldest);
+    }
+    return `/img/art?k=${key}`;
+  }
+
+  async serve(res: ServerResponse, key: string | null, index: string | null = null): Promise<void> {
+    if (!key || !KEY_RE.test(key) || (index !== null && !INDEX_RE.test(index))) {
       res.writeHead(400, { 'content-type': 'text/plain' });
       res.end('Bad key');
       return;
     }
 
-    const target = this.#urls.get(key);
+    const run = index === null ? undefined : this.#series.get(key);
+    const target = index === null ? this.#urls.get(key) : run ? `${run.before}${index}${run.after}` : undefined;
     if (!target) {
       // Expected after a backend restart, or once a key has aged out. The
       // panel shows its placeholder, which is the right outcome.

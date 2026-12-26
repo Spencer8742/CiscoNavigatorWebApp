@@ -39,7 +39,7 @@ export const MACHINE_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
 const TOKEN_REUSE_MS = 10 * 60_000;
 
 /** What each shape of artwork is resized to, by Plex, before it is fetched. */
-const ART_SIZE = { poster: [320, 480], square: [240, 240], wide: [960, 540], face: [160, 160] } as const;
+const ART_SIZE = { poster: [320, 480], square: [240, 240], wide: [960, 540], face: [160, 160], still: [320, 180] } as const;
 export type ArtShape = keyof typeof ART_SIZE;
 
 export interface PlexEnv {
@@ -99,6 +99,8 @@ export interface PlexMetadata {
   Media?: PlexMedia[];
   /** Intro and credits, when asked for with includeMarkers. Offsets in ms. */
   Marker?: { type?: string; startTimeOffset?: number; endTimeOffset?: number }[];
+  /** With includeChapters. Offsets in ms; `tag` is the chapter's name, when it has one. */
+  Chapter?: { tag?: string; index?: number; startTimeOffset?: number; endTimeOffset?: number; thumb?: string }[];
   /** With includeExtras. */
   Extras?: { Metadata?: PlexMetadata[] };
   /** With includeOnDeck, on a show. */
@@ -117,6 +119,8 @@ export interface PlexMedia {
 export interface PlexPart {
   id?: number;
   key?: string;
+  /** "sd" when the server has made preview thumbnails for the file. */
+  indexes?: string;
   Stream?: PlexStreamRaw[];
 }
 
@@ -129,11 +133,16 @@ export interface PlexStreamRaw {
   displayTitle?: string;
   extendedDisplayTitle?: string;
   title?: string;
+  language?: string;
   languageCode?: string;
   codec?: string;
   channels?: number;
   colorTrc?: string;
   DOVIPresent?: boolean;
+  /** On a subtitle the server found but has not fetched: where it would come from. */
+  providerTitle?: string;
+  hearingImpaired?: boolean | number | string;
+  forced?: boolean | number | string;
 }
 
 export interface PlexSessionPlayer {
@@ -167,6 +176,8 @@ export interface MediaContainer {
   /** From `/security/token`. */
   token?: string;
   Metadata?: PlexMetadata[];
+  /** From a search for subtitles: streams the server could fetch. */
+  Stream?: PlexStreamRaw[];
   Directory?: PlexDirectory[];
   Hub?: { type?: string; title?: string; Metadata?: PlexMetadata[] }[];
   Server?: {
@@ -266,16 +277,16 @@ export class PlexServer {
     return next;
   }
 
-  get(path: string, query: Record<string, string> = {}): Promise<MediaContainer> {
-    return this.request('GET', path, query);
+  get(path: string, query: Record<string, string> = {}, timeoutMs = TIMEOUT_MS): Promise<MediaContainer> {
+    return this.request('GET', path, query, timeoutMs);
   }
 
   post(path: string, query: Record<string, string>): Promise<MediaContainer> {
     return this.request('POST', path, query);
   }
 
-  async request(method: string, path: string, query: Record<string, string>): Promise<MediaContainer> {
-    const res = await this.raw(method, path, query);
+  async request(method: string, path: string, query: Record<string, string>, timeoutMs = TIMEOUT_MS): Promise<MediaContainer> {
+    const res = await this.raw(method, path, query, {}, timeoutMs);
     if (res.status === 401) throw new Error('Plex refused the token. Check PLEX_TOKEN.');
     if (res.status === 404) throw new Error('That is no longer in Plex');
     if (!res.ok) throw new Error(`Plex answered HTTP ${res.status}`);
@@ -289,8 +300,8 @@ export class PlexServer {
    * file plays with, marking something watched. Plex answers those with an
    * empty body, which `request` would call unreadable.
    */
-  async send(method: string, path: string, query: Record<string, string>): Promise<void> {
-    const res = await this.raw(method, path, query);
+  async send(method: string, path: string, query: Record<string, string>, timeoutMs = TIMEOUT_MS): Promise<void> {
+    const res = await this.raw(method, path, query, {}, timeoutMs);
     if (res.status === 401) throw new Error('Plex refused the token. Check PLEX_TOKEN.');
     if (res.status === 404) throw new Error('That is no longer in Plex');
     if (!res.ok) throw new Error(`Plex answered HTTP ${res.status}`);
@@ -389,6 +400,26 @@ export class PlexServer {
     url.searchParams.set('url', path);
     url.searchParams.set('X-Plex-Token', this.env.token);
     return this.#art.register(url.href);
+  }
+
+  /**
+   * The frames of a film's preview strip, behind one opaque key that takes a
+   * moment in milliseconds (`&n=`). Null when the server has made none.
+   *
+   * These are the "video preview thumbnails" the server generates when that
+   * is turned on for the library: one small frame every couple of seconds,
+   * kept in an index beside the file. The server answers for any moment with
+   * the nearest frame, so the panel asks for round ones.
+   */
+  previews(meta: PlexMetadata): string | null {
+    for (const media of meta.Media ?? []) {
+      for (const part of media.Part ?? []) {
+        if (typeof part.id !== 'number' || !(part.indexes ?? '').split(',').includes('sd')) continue;
+        const url = new URL(`/library/parts/${part.id}/indexes/sd/`, this.env.url);
+        return this.#art.registerSeries(url.href, `?X-Plex-Token=${encodeURIComponent(this.env.token)}`);
+      }
+    }
+    return null;
   }
 
   /**
