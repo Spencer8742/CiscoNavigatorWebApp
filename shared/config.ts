@@ -832,6 +832,8 @@ export interface KeyLightConfig {
   name: string;
   /** `192.168.1.201` or `192.168.1.201:9123`. Port defaults to 9123. */
   host: string;
+  /** Added in Settings rather than written here; see AppleTvConfig.added. */
+  added?: true;
 }
 
 /**
@@ -877,6 +879,8 @@ export interface TvConfig {
    * the TV is off, when it cannot be asked.
    */
   inputs: SourceRef[];
+  /** Added in Settings rather than written here; see AppleTvConfig.added. */
+  added?: true;
 }
 
 /**
@@ -986,6 +990,12 @@ export interface DisplayConfig {
    */
   volume: boolean;
   mute: boolean;
+  /**
+   * Added in Settings rather than written here; see AppleTvConfig.added. One
+   * of these is never sent the shared `MDC_PIN`, only an `MDC_PIN_<ID>` of
+   * its own: its address came from a panel, not from this file.
+   */
+  added?: true;
 }
 
 /** How a DDC monitor is reached. See DisplayConfig.ddc. */
@@ -1052,8 +1062,9 @@ export interface AppleTvConfig {
    * Added in Settings rather than written in dashboard.yaml.
    *
    * Only ever `true`, and only set by the backend (server/src/config/added.ts):
-   * it is what tells Settings which Apple TVs it may rename or remove. One
-   * from the YAML is the file's, and is changed there.
+   * it is what tells Settings which devices it may rename or remove. One
+   * from the YAML is the file's, and is changed there. Key lights, LG
+   * televisions and Samsung displays carry the same mark.
    */
   added?: true;
 }

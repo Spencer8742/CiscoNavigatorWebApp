@@ -6,6 +6,7 @@ import { dirname, join, resolve } from 'node:path';
 import { loadEnv } from '~/env.ts';
 import { logger } from '~/lib/log.ts';
 import { ConfigStore } from '~/config/load.ts';
+import { DEVICE_LISTS } from '~/config/added.ts';
 import { panelConfig } from '~/config/panel.ts';
 import { StaticFiles } from '~/http/static.ts';
 import { applySecurityHeaders } from '~/http/headers.ts';
@@ -32,7 +33,8 @@ import { canSearch } from '~/sonos/services.ts';
 import { CastKeeper } from '~/cast/keeper.ts';
 import { Controls } from '~/controls/index.ts';
 import { AppleTvBridge } from '~/apple-tv/index.ts';
-import { AppleTvSetup } from '~/apple-tv/setup.ts';
+import { DeviceSetup } from '~/config/setup.ts';
+import { keyLightFinder, mdcFinder, webosFinder } from '~/config/finders.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
@@ -468,14 +470,22 @@ async function main(): Promise<void> {
     },
   );
 
-  // Settings' "Add an Apple TV": the bridge does the looking, the config
-  // store does the keeping.
-  const appleTvSetup = new AppleTvSetup({
-    discover: (host) => appleTv.discover(host),
-    appleTvs: () => config.current.controls.appleTvs,
-    add: (name, host) => config.addAppleTv(name, host),
-    rename: (id, name) => config.renameAppleTv(id, name),
-    remove: (id) => config.removeAppleTv(id),
+  // Settings' "Add a device": each kind has its own way of being looked
+  // for, and the config store does the keeping.
+  const deviceSetup = new DeviceSetup({
+    find: {
+      appleTv: (host) => appleTv.discover(host),
+      keylight: keyLightFinder(),
+      tv: webosFinder(),
+      display: mdcFinder(),
+    },
+    devices: (kind) => config.current.controls[DEVICE_LISTS[kind]],
+    add: (kind, name, host, extra) => config.addDevice(kind, name, host, extra),
+    rename: (kind, id, name) => config.renameDevice(kind, id, name),
+    remove: (kind, id) => config.removeDevice(kind, id),
+    learn: (kind, id, extra) => config.learnDevice(kind, id, extra),
+    setTvMac: (id, mac) => config.setTvMac(id, mac),
+    pairTv: (id) => controls.pairTv(id),
   });
 
   const plex = new PlexClient(env.plex, {
@@ -608,7 +618,7 @@ async function main(): Promise<void> {
     onAppleTvSwipe: (device, gesture) => appleTv.swipe(device, gesture),
     onAppleTvApp: (device, app) => appleTv.launchApp(device, app),
     onAppleTvPair: (device, op, pin) => appleTv.pair(device, op, pin),
-    onAppleTvSetup: (request) => appleTvSetup.handle(request),
+    onDeviceSetup: (request) => deviceSetup.handle(request),
     onControl: (button) => controls.press(button),
     onKeyLight: (light, op, value) => controls.keyLight(light, op, value),
     onSource: (item, value) => controls.selectSource(item, value),
@@ -646,7 +656,8 @@ async function main(): Promise<void> {
     onRoomos: (devices) => hub.broadcastRoomos(devices),
     onDisplays: (displays) => hub.broadcastDisplays(displays),
     // Secure MDC only; most displays need no PIN at all.
-    mdcPin: (id) => process.env[`MDC_PIN_${id.toUpperCase()}`] || process.env['MDC_PIN'] || '',
+    mdcPin: (id, own) =>
+      process.env[`MDC_PIN_${id.toUpperCase()}`] || (own ? '' : process.env['MDC_PIN']) || '',
     // Per device first, so two devices with different passwords can coexist;
     // the shared one covers the usual case of a single device.
     roomosPassword: (id) =>

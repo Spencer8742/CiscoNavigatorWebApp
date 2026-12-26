@@ -677,6 +677,12 @@ export interface TvState {
    * that is off has no network to answer with unless Quick Start+ keeps it.
    */
   power: boolean | null;
+  /**
+   * Whether the set has accepted this backend — somebody pressed Yes on its
+   * prompt, once. Until then Settings offers to pair it. False for a moment
+   * after a restart too, until the stored key has been read.
+   */
+  paired: boolean;
 }
 
 /**
@@ -750,42 +756,70 @@ export interface AppleTvState {
 }
 
 /**
- * Setting Apple TVs up from Settings, without an edit to dashboard.yaml.
+ * The kinds of device Settings can add, each named for its list in
+ * `controls`: `appleTv` is `controls.appleTvs`, `keylight` is
+ * `controls.keylights`, `tv` (an LG television) is `controls.tvs` and
+ * `display` (a Samsung display, over MDC) is `controls.displays`.
  *
- * `find` has the BACKEND look for Apple TVs — on its network, or at one
- * address — and `add` names one of the addresses that search returned. A
- * panel never hands the backend an address to start talking to: it can only
- * pick from what the backend itself found answering as an Apple TV, which is
- * the same rule every key press follows (an id, looked up on the backend).
- *
- * `rename` and `remove` apply to Apple TVs added this way and to no others;
- * one written in dashboard.yaml is changed in dashboard.yaml.
+ * Not here on purpose: a Cisco device and an SSH host, which need a password
+ * from `.env` — a panel naming where that password is sent is exactly what
+ * the file is there to prevent — and a monitor driven over DDC, which is
+ * reached through another computer.
  */
-export type AppleTvSetupRequest =
-  | { op: 'find'; host?: string }
-  | { op: 'add'; address: string; name: string }
-  | { op: 'rename'; device: string; name: string }
-  | { op: 'remove'; device: string };
+export const ADDABLE_DEVICE_KINDS = ['appleTv', 'keylight', 'tv', 'display'] as const;
+export type AddableDeviceKind = (typeof ADDABLE_DEVICE_KINDS)[number];
 
-/** An Apple TV a search found. */
-export interface AppleTvFound {
+/**
+ * Setting devices up from Settings, without an edit to dashboard.yaml.
+ *
+ * `find` has the BACKEND look for devices of one kind — on its network, or
+ * at one address — and `add` names one of the addresses that search
+ * returned. A panel never hands the backend an address to start talking to:
+ * it can only pick from what the backend itself found answering as that kind
+ * of device, which is the same rule every key press follows (an id, looked
+ * up on the backend).
+ *
+ * `rename` and `remove` apply to devices added this way and to no others;
+ * one written in dashboard.yaml is changed in dashboard.yaml. `pair` puts an
+ * LG television's "allow this device?" prompt back on its screen.
+ *
+ * `mac` is the one thing a panel may say about a device beyond its name: the
+ * MAC address of a television added here, for when the backend could not
+ * read it. It is where a wake-up packet is broadcast to and nothing else —
+ * nothing connects to it and no secret is sent to it.
+ */
+export type DeviceSetupRequest =
+  | { op: 'find'; kind: AddableDeviceKind; host?: string }
+  | { op: 'add'; kind: AddableDeviceKind; address: string; name: string }
+  | { op: 'rename'; kind: AddableDeviceKind; device: string; name: string }
+  | { op: 'remove'; kind: AddableDeviceKind; device: string }
+  | { op: 'pair'; kind: 'tv'; device: string }
+  | { op: 'mac'; kind: 'tv'; device: string; mac: string };
+
+/** A device a search found. */
+export interface DeviceFound {
   /** Where it answered. What `add` quotes back. */
   address: string;
-  /** What the Apple TV calls itself: "Living Room", or just "Apple TV". */
+  /** What the device calls itself: "Living Room", or just "Apple TV". */
   name: string;
-  /** "Apple TV 4K (gen 3)", when it says. */
+  /** "Apple TV 4K (gen 3)", "Elgato Key Light", when it says. */
   model: string | null;
-  /** The name of the configured Apple TV at this address, when there is one. */
+  /** The name of the configured device of this kind at this address, when there is one. */
   configured: string | null;
 }
 
-export type AppleTvSetupResult =
-  | { op: 'find'; found: AppleTvFound[] }
-  /** `device` is the id it has in `controls.appleTvs`. */
-  | { op: 'add' | 'rename' | 'remove'; device: string };
+export type DeviceSetupResult =
+  | { op: 'find'; found: DeviceFound[] }
+  /** `device` is the id it has in its list in `controls`. */
+  | { op: 'add' | 'rename' | 'remove' | 'mac'; device: string }
+  /**
+   * `waiting`: the television has its prompt up and is waiting for somebody
+   * to accept it with the remote. False when it was paired already.
+   */
+  | { op: 'pair'; device: string; waiting: boolean };
 
-/** The longest name Settings will give an Apple TV. */
-export const APPLE_TV_NAME_MAX = 40;
+/** The longest name Settings will give a device. */
+export const DEVICE_NAME_MAX = 40;
 
 export type AppleTvCommand =
   | 'up' | 'down' | 'left' | 'right' | 'select' | 'menu' | 'home'
@@ -1322,11 +1356,11 @@ export type ServerMessage =
   | { t: 'displays'; displays: DisplayState[] }
   | { t: 'apple-tvs'; appleTvs: AppleTvState[] }
   /**
-   * The answer to an `apple-tv-setup` request. A refusal is an `error` with
+   * The answer to a `device-setup` request. A refusal is an `error` with
    * the same `ref`. An Apple TV that was added, renamed or removed also
    * arrives the ordinary way, for every panel: a `config` and an `apple-tvs`.
    */
-  | { t: 'apple-tv-setup'; ref: number; result: AppleTvSetupResult }
+  | { t: 'device-setup'; ref: number; result: DeviceSetupResult }
   | { t: 'plex-live'; live: PlexLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
@@ -1605,11 +1639,11 @@ export type ClientMessage =
       kind?: 'roomos' | 'display';
     }
   /**
-   * Find, add, rename or remove an Apple TV from Settings. Like
+   * Find, add, rename or remove a device from Settings. Like
    * `device-enabled` it is about the house, not one screen: every panel gets
-   * the Apple TV. See AppleTvSetupRequest.
+   * the device. See DeviceSetupRequest.
    */
-  | { t: 'apple-tv-setup'; id: number; request: AppleTvSetupRequest };
+  | { t: 'device-setup'; id: number; request: DeviceSetupRequest };
 
 /* ── Panel preferences ─────────────────────────────────────────────────── */
 

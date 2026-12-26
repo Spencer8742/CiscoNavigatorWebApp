@@ -458,7 +458,7 @@ whatever Plex is playing in each room.
   `PLEX_TOKEN` itself. A Docker service name or `localhost` will browse fine
   and then fail to play.
 - **Apple TVs** — the ones in `controls.appleTvs` and the ones added under
-  Settings → Devices → Find Apple TVs — are always listed. Playing on one
+  Settings → Devices → Add an Apple TV — are always listed. Playing on one
   wakes it, opens Plex on it (this uses the same Companion connection as the
   app shortcuts, so the Apple TV must be paired), waits for the app to
   answer, and then starts playback. Allow a few seconds.

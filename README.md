@@ -406,7 +406,7 @@ Replace the `ports:` block in `docker-compose.yml` with `network_mode: host`;
 the probe below checks this first and says so when it is wrong.
 
 **An Apple TV does not have to be written in the file.** Settings → Devices →
-**Find Apple TVs** has the server look for the Apple TVs on its network; give
+**Add an Apple TV** has the server look for the Apple TVs on its network; give
 the one you want the name of its room, press **Add**, then **Pair** it and
 type the PIN it shows. That is the whole of it, and it works from a phone. One
 the search does not list — the server is on another network, or on Docker's
@@ -417,6 +417,35 @@ removed in the same place. It is kept in `added-devices.json` beside
 renamed and removed in the file, and if the same address is in both, the
 file's entry is the one used. App shortcuts are still only for an Apple TV
 written in the file.
+
+**The same goes for Key Lights, LG TVs and Samsung displays.** Each has its
+own group under Settings → Devices, with its own **Add** key:
+
+| Device | How it is found | What happens after Add |
+|---|---|---|
+| Elgato Key Light | Announces itself (mDNS), or by address | Follows every key and card that controls all the lights. |
+| LG webOS TV | Answers a search while it is on (SSDP), or by address | Asks on its own screen to be allowed: accept with its remote. **Pair** on its row asks again. |
+| Samsung display (MDC) | By address only | Works at once, unless it uses Secure MDC (below). |
+
+What the server checks before it offers anything is one harmless read in the
+device's own protocol; nothing is switched and no password is sent. A panel can
+only add an address the server itself found answering as that kind of device.
+
+- **Switching an LG TV on** needs its MAC address. The server reads it when it
+  finds the set (from the set's own answer, or from the server's neighbour
+  table on host networking). Where it could not, the TV's row has a box to
+  type it into; until then the TV can be switched off but not on.
+- **A Samsung display that uses Secure MDC** needs its PIN in `.env` as
+  `MDC_PIN_<ID>`, the id shown on its row in capitals
+  (`MDC_PIN_WALL_DISPLAY`). The shared `MDC_PIN` is only ever sent to
+  displays written in `dashboard.yaml`, never to an address added from a
+  panel.
+- **Putting a new TV's or display's keys on a page** is done with **Edit
+  layout** on a Controls page, in Chrome on a computer: its power and input
+  keys are in the list of keys to add. A full `tv:` or `display:` card, and a
+  list of named inputs, are still written in the file.
+- **Cisco devices, SSH hosts and DDC monitors** stay in the file: they need a
+  password or a key, and those are not sent to an address a panel supplies.
 
 A panel only ever asks the server to look; it cannot hand it an address to
 connect to. What gets added is something the server itself found answering as

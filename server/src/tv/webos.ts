@@ -311,6 +311,24 @@ export class WebosClient {
     return this.#clientKey !== undefined;
   }
 
+  /**
+   * Connect — which, on a set that has never been paired, puts its "allow
+   * this device?" prompt on screen and waits for somebody to accept it.
+   *
+   * For Settings, where a person has just added the set and is standing in
+   * front of it: the one caller that WANTS the prompt. Everything that
+   * connects unasked is guarded against exactly this; see ensureConnected.
+   * Resolves with null once the set is paired, or with why it is not.
+   */
+  async pair(): Promise<string | null> {
+    try {
+      await this.#connect();
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
   async stop(): Promise<void> {
     this.#stopped = true;
     clearTimeout(this.#reconnectTimer);
