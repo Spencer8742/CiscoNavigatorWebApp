@@ -1104,6 +1104,19 @@ function controlPages(v: unknown): ControlPage[] {
   return out;
 }
 
+/**
+ * `span:` on a card — how many of the page's columns it takes. 0, the
+ * default, leaves it to the page: the rest of the row for a volume, display
+ * or television card, the full card under the keys for a key light.
+ *
+ * Capped where `columns:` is, and for the same reason. A width wider than
+ * the page is not refused here, where the page's own count may be `0` for
+ * "as many as fit": the panel caps it at the columns it actually has.
+ */
+function cardSpan(v: unknown, path: string): number {
+  return Math.round(num(v, 0, path, 0, 12));
+}
+
 function controlItems(
   v: unknown,
   pageId: string,
@@ -1217,6 +1230,7 @@ function controlItems(
         id,
         device: volume.trim(),
         name: str(raw['name'], 'Volume', `${itemPath}.name`),
+        span: cardSpan(raw['span'], `${itemPath}.span`),
       });
       return;
     }
@@ -1240,6 +1254,8 @@ function controlItems(
         id,
         display: display.trim(),
         name: str(raw['name'], 'Display', `${itemPath}.name`),
+        span: cardSpan(raw['span'], `${itemPath}.span`),
+        inputs: bool(raw['inputs'], true, `${itemPath}.inputs`),
       });
       return;
     }
@@ -1267,6 +1283,8 @@ function controlItems(
         id,
         tv: tvCard.trim(),
         name: str(raw['name'], 'TV', `${itemPath}.name`),
+        span: cardSpan(raw['span'], `${itemPath}.span`),
+        inputs: bool(raw['inputs'], true, `${itemPath}.inputs`),
       });
       return;
     }
@@ -1280,6 +1298,7 @@ function controlItems(
         id,
         light: light.trim(),
         name: str(raw['name'], 'Key Light', `${itemPath}.name`),
+        span: cardSpan(raw['span'], `${itemPath}.span`),
       });
       return;
     }

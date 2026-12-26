@@ -359,6 +359,40 @@ even if an earlier one fails, and the key reports what failed. A bare `light:`
 item is not a button at all — it is the full light control, with live state —
 and a bare `display:` item is a Samsung display's power toggle, mute and
 volume slider, read back from the display.
+
+A page can carry a whole room without becoming a wall of keys:
+
+```yaml
+    - id: office
+      name: Office
+      icon: office
+      columns: 6
+      size: fit                 # the rows share the panel's height
+      items:
+        - { id: office_on,  name: Office On,  icon: power, tone: accent, actions: [...] }
+        - { id: office_off, name: Office Off, icon: moon,  tone: danger, actions: [...] }
+        - { display: dell,  name: Monitor, span: 2 }   # power, and its inputs as keys
+        - { tv: office_lg,  name: TV,      span: 2 }
+        - { display: room_samsung, name: Room Display, span: 3 }
+        - { volume: room_kit_mini, name: Room Kit,     span: 3 }
+        - { name: Lamp, icon: bulb, entity: light.desk_lamp, service: toggle }
+        - { light: all, name: Key Lights, span: 6 }    # one row: power, brightness, temperature
+```
+
+- **`span:`** is how many columns a card takes, so several share a row; without
+  it a card takes the rest of its row. On a narrower screen the count is capped
+  at the columns that fit.
+- A **`display:` or `tv:` card shows the screen's listed inputs as keys**, the
+  current one lit from the screen's own report, so a page needs no input keys
+  beside the card (`inputs: false` leaves them out).
+- A key that **toggles one Home Assistant light is lit while the light is on**,
+  from Home Assistant's state rather than the press; hold it for brightness and
+  colour.
+- **`size: fit`** makes every key and card as tall as still leaves the whole
+  page on screen, between the standard height and `lg`.
+- A page whose only item is a **`device:` tile is that device's page**: the tile
+  fills it, and its state and power key sit in the screen's head beside the page
+  tabs rather than under a second heading.
 Passwords and SSH keys come from `.env`, never this file, because this file is
 sent to the panel.
 

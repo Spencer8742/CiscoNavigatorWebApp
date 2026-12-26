@@ -280,7 +280,10 @@ controls:
   try {
     assert.equal(await config.load(), true);
     const [card, unnamed, power, laptop, both] = config.current.controls.pages[0].items;
-    assert.deepEqual({ ...card, id: undefined }, { type: 'tv', id: undefined, tv: 'office_lg', name: 'LG TV' });
+    assert.deepEqual(
+      { ...card, id: undefined },
+      { type: 'tv', id: undefined, tv: 'office_lg', name: 'LG TV', span: 0, inputs: true },
+    );
     assert.equal(unnamed.type, 'tv');
     assert.equal(unnamed.name, 'TV', 'a card needs a name, so it has one');
     assert.notEqual(card.id, unnamed.id, 'two cards for one set are two items');
@@ -292,6 +295,61 @@ controls:
     // Inside a list there is no card to draw: a bare step is a toggle, as before.
     assert.equal(both.type, 'button');
     assert.deepEqual(both.actions, [{ kind: 'tv', tv: 'office_lg', op: 'toggle' }]);
+  } finally {
+    config.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a card takes a width, a screen card can leave its inputs out, and a page can fit its height', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'navigator-config-'));
+  const path = join(dir, 'dashboard.yaml');
+  await writeFile(path, `
+version: 1
+controls:
+  tvs:
+    - { id: wall_tv, name: Wall TV, host: 192.0.2.10 }
+  displays:
+    - { id: monitor, name: Monitor, host: 192.0.2.11 }
+  roomos:
+    - { id: bar, name: Room Bar, host: 192.0.2.12, username: panel }
+  keylights:
+    - { id: key, name: Key, host: 192.0.2.13 }
+  pages:
+    - id: room
+      name: Room
+      columns: 6
+      size: fit
+      items:
+        - { display: monitor, name: Monitor, span: 2 }
+        - { tv: wall_tv, name: Wall TV, span: 2, inputs: false }
+        - { volume: bar, name: Room Bar, span: 3 }
+        - { light: all, name: Key Lights, span: 6 }
+        - { light: all, name: Key Lights, id: full }
+        - { display: monitor, name: Too Wide, id: wide, span: 40 }
+        - { display: monitor, name: Not A Number, id: words, span: half }
+    - id: plain
+      name: Plain
+      size: enormous
+      items:
+        - { tv: wall_tv }
+`, 'utf8');
+
+  const config = new ConfigStore(path);
+  try {
+    assert.equal(await config.load(), true);
+    const [room, plain] = config.current.controls.pages;
+    assert.equal(room.size, 'fit');
+    assert.equal(plain.size, 'md', 'a size that is not one falls back to the standard key');
+
+    const [monitor, tv, volume, light, full, wide, words] = room.items;
+    assert.deepEqual([monitor.type, monitor.span, monitor.inputs], ['display', 2, true]);
+    assert.deepEqual([tv.type, tv.span, tv.inputs], ['tv', 2, false]);
+    assert.deepEqual([volume.type, volume.span], ['volume', 3]);
+    assert.deepEqual([light.type, light.span], ['light', 6], 'a key light with a width is in the grid');
+    assert.deepEqual([full.type, full.span], ['light', 0], 'and without one is the full card');
+    assert.equal(wide.span, 12, 'capped where `columns:` is');
+    assert.equal(words.span, 0, 'a width that is not a number is no width');
   } finally {
     config.close();
     await rm(dir, { recursive: true, force: true });

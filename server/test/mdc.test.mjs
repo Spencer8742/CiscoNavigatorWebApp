@@ -301,7 +301,9 @@ controls:
       mute: true,
     }]);
     const items = cfg.pages[0].items;
-    assert.deepEqual(items[0], { type: 'display', id: 'tv', display: 'room_samsung', name: 'Samsung TV' });
+    assert.deepEqual(items[0], {
+      type: 'display', id: 'tv', display: 'room_samsung', name: 'Samsung TV', span: 0, inputs: true,
+    });
     assert.equal(items[1].type, 'button');
     assert.deepEqual(items[1].actions, [{ kind: 'display', display: 'room_samsung', op: 'toggle' }]);
     assert.deepEqual(items[3].actions[1], { kind: 'display', display: 'room_samsung', op: 'volume', value: 25 });

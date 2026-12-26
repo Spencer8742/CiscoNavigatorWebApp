@@ -1,4 +1,5 @@
 import type { ComponentChildren } from 'preact';
+import { useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { computed } from '@preact/signals';
 import { config, controlPages, controlsConfig } from '~/config/index.ts';
 import { Empty } from '~/components/Empty.tsx';
@@ -19,11 +20,14 @@ import {
 } from '~/state/controls.ts';
 import { pressControl, setDisplay, setKeyLight, setRoomosVolume } from '~/net/socket.ts';
 import { KEY_LIGHT_MAX_KELVIN, KEY_LIGHT_MIN_KELVIN } from '@shared/protocol.ts';
-import { DeviceTile } from '~/components/DeviceTile.tsx';
+import { DeviceHeadKeys, DeviceStatus, DeviceTile, type DeviceHeading } from '~/components/DeviceTile.tsx';
 import { Arrange, layoutIdOf, type AddableKeys, type LayoutElement } from '~/layout/Arrange.tsx';
+import { rootRem } from '~/layout/geometry.ts';
+import { cardSpans, columnsThatFit, type GridCell } from '~/layout/grid.ts';
 import {
   actionCatalog,
   buttonOf,
+  displayActionId,
   tvActionId,
   type ActionGroup,
   type ActionOption,
@@ -56,7 +60,9 @@ import type { KeyLightState, PageButton } from '@shared/protocol.ts';
  * command and a webhook are one-way; there is no feedback to read back and no way to know
  * whether the thing at the far end happened. So a button confirms that the
  * request went, and nothing more. A toggle that shows "muted" when it only
- * knows it *asked* for mute is worse than a button.
+ * knows it *asked* for mute is worse than a button. (A key that toggles one
+ * Home Assistant light is lit while the light is on — from Home Assistant's
+ * report of the light, never from the press; see `MacroButton`.)
  *
  * **It does not read the Room Bar.** RoomOS does inject a bound `xapi` object
  * in Persistent Web App mode, but the supported surface is small — bookings,
@@ -98,50 +104,73 @@ export function Controls() {
   // a phone, which ignores the arrangement, still has them.
   const added = prefs.value.pageButtons[layoutKey] ?? [];
   const ambient = prefs.value.look === 'ambient';
-  // Not on a phone, where the tile's heading is a line among many and the
-  // lock needs the head to sit in.
-  const lone =
-    !narrow.value && active.items.length === 1 && added.length === 0 && active.items[0]!.type === 'device';
+  /*
+   * A page that is one device tile, and nothing else, is that device's page:
+   * the tile fills it, and what would be the tile's own heading — its state,
+   * who is in the room, its power key — is the screen's heading instead. One
+   * row, where there used to be the page's name, the strip, and then the
+   * device's name under both.
+   *
+   * Not on a phone, where the tile's heading is a line among many and the
+   * head has no room for it.
+   */
+  const only = active.items.length === 1 && added.length === 0 ? active.items[0]! : null;
+  const sole = only?.type === 'device' ? only : null;
+  const subject = narrow.value ? null : sole;
+
+  /* A page strip, not a nav level: the Controls screen is one destination
+     and these are what is on it. One page is not a choice, so it gets no
+     strip.
+
+     The kiosk lock hides it too. "Locked to this page" has to mean this
+     page: hiding the nav bar but leaving the strip would still let anyone
+     wander off to Lights, which is most of what the lock is for. */
+  const strip = pages.length > 1 && !kiosk.value && !pagesDocked.value;
+  /* The strip sits IN the head, and names the page: the lit tab is the
+     title. It used to be a row of its own under a title that said the same
+     word, and on a device's page it sat above the title instead — so the
+     strip moved when it was pressed. On a phone it keeps its own row; a
+     head 390px wide has room for a title or a strip, not both. */
+  const inline = strip && !narrow.value;
 
   return (
     <div class="screen screen-enter">
-      <div class={ambient && lone ? 'screen-head is-bare' : 'screen-head'}>
+      <div class="screen-head controls-head">
         {/* In the Ambient look the page IS the title. "Controls" names the
             destination, which the dock already shows; the page is what the
-            person looking at the screen wants named. A page that is one
-            device tile is named by the tile, in the same type, so a second
-            "Desk Pro" above it would only be an echo. */}
+            person looking at the screen wants named — by the strip when
+            there is one, by its name when there is not. */}
         {ambient ? (
-          lone ? null : <h1 class="screen-title truncate">{active.name}</h1>
+          inline ? null : (
+            <h1 class="screen-title truncate">{sole?.name ?? active.name}</h1>
+          )
         ) : (
           <>
             <h1 class="screen-title">Controls</h1>
-            <span class="screen-sub truncate">{active.name}</span>
+            {inline ? null : <span class="screen-sub truncate">{active.name}</span>}
           </>
         )}
-        <FullScreenLock />
+        {inline ? <PageTabs pages={pages} active={active.id} /> : null}
+        {subject ? <DeviceStatus item={subject} /> : null}
+        <div class="controls-head-end">
+          {subject ? <DeviceHeadKeys item={subject} /> : null}
+          <FullScreenLock />
+        </div>
       </div>
 
-      {/* A page strip, not a nav level: the Controls screen is one
-          destination and these are what is on it. One page is not a choice,
-          so it gets no strip — the subtitle already names it.
-
-          The kiosk lock hides it too. "Locked to this page" has to mean this
-          page: hiding the nav bar but leaving the strip would still let
-          anyone wander off to Lights, which is most of what the lock is for. */}
-      {pages.length > 1 && !kiosk.value && !pagesDocked.value ? (
-        <PageTabs pages={pages} active={active.id} />
-      ) : null}
+      {strip && !inline ? <PageTabs pages={pages} active={active.id} /> : null}
 
       <Arrange
         layoutKey={layoutKey}
         label={active.name}
-        elements={pageElements(active)}
+        elements={pageElements(active, subject ? 'none' : 'full')}
         beforeMeasure={(container) => tagPage(container, active, added)}
         addable={addableKeys(active)}
         flow={
-          <div class="screen-body scroll">
-            <Page page={active} added={added} />
+          <div class="screen-body scroll" data-lone={subject ? '' : undefined}>
+            {/* On a phone the tile keeps a heading, less the name the page
+                has just said. */}
+            <Page page={active} added={added} head={subject ? 'none' : sole ? 'state' : 'full'} />
           </div>
         }
       />
@@ -164,7 +193,7 @@ function inGrid(node: ComponentChildren, large: boolean) {
 }
 
 /** Every item on a page, as an element the layout editor can place on its own. */
-function pageElements(page: ControlPage): LayoutElement[] {
+function pageElements(page: ControlPage, head: DeviceHeading): LayoutElement[] {
   const keys = page.items.filter(isGridItem);
   const lights = page.items.filter(isLight);
   const compact = keys.length > 0 || lights.length > 0;
@@ -175,9 +204,14 @@ function pageElements(page: ControlPage): LayoutElement[] {
     const label = item.name || item.id;
     switch (item.type) {
       case 'device':
-        return { id, label, fill: true, render: () => <DeviceTile item={item} compact={compact} /> };
+        // Its heading may be in the screen's head; it is, wherever the tile is put.
+        return { id, label, fill: true, render: () => <DeviceTile item={item} compact={compact} head={head} /> };
       case 'light':
-        return { id, label, fill: true, render: () => <KeyLightCard item={item} /> };
+        // The card it is in the flow: the one-row card if the page gives it
+        // a width in the grid, the full card if not.
+        return item.span > 0
+          ? { id, label, fill: true, render: () => inGrid(<KeyLightCard item={item} span={0} />, large) }
+          : { id, label, fill: true, render: () => <KeyLightCard item={item} /> };
       case 'sources':
         return { id, label, fill: true, render: () => inGrid(<SourcesButton item={item} />, large) };
       case 'display':
@@ -345,7 +379,114 @@ function PageTabs({ pages, active }: { pages: ControlPage[]; active: string }) {
   );
 }
 
-function Page({ page, added }: { page: ControlPage; added: readonly PageButton[] }) {
+/** The narrowest a key gets, in rem — the `8rem` in `.macro-grid` (screens.css). */
+const MIN_KEY_REM = 8;
+
+/** `size: fit`: a key's face is never shorter than the standard one, nor taller than `lg`'s. */
+const FIT_MIN_REM = 4.75;
+const FIT_MAX_REM = 11;
+/** ...and from this height a card has room for a second line: its inputs, under its name. */
+const FIT_TALL_REM = 7.5;
+
+/**
+ * `size: fit` — set the height of every key face and card on the page so the
+ * page fills the screen and no more.
+ *
+ * Each row of the grid has exactly one thing in it that is a face high: a
+ * key's face, or a card. Everything else on the page — the names under the
+ * keys, the gaps, a device tile above, a light card below — stays the size it
+ * is. So the room left over, shared between the rows, is how much each face
+ * can grow; it is one subtraction, and it is right the first time.
+ *
+ * Layout sizes throughout (`offsetTop`, `offsetHeight`), never
+ * getBoundingClientRect: the screen is mid-transform while it slides in, and
+ * a rect measured then is the wrong size.
+ */
+function fitFaces(grid: HTMLElement): void {
+  const body = grid.parentElement;
+  const first = body?.firstElementChild as HTMLElement | null | undefined;
+  const last = body?.lastElementChild as HTMLElement | null | undefined;
+  if (!body || !first || !last) return;
+
+  const rows = new Set(Array.from(grid.children, (c) => (c as HTMLElement).offsetTop)).size;
+  if (rows === 0) return;
+
+  const rem = rootRem();
+  const min = FIT_MIN_REM * rem;
+  const now = parseFloat(grid.style.getPropertyValue('--face')) || min;
+  const style = getComputedStyle(body);
+  const room = body.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+  // The last thing's bottom margin is inside the scrolling height too.
+  const used =
+    last.offsetTop + last.offsetHeight - first.offsetTop + (parseFloat(getComputedStyle(last).marginBottom) || 0);
+  const next = Math.floor(Math.min(FIT_MAX_REM * rem, Math.max(min, now + (room - used) / rows)));
+  // Its own change of height comes straight back through the observer; a
+  // pixel of rounding must not start it going round.
+  if (Math.abs(next - now) >= 1) grid.style.setProperty('--face', `${next}px`);
+  grid.toggleAttribute('data-tall', next >= FIT_TALL_REM * rem);
+}
+
+function Page({
+  page,
+  added,
+  head,
+}: {
+  page: ControlPage;
+  added: readonly PageButton[];
+  /** How much heading a device tile draws for itself — see `DeviceHeading`. */
+  head: DeviceHeading;
+}) {
+  /*
+   * How many columns the grid really has. `columns:` is the most it will
+   * have; a narrower screen gets fewer (see `.macro-grid`). A card's width is
+   * counted in columns, so it has to be counted in the ones on screen: six
+   * across on a Navigator is two on a phone, and a card three wide there
+   * would push a third column off the side.
+   *
+   * Measured from the grid's own width, with the stylesheet's sum, rather
+   * than read back from the laid-out tracks — those include any column a
+   * too-wide card has already forced, which is the thing being prevented.
+   */
+  const grid = useRef<HTMLDivElement>(null);
+  const [fit, setFit] = useState(0);
+  const columns = page.columns;
+  const hasGrid = page.items.some(isGridItem) || added.length > 0;
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (!node) return;
+    const measure = () => {
+      const gap = parseFloat(getComputedStyle(node).columnGap) || 0;
+      setFit(columnsThatFit(node.clientWidth, gap, MIN_KEY_REM * rootRem(), columns));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(node);
+    return () => watch.disconnect();
+  }, [page.id, columns, hasGrid]);
+
+  // `size: fit`: after every render — a key added, a card's width changed, a
+  // second line appearing under a key — and whenever the page or the grid
+  // changes size: the nav hidden by the lock, a window resized.
+  const fitted = page.size === 'fit';
+  useLayoutEffect(() => {
+    const node = grid.current;
+    if (node && fitted) fitFaces(node);
+  });
+  useLayoutEffect(() => {
+    const node = grid.current;
+    const body = node?.parentElement;
+    if (!node || !body || !fitted || typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(() => fitFaces(node));
+    watch.observe(body);
+    watch.observe(node);
+    return () => {
+      watch.disconnect();
+      node.style.removeProperty('--face');
+      node.removeAttribute('data-tall');
+    };
+  }, [page.id, fitted, hasGrid]);
+
   if (page.items.length === 0 && added.length === 0) {
     return (
       <Empty icon="grid" title={`${page.name} has no buttons`}>
@@ -356,23 +497,26 @@ function Page({ page, added }: { page: ControlPage; added: readonly PageButton[]
   }
 
   /*
-   * Buttons and key lights are laid out separately, in that order, however
-   * they are interleaved in the config.
+   * Keys and full key light cards are laid out separately, in that order,
+   * however they are interleaved in the config.
    *
-   * They are different shapes — a button is a square tap target, a light is a
-   * wide card with two sliders — and mixing them in one grid gives every row
-   * the height of the tallest thing in it. Grouping is what keeps a page of
-   * six buttons and one light from looking like a form.
+   * They are different shapes — a key is a square tap target, the full light
+   * card is a wide one with two sliders — and mixing them in one grid gives
+   * every row the height of the tallest thing in it. Grouping is what keeps
+   * a page of six keys and one light from looking like a form.
    */
   // Source pickers sit in the key grid: they look like keys and are pressed
   // like keys. Only what happens next differs.
-  // Volume controls sit in the grid too, filling the rest of their row — so
-  // a card beside the last key uses the space instead of leaving a gap and
-  // adding another block below.
+  // Cards sit in the grid too — a volume, a display, a television, and a key
+  // light the page gives a width — each as tall as a key's face, so a card
+  // beside the last key uses the space instead of leaving a gap and adding
+  // another block below.
   const keys = page.items.filter(isGridItem);
-  const spans = volumeSpans(keys, page.columns);
+  const spans = cardSpans(keys.map(cellOf), columns, fit);
+  const span = (id: string) => spans.get(id) ?? 0;
   const lights = page.items.filter(isLight);
   const devices = page.items.filter((i): i is ControlDevice => i.type === 'device');
+  const large = page.size === 'lg';
 
   return (
     <>
@@ -384,13 +528,15 @@ function Page({ page, added }: { page: ControlPage; added: readonly PageButton[]
           key={item.id}
           item={item}
           compact={keys.length > 0 || lights.length > 0}
+          head={head}
         />
       ))}
 
       {keys.length > 0 || added.length > 0 ? (
         <div
+          ref={grid}
           class="macro-grid"
-          data-size={page.size === 'lg' ? 'lg' : undefined}
+          data-size={page.size === 'md' ? undefined : page.size}
           /*
            * The column count is set inline rather than through a CSS custom
            * property, because `repeat()` needs a literal integer and pushing
@@ -401,27 +547,19 @@ function Page({ page, added }: { page: ControlPage; added: readonly PageButton[]
              "at most this many, fewer when they would be too narrow". Writing
              the tracks here instead pinned four columns at every width, and
              an inline style is the one thing a media query cannot answer. */
-          style={page.columns > 0 ? { '--cols': String(page.columns) } : undefined}
+          style={columns > 0 ? { '--cols': String(columns) } : undefined}
         >
           {keys.map((item) =>
             item.type === 'sources' ? (
               <SourcesButton key={item.id} item={item} />
             ) : item.type === 'display' ? (
-              <DisplayCard
-                key={item.id}
-                item={item}
-                span={spans.get(item.id) ?? 0}
-                large={page.size === 'lg'}
-              />
+              <DisplayCard key={item.id} item={item} span={span(item.id)} large={large} />
             ) : item.type === 'tv' ? (
-              <TvCard key={item.id} item={item} span={spans.get(item.id) ?? 0} />
+              <TvCard key={item.id} item={item} span={span(item.id)} />
             ) : item.type === 'volume' ? (
-              <VolumeCard
-                key={item.id}
-                item={item}
-                span={spans.get(item.id) ?? 0}
-                large={page.size === 'lg'}
-              />
+              <VolumeCard key={item.id} item={item} span={span(item.id)} large={large} />
+            ) : item.type === 'light' ? (
+              <KeyLightCard key={item.id} item={item} span={span(item.id)} />
             ) : (
               <MacroButton key={item.id} button={item} />
             ),
@@ -449,6 +587,20 @@ function MacroButton({ button }: { button: ControlButton }) {
   // A key that only drives one light opens that light's sheet when held —
   // brightness, colour, hue, effects — the same sheet its Rooms tile opens.
   const light = lightOf(button);
+  /*
+   * ...and one that TOGGLES that light shows whether it is on.
+   *
+   * The one key here with state, because it is the one whose far end reports
+   * back: Home Assistant says what the light is doing, where an xCommand or a
+   * webhook says nothing. The key lights from that report and never from the
+   * press, so it cannot claim more than a Rooms tile does. Without it a row
+   * of light keys says nothing about the room, and a page grows an "all off"
+   * key beside the toggle because nobody can tell which press is which.
+   *
+   * Not a key that only turns a light on or off: that one does the same
+   * thing whatever the light is doing, and lighting it would say otherwise.
+   */
+  const lit = light !== null && isToggle(button) ? entity(light).value?.s === 'on' : null;
 
   return (
     <Pressable
@@ -469,11 +621,17 @@ function MacroButton({ button }: { button: ControlButton }) {
           : undefined
       }
       ariaLabel={ariaLabel}
+      ariaPressed={lit ?? undefined}
     >
       {/* The tone drives colour and the confirmation is a separate
           attribute, so a danger button flashing its tick does not stop
           looking like a danger button. */}
-      <span class="macro-btn-face" data-tone={button.tone} data-confirm={confirming ? '' : undefined}>
+      <span
+        class="macro-btn-face"
+        data-tone={button.tone}
+        data-on={lit ? '' : undefined}
+        data-confirm={confirming ? '' : undefined}
+      >
         <Icon
           name={hasIcon(button.icon) ? button.icon : 'grid'}
           size="1.75rem"
@@ -519,6 +677,12 @@ function lightOf(button: ControlButton): string | null {
   return step && step.kind === 'entity' && step.entity.startsWith('light.') ? step.entity : null;
 }
 
+/** Whether the key's one step is Home Assistant's `toggle` — see `lightOf`. */
+function isToggle(button: ControlButton): boolean {
+  const [step] = button.actions;
+  return button.actions.length === 1 && step?.kind === 'entity' && step.service === 'toggle';
+}
+
 /**
  * A key light: power, brightness, colour temperature.
  *
@@ -528,12 +692,20 @@ function lightOf(button: ControlButton): string | null {
  * lights either side of a desk cannot end up disagreeing because one command
  * of a pair failed.
  */
-function KeyLightCard({ item }: { item: ControlLight }) {
+function KeyLightCard({ item, span }: { item: ControlLight; span?: number }) {
   const light = keyLightFor(item.light);
+  /*
+   * With a `span`, the card is in the key grid: one row the height of a key,
+   * power and name and both sliders side by side, like the volume card it
+   * then sits beside. Without, it is the full card under the keys.
+   */
+  const row = span !== undefined;
+  const frame = row ? 'card keylight is-light macro-volume' : 'card keylight';
+  const place = row ? { gridColumn: across(span) } : undefined;
 
   if (!light) {
     return (
-      <div class="card keylight">
+      <div class={frame} style={place}>
         <div class="keylight-head">
           <div class="keylight-name truncate">{item.name}</div>
           <div class="keylight-state">Not configured</div>
@@ -545,7 +717,7 @@ function KeyLightCard({ item }: { item: ControlLight }) {
   const off = !light.on;
 
   return (
-    <div class="card keylight" data-off={off ? '' : undefined}>
+    <div class={frame} style={place} data-off={off ? '' : undefined}>
       <div class="keylight-head">
         <Pressable
           class="keylight-power"
@@ -570,7 +742,7 @@ function KeyLightCard({ item }: { item: ControlLight }) {
         value={light.brightness}
         min={0}
         max={100}
-        size="lg"
+        size={row ? undefined : 'lg'}
         class="slider-warm"
         disabled={!light.reachable}
         readout={`${light.brightness}%`}
@@ -657,12 +829,8 @@ function SourcesButton({ item }: { item: ControlSources }) {
  * an xCommand to a codec, and a stream of them would arrive out of order and
  * leave the volume wherever the losing one said.
  */
-/**
- * How many columns each volume card spans: the rest of the row it starts in,
- * or the whole row when it starts one. 0 means the whole row regardless —
- * the page has no fixed column count, so where a row ends is not known.
- */
-type GridItem = ControlButton | ControlSources | ControlVolume | ControlDisplay | ControlTv;
+/** What sits in the key grid: keys, and every card but the full key light card. */
+type GridItem = ControlButton | ControlSources | ControlVolume | ControlDisplay | ControlTv | ControlLight;
 
 function isGridItem(i: ControlPage['items'][number]): i is GridItem {
   return (
@@ -670,30 +838,22 @@ function isGridItem(i: ControlPage['items'][number]): i is GridItem {
     i.type === 'sources' ||
     i.type === 'volume' ||
     i.type === 'display' ||
-    i.type === 'tv'
+    i.type === 'tv' ||
+    // A key light the page gives a width: the one-row card, in the grid.
+    (i.type === 'light' && i.span > 0)
   );
 }
 
-function volumeSpans(keys: GridItem[], columns: number): Map<string, number> {
-  const spans = new Map<string, number>();
-  let at = 0;
-  for (const item of keys) {
-    if (item.type === 'volume' || item.type === 'display' || item.type === 'tv') {
-      if (columns <= 0) {
-        spans.set(item.id, 0);
-        continue;
-      }
-      const span = columns - (at % columns);
-      spans.set(item.id, span);
-      at += span;
-      continue;
-    }
-    const width = item.type === 'button' && item.wide ? 2 : 1;
-    // A wide key that would not fit wraps, and so does the count.
-    if (columns > 0 && width > 1 && (at % columns) + width > columns) at += columns - (at % columns);
-    at += width;
-  }
-  return spans;
+/** What a grid item asks of its row — see `cardSpans` (layout/grid.ts). */
+function cellOf(item: GridItem): GridCell {
+  if (item.type === 'button') return { id: item.id, width: item.wide ? 2 : 1, card: false };
+  if (item.type === 'sources') return { id: item.id, width: 1, card: false };
+  return { id: item.id, width: item.span, card: true };
+}
+
+/** `grid-column` for a card: its columns, or the whole row. */
+function across(span: number): string {
+  return span > 0 ? `span ${span}` : '1 / -1';
 }
 
 function VolumeCard({ item, span, large }: { item: ControlVolume; span: number; large: boolean }) {
@@ -706,7 +866,7 @@ function VolumeCard({ item, span, large }: { item: ControlVolume; span: number; 
     <div
       class="card keylight is-volume macro-volume"
       data-off={muted || !reachable ? '' : undefined}
-      style={{ gridColumn: span > 0 ? `span ${span}` : '1 / -1' }}
+      style={{ gridColumn: across(span) }}
     >
       <div class="keylight-head">
         <Pressable
@@ -775,6 +935,13 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
   const showVolume = cfg?.volume !== false;
   const showMute = cfg?.mute !== false;
 
+  /* The inputs the config lists, as keys in the card, the one the display
+     says it is on lit. Two or more: one input is not a choice, and the line
+     under the name already says what it is. */
+  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cfg.inputs : [];
+  const current =
+    on && state?.input ? (inputs.find((i) => squash(i.source) === squash(state.input!)) ?? null) : null;
+
   const status = !state
     ? 'Not configured'
     : !reachable
@@ -784,7 +951,8 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
         : [
             showMute && muted ? 'Muted' : null,
             showVolume && hasAudio ? `Vol ${level}` : null,
-            state.input ? inputLabel(item.display, state.input) : null,
+            // Not twice: a lit key beside this line already names the input.
+            state.input && !current ? inputLabel(item.display, state.input) : null,
           ]
             .filter(Boolean)
             .join(' · ') || 'On';
@@ -793,9 +961,9 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
     <div
       class="card keylight is-volume is-display macro-volume"
       data-off={!on ? '' : undefined}
-      style={{ gridColumn: span > 0 ? `span ${span}` : '1 / -1' }}
+      style={{ gridColumn: across(span) }}
     >
-      <div class="keylight-head">
+      <div class="keylight-head" data-inputs={inputs.length > 0 ? '' : undefined}>
         {/* Power is enabled whenever the display answers at all — including
             in standby, which is exactly when it is needed. */}
         <Pressable
@@ -815,6 +983,17 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
           <div class="keylight-name truncate">{item.name}</div>
           <div class="keylight-state truncate">{status}</div>
         </div>
+
+        {inputs.length > 0 ? (
+          <InputKeys
+            name={item.name}
+            inputs={inputs}
+            current={current?.source ?? null}
+            assumed={false}
+            disabled={!state}
+            actionId={(source) => displayActionId(item.display, `input:${source}`)}
+          />
+        ) : null}
 
         {showMute ? (
           <Pressable
@@ -871,9 +1050,13 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
  */
 function TvCard({ item, span }: { item: ControlTv; span: number }) {
   const state = tvStateOf(item.tv);
-  const configured = controlsConfig.value.tvs.some((t) => t.id === item.tv);
+  const cfg = controlsConfig.value.tvs.find((t) => t.id === item.tv);
+  const configured = cfg !== undefined;
   const on = state?.power === true;
   const input = on ? tvInputOf(item.tv) : null;
+  // The listed inputs as keys in the card — see DisplayCard.
+  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cfg.inputs : [];
+  const current = on && state?.input ? (inputs.find((i) => i.source === state.input) ?? null) : null;
 
   const status = !configured
     ? 'Not configured'
@@ -881,15 +1064,17 @@ function TvCard({ item, span }: { item: ControlTv; span: number }) {
       ? 'Off'
       : !on
         ? 'Not connected'
-        : (input?.text ?? 'On');
+        : current
+          ? 'On'
+          : (input?.text ?? 'On');
 
   return (
     <div
       class="card keylight is-volume is-display macro-volume"
       data-off={!on ? '' : undefined}
-      style={{ gridColumn: span > 0 ? `span ${span}` : '1 / -1' }}
+      style={{ gridColumn: across(span) }}
     >
-      <div class="keylight-head">
+      <div class="keylight-head" data-inputs={inputs.length > 0 ? '' : undefined}>
         <Pressable
           class="keylight-power display-power"
           onPress={() => {
@@ -907,18 +1092,98 @@ function TvCard({ item, span }: { item: ControlTv; span: number }) {
           <div class="keylight-name truncate">{item.name}</div>
           {/* An input the panel chose on a set that will not confirm it is
               shown like the same claim on an input key: quieter. */}
-          <div class="keylight-state truncate" data-assumed={input?.assumed ? '' : undefined}>
+          <div
+            class="keylight-state truncate"
+            data-assumed={input?.assumed && !current ? '' : undefined}
+          >
             {status}
           </div>
         </div>
+
+        {inputs.length > 0 ? (
+          <InputKeys
+            name={item.name}
+            inputs={inputs}
+            current={current?.source ?? null}
+            assumed={input?.assumed === true}
+            disabled={!configured}
+            actionId={(source) => tvActionId(item.tv, `input:${source}`)}
+          />
+        ) : null}
       </div>
     </div>
   );
 }
 
+/**
+ * A screen's inputs, as keys inside its card: one press to change input, and
+ * the one it is on lit.
+ *
+ * In place of an input key beside the card for each — which is what a page
+ * had to carry before, with the card's second line repeating whichever of
+ * them was up. The lit key is the screen's own answer, read back like the
+ * card's power; a press shows only that it went, until the screen says it
+ * has changed.
+ *
+ * Each key presses the derived action a key added in the layout editor would
+ * (`@display:dell:input:HDMI1`), so the card can send nothing a key on the
+ * page could not.
+ */
+function InputKeys({
+  name,
+  inputs,
+  current,
+  assumed,
+  disabled,
+  actionId,
+}: {
+  name: string;
+  inputs: readonly { source: string; name?: string }[];
+  current: string | null;
+  /** The lit one is only what this panel last chose — a set that will not say. */
+  assumed: boolean;
+  disabled: boolean;
+  actionId: (source: string) => string;
+}) {
+  return (
+    <div class="card-inputs" role="group" aria-label={`${name} input`}>
+      {inputs.map((input) => {
+        const id = actionId(input.source);
+        const label = input.name ?? input.source;
+        const lit = input.source === current;
+        return (
+          <Pressable
+            key={input.source}
+            class="card-input"
+            onPress={() => {
+              pressControl(id);
+              markActivity();
+            }}
+            ariaLabel={`${name}: ${label}`}
+            ariaPressed={lit}
+            disabled={disabled}
+          >
+            <span
+              class="card-input-face truncate"
+              data-assumed={lit && assumed ? '' : undefined}
+              data-confirm={pressed.value.has(id) ? '' : undefined}
+            >
+              {label}
+            </span>
+          </Pressable>
+        );
+      })}
+    </div>
+  );
+}
+
+/** `HDMI_1`, `hdmi1` and `HDMI 1` are one input: displays and configs do not agree on the spelling. */
+function squash(s: string): string {
+  return s.toUpperCase().replace(/[\s_-]/g, '');
+}
+
 /** The configured name for an input, else `HDMI1` → `HDMI 1`, `DISPLAY_PORT_1` → `DisplayPort 1`, `USB_C` → `USB-C`. */
 function inputLabel(displayId: string, source: string): string {
-  const squash = (s: string) => s.toUpperCase().replace(/[\s_-]/g, '');
   const cfg = controlsConfig.value.displays.find((d) => d.id === displayId);
   const named = cfg?.inputs.find((i) => squash(i.source) === squash(source))?.name;
   if (named) return named;
@@ -936,6 +1201,7 @@ function describe(light: KeyLightState): string {
   return `${light.brightness}% · ${light.temperature}K`;
 }
 
+/** A key light drawn as the full card, under the keys — one the page gives no width. */
 function isLight(item: ControlPage['items'][number]): item is ControlLight {
-  return item.type === 'light';
+  return item.type === 'light' && item.span <= 0;
 }

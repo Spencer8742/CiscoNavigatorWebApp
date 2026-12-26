@@ -544,6 +544,18 @@ controls:
   # read the same: a webOS set that is off has no network to answer with.
   # No volume slider — the set will not report its level.
   #
+  # With two or more `inputs:` listed above, the card carries them as keys —
+  # Laptop | Mac Studio — the one the set is on lit, so the page needs no
+  # input keys beside it. `inputs: false` on the item leaves them out:
+  #
+  #   - { tv: office_lg, name: LG TV, inputs: false }
+  #
+  # `span:` is how many of the page's columns the card takes. Without it a
+  # card takes the rest of its row, which gives the first card everything;
+  # with it, several sit side by side (see the `office` page below):
+  #
+  #   - { tv: office_lg, name: LG TV, span: 2 }
+  #
   # (A `tv:` key with no `action:` used to be a power toggle. It is now this
   # card; write `action: toggle` for the bare key.)
   #
@@ -693,9 +705,11 @@ controls:
   #
   # And `volume:` is not a key but a CONTROL — a mute key and a level slider,
   # both read back from the device, so it shows where the volume is and
-  # follows the device's own buttons. It sits below the keys, like a light:
+  # follows the device's own buttons. It sits in the key grid, as tall as a
+  # key, and takes the rest of its row — or `span:` columns of it:
   #
   #   - { volume: room_kit_mini, name: Room Kit Mini }
+  #   - { volume: room_kit_mini, name: Room Kit Mini, span: 3 }
   #
   # `next` presents the input AFTER the one the device says is on screen,
   # skipping one with nothing plugged in, and draws the current input under
@@ -830,6 +844,10 @@ controls:
   #
   #   - { display: room_samsung, name: Samsung TV }
   #
+  # Like a `tv:` card it carries the display's listed `inputs:` as keys, the
+  # current one lit (`inputs: false` leaves them out), and takes `span:`
+  # columns when the page says how many.
+  #
   # With `action:` or `input:` it is a KEY, usable in an `actions:` list too:
   #
   #   - { name: TV Power, display: room_samsung, action: toggle }   # on | off | toggle
@@ -914,9 +932,12 @@ controls:
   #    # put Shut Down beside Vol +, which have nothing to do with each other.
   #    # Naming the count puts the wrap where the meaning is.
   #    columns: 4
-  #    # md | lg. `lg` roughly doubles the key height. A page of eight keys has
-  #    # room to spare on a 10.1" panel, and a bigger target is a better target
-  #    # on a screen someone stabs at mid-call without looking straight at it.
+  #    # md | lg | fit. `lg` roughly doubles the key height. A page of eight
+  #    # keys has room to spare on a 10.1" panel, and a bigger target is a
+  #    # better target on a screen someone stabs at mid-call without looking
+  #    # straight at it. `fit` shares the page's height between its rows —
+  #    # every key and card as tall as still leaves the whole page on screen,
+  #    # between md and lg — for a page with several rows (`office`, below).
   #    size: lg
   #    items:
   #      - name: Wake
@@ -964,6 +985,53 @@ controls:
   #      # one, so a pair either side of a desk cannot drift apart.
   #      - light: all
   #        name: Key Lights
+  #
+  #  # ── A whole room on one page ────────────────────────────────────────────
+  #  #
+  #  # Six columns, and every card says how many it takes, so each ROW is one
+  #  # kind of thing: the room's two scenes beside the desk's screens, then
+  #  # the room system's sound, then the lights, then the key lights.
+  #  #
+  #  # - A `display:` or `tv:` card carries its inputs as keys, so there are
+  #  #   no input keys on the page.
+  #  # - A key that TOGGLES one Home Assistant light is lit while that light
+  #  #   is on — read from Home Assistant, never from the press — so the row
+  #  #   shows what is on, and needs no separate "all off" key. Hold one for
+  #  #   the light's brightness and colour.
+  #  # - `light:` with a `span:` is the key light card as ONE ROW in the grid
+  #  #   (power, brightness, temperature side by side); without `span:` it is
+  #  #   the full card under the keys, as on the `lights` page above.
+  #  # - `size: fit` makes the four rows fill the panel, whatever its height.
+  #  - id: office
+  #    name: Office
+  #    icon: office
+  #    columns: 6
+  #    size: fit
+  #    items:
+  #      - id: office_on          # an id you write stays put when keys move —
+  #        name: Office On        # and is what POST /api/controls/<id>/press takes
+  #        icon: power
+  #        tone: accent
+  #        actions:
+  #          - { roomos: desk_pro, command: Standby Deactivate }
+  #          - { tv: office_lg, action: on }
+  #          - { entity: light.office, service: turn_on }
+  #      - id: office_off
+  #        name: Office Off
+  #        icon: moon
+  #        tone: danger
+  #        actions:
+  #          - { roomos: desk_pro, command: Standby Halfwake }
+  #          - { tv: office_lg, action: off }
+  #          - { entity: light.office, service: turn_off }
+  #      - { display: dell,   name: Monitor, span: 2 }
+  #      - { tv: office_lg,   name: TV,      span: 2 }
+  #      - { display: room_samsung, name: Room Display, span: 3 }
+  #      - { volume: room_kit_mini, name: Room Kit,     span: 3 }
+  #      - { name: Office, icon: bulb,  entity: light.office,      service: toggle }
+  #      - { name: Lamp,   icon: bulb,  entity: light.desk_lamp,   service: toggle }
+  #      - { name: Shelf,  icon: scene, entity: light.shelf_strip, service: toggle }
+  #      - { light: all, name: Key Lights, span: 6 }
   #
   #  - id: scenes
   #    name: Scenes

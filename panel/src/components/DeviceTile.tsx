@@ -47,7 +47,25 @@ import type { EntityState } from '@shared/protocol.ts';
  * assumes a fully populated `entities` block, because a Room Kit Mini is not
  * a Desk Pro.
  */
-export function DeviceTile({ item, compact }: { item: ControlDevice; compact?: boolean }) {
+/**
+ * How much heading a tile draws for itself.
+ *
+ * `full` is the tile among other things: name, state, power. On a page that
+ * is this tile and nothing else the page has already named it, so `state`
+ * leaves the name off, and `none` leaves the whole heading to the screen's
+ * head, which shows `DeviceStatus` and `DeviceHeadKeys` in its own row.
+ */
+export type DeviceHeading = 'full' | 'state' | 'none';
+
+export function DeviceTile({
+  item,
+  compact,
+  head = 'full',
+}: {
+  item: ControlDevice;
+  compact?: boolean;
+  head?: DeviceHeading;
+}) {
   const e = item.entities;
   const ids = Object.values(e);
 
@@ -65,8 +83,10 @@ export function DeviceTile({ item, compact }: { item: ControlDevice; compact?: b
     ids.every((id) => entity(id).value === null);
 
   return (
-    <div class="devtile" data-compact={compact ? '' : undefined}>
-      <Head item={item} />
+    // `data-fill`: the tile is the page — its keys take the height it is
+    // given, in the flow and in a box of the layout editor alike.
+    <div class="devtile" data-compact={compact ? '' : undefined} data-fill={head === 'none' ? '' : undefined}>
+      {head === 'none' ? null : <Head item={item} named={head === 'full'} />}
 
       {/* When the tile is blind the meeting list is dropped rather than left
           saying "Waiting for Home Assistant" — it is not waiting, nothing is
@@ -125,14 +145,50 @@ function Missing({ first }: { first: string }) {
 
 /* ── Header ───────────────────────────────────────────────────────────────*/
 
-function Head({ item }: { item: ControlDevice }) {
+function Head({ item, named }: { item: ControlDevice; named: boolean }) {
+  return (
+    <div class="devtile-head">
+      {named ? <div class="devtile-name truncate">{item.name}</div> : null}
+      <DeviceStatus item={item} />
+      <DeviceHeadKeys item={item} />
+    </div>
+  );
+}
+
+/**
+ * What the device is doing, in a line: awake or not, and how loud the room
+ * is. Beside the tile's name — or, on a page that is this tile and nothing
+ * else, in the screen's head, where the name would only repeat the tab.
+ */
+export function DeviceStatus({ item }: { item: ControlDevice }) {
   const e = item.entities;
   const standby = useState(e.standby);
   const noise = useState(e.noise);
+
+  const bits: string[] = [];
+  if (standby && !unavailable(standby)) bits.push(titleCase(standby.s));
+  if (noise && !unavailable(noise)) bits.push(`${noise.s} dBA`);
+  if (bits.length === 0) return null;
+
+  return (
+    <div class="devtile-state">
+      <span class="devtile-dot" data-awake={awakeOf(standby) ? '' : undefined} />
+      <span class="truncate">{bits.join(' · ')}</span>
+    </div>
+  );
+}
+
+/** True awake, false in standby, null until the device has said. */
+function awakeOf(standby: EntityState | null): boolean | null {
+  return standby ? standby.s.toLowerCase() !== 'standby' : null;
+}
+
+/** The end of the tile's heading: who is in the room, whether it is sharing, and power. */
+export function DeviceHeadKeys({ item }: { item: ControlDevice }) {
+  const e = item.entities;
   const people = useState(e.people);
   const sharing = useState(e.sharing);
-
-  const awake = standby ? standby.s.toLowerCase() !== 'standby' : null;
+  const awake = awakeOf(useState(e.standby));
 
   // Power is one key, not two: which button it presses is decided by what the
   // device says it is doing. Two keys labelled Wake and Standby would leave
@@ -140,56 +196,41 @@ function Head({ item }: { item: ControlDevice }) {
   const powerTarget = awake === false ? e.wake : e.sleep;
   const powerLabel = awake === false ? 'Wake' : 'Standby';
 
-  const bits: string[] = [];
-  if (standby && !unavailable(standby)) bits.push(titleCase(standby.s));
-  if (noise && !unavailable(noise)) bits.push(`${noise.s} dBA`);
-
   return (
-    <div class="devtile-head">
-      <div class="devtile-name truncate">{item.name}</div>
-
-      {bits.length > 0 ? (
-        <div class="devtile-state">
-          <span class="devtile-dot" data-awake={awake ? '' : undefined} />
-          <span class="truncate">{bits.join(' · ')}</span>
+    <div class="devtile-head-right">
+      {people && !unavailable(people) ? (
+        <div class="devtile-pill">
+          <Icon name="people" size="1.0625rem" />
+          <span class="tnum">{people.s}</span>
         </div>
       ) : null}
 
-      <div class="devtile-head-right">
-        {people && !unavailable(people) ? (
-          <div class="devtile-pill">
-            <Icon name="people" size="1.0625rem" />
-            <span class="tnum">{people.s}</span>
-          </div>
-        ) : null}
+      {sharing?.s === 'on' ? (
+        <div class="devtile-pill" data-on>
+          <Icon name="share" size="1.0625rem" />
+          <span>Sharing</span>
+        </div>
+      ) : null}
 
-        {sharing?.s === 'on' ? (
-          <div class="devtile-pill" data-on>
-            <Icon name="share" size="1.0625rem" />
-            <span>Sharing</span>
-          </div>
-        ) : null}
+      {/* The full-screen lock used to live here, beside power. It has moved
+          to the Controls screen head (screens/Controls.tsx): it is about
+          the panel rather than about this device, and while it was in the
+          tile only a page with a `device:` item had one — so a page of
+          lights or a room page could not be locked at all, and a panel
+          locked from one page had no way back from another. */}
 
-        {/* The full-screen lock used to live here, beside power. It has moved
-            to the Controls screen head (screens/Controls.tsx): it is about
-            the panel rather than about this device, and while it was in the
-            tile only a page with a `device:` item had one — so a page of
-            lights or a room page could not be locked at all, and a panel
-            locked from one page had no way back from another. */}
-
-        {powerTarget ? (
-          <Pressable
-            class="devtile-power"
-            onPress={() => {
-              pressButton(powerTarget);
-              markActivity();
-            }}
-            ariaLabel={powerLabel}
-          >
-            <Icon name="power" size="1.375rem" weight={1.9} />
-          </Pressable>
-        ) : null}
-      </div>
+      {powerTarget ? (
+        <Pressable
+          class="devtile-power"
+          onPress={() => {
+            pressButton(powerTarget);
+            markActivity();
+          }}
+          ariaLabel={powerLabel}
+        >
+          <Icon name="power" size="1.375rem" weight={1.9} />
+        </Pressable>
+      ) : null}
     </div>
   );
 }
@@ -416,7 +457,15 @@ function Toggles({ entities: e, keys }: { entities: DeviceEntities; keys: Contro
   const count = present.length + keys.length;
 
   return (
-    <div class="devtile-keys" data-count={count > 4 ? String(Math.min(count, 6)) : undefined}>
+    <div
+      class="devtile-keys"
+      data-count={count > 4 ? String(Math.min(count, 6)) : undefined}
+      // One of the keys has a second line under its name — the input a
+      // Presentation key's device is showing. Where every key is one height
+      // (a tile that fills its page) the others hold that line open too, so
+      // all the faces come out the same size: see `.devtile-keys[data-sub]`.
+      data-sub={keys.some((k) => liveLabelOf(k) !== null) ? '' : undefined}
+    >
       {present.map((spec) => (
         <ToggleKey key={spec.id} spec={spec} />
       ))}
@@ -548,14 +597,14 @@ function ShareSource({ entity: id }: { entity: string }) {
 /* ── Footer ───────────────────────────────────────────────────────────────*/
 
 function Foot({ entities: e }: { entities: DeviceEntities }) {
-  const noise = useState(e.noise);
   const uptime = useState(e.uptime);
   const ip = useState(e.ip);
   const version = useState(e.version);
   const alerts = useState(e.alerts);
 
+  // Not the noise level: the heading already carries it, live, and the same
+  // number twice on one tile is one of them wasted.
   const items: { icon: string; text: string }[] = [];
-  if (noise && !unavailable(noise)) items.push({ icon: 'motion', text: `${noise.s} dBA` });
   if (uptime && !unavailable(uptime)) items.push({ icon: 'clock', text: uptimeOf(uptime.s) });
   if (ip && !unavailable(ip)) items.push({ icon: 'link', text: ip.s });
   if (version && !unavailable(version)) items.push({ icon: 'script', text: version.s });
