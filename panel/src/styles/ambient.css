@@ -344,22 +344,11 @@ html[data-look='ambient'] .screen-sub {
    floating under a strip of sky; a screen is the same shape from page to
    page instead. */
 
-/* The head of a page whose only item names itself: nothing but the lock. */
-html[data-look='ambient'] .screen-head.is-bare {
-  padding: 0;
-}
-
-/* Out of the flow, in the corner it has always been in: it must not ride
-   down the screen with the content it locks. Not on a phone, where that
-   corner is where the page strip wraps to. */
-@media (min-width: 34.0625rem) {
-  html[data-look='ambient'] .screen-lock {
-    position: absolute;
-    top: var(--s-5);
-    right: var(--s-6);
-    z-index: 2;
-  }
-}
+/* Nothing here for the Controls head: it is one row in both looks — the
+   page strip, a device's state when the page is that device, and the lock at
+   the end, in the flow (see `.controls-head` in screens.css). The lock used
+   to be lifted out to the corner, over a head that was sometimes empty, and
+   sat on top of a device tile's power key. */
 
 /* ── On ───────────────────────────────────────────────────────────────────
    A thing that is on is a solid key the other way up from everything round
@@ -372,6 +361,15 @@ html[data-look='ambient'] .tile[aria-pressed='true'] {
 }
 
 html[data-look='ambient'] .tile[aria-pressed='true'] .tile-name {
+  color: var(--on-text);
+}
+
+/* A light key whose light is on, and the input a screen is showing: the same
+   solid key, for the same reason. */
+html[data-look='ambient'] .macro-btn-face[data-on],
+html[data-look='ambient'] .card-input[aria-pressed='true'] .card-input-face {
+  background: var(--on);
+  border-color: transparent;
   color: var(--on-text);
 }
 

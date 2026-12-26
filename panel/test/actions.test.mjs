@@ -19,7 +19,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { actionCatalog, buttonOf, findDerivedAction } = await import(
+const { actionCatalog, buttonOf, displayActionId, findDerivedAction, tvActionId } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -102,6 +102,21 @@ test('every input a television lists is a key of its own', () => {
   // And the stepping key is still offered beside them.
   assert.deepEqual(option('@tv:office_lg:next').actions, [{ kind: 'tv', tv: 'office_lg', op: 'next' }]);
   assert.deepEqual(option('@tv:office_lg:toggle').actions, [{ kind: 'tv', tv: 'office_lg', op: 'toggle' }]);
+});
+
+test('the input keys in a screen card press actions the backend will find', () => {
+  // A card names an input by the id these build; the backend runs only what
+  // the catalog derives under the same id. They have to be the same string.
+  assert.deepEqual(findDerivedAction(CONFIG, displayActionId('flip', 'input:HDMI1')).actions, [
+    { kind: 'display', display: 'flip', op: 'input', input: 'HDMI1' },
+  ]);
+  assert.deepEqual(findDerivedAction(CONFIG, tvActionId('office_lg', 'input:HDMI_3')).actions, [
+    { kind: 'tv', tv: 'office_lg', op: 'input', input: 'HDMI_3' },
+  ]);
+  // An input the config does not list is not one a card can ask for,
+  // nor is anything on a display that is switched off.
+  assert.equal(findDerivedAction(CONFIG, displayActionId('flip', 'input:HDMI2')), null);
+  assert.equal(findDerivedAction(CONFIG, displayActionId('stored', 'on')), null);
 });
 
 test('the backend finds a derived action by its id, and nothing else', () => {

@@ -2748,6 +2748,43 @@
   color: var(--text);
 }
 
+/* The Controls head: one row. The strip names the page, so it sits where a
+   title would; a page that is one device carries that device's state and
+   power here too; the lock ends the row. Centred, because the row is keys
+   and pills rather than a line of type. */
+.controls-head {
+  align-items: center;
+  /* As tall as its tallest key in every state, so the page under it starts
+     at the same height whichever tab is lit. */
+  min-height: calc(3.25rem + var(--s-5) + var(--s-4));
+}
+
+.controls-head .control-tabs {
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0;
+}
+
+/* A device's state, beside the strip. It gives way first when the row is
+   tight: the strip is how you leave the page, the state is only read. */
+.controls-head .devtile-state {
+  flex: 0 1 auto;
+}
+
+.controls-head-end {
+  flex: 0 0 auto;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+.controls-head-end .devtile-head-right,
+.controls-head-end .screen-lock {
+  margin-left: 0;
+  margin-inline-start: 0;
+}
+
 /* auto-fill, not auto-fit: a page with two buttons should show two buttons,
    not two buttons stretched across the whole panel.
    `columns:` in dashboard.yaml overrides this inline — see Controls.tsx. */
@@ -2782,6 +2819,33 @@
 
 .macro-grid[data-size='lg'] .macro-btn-name {
   font-size: 1.0625rem;
+}
+
+/* `size: fit`. The rows share the page's height: `--face` is how tall a key's
+   face and a card can be with the whole page still on screen, worked out by
+   the screen (fitFaces in Controls.tsx) and never less than the standard
+   height. A slider's track grows with its card as far as the large slider's;
+   past that a taller bar is only a bigger block of colour. */
+.macro-grid[data-size='fit'] .macro-btn-face,
+.macro-grid[data-size='fit'] .macro-btn.is-wide .macro-btn-face,
+.macro-grid[data-size='fit'] .macro-volume {
+  height: var(--face, 4.75rem);
+}
+
+/* The grid ends the page: the body's own padding is the space under it. */
+.macro-grid[data-size='fit']:last-child {
+  margin-bottom: 0;
+}
+
+.macro-grid[data-size='fit'] .macro-volume .slider-track {
+  height: 3.25rem;
+  height: min(4.25rem, calc(var(--face, 4.75rem) - 1.5rem));
+}
+
+.macro-grid[data-size='fit'] .macro-btn-icon,
+.macro-grid[data-size='fit'] .macro-btn-tick {
+  width: 2.125rem;
+  height: 2.125rem;
 }
 
 /* The live value under a key's name — which input a TV is actually on.
@@ -2852,6 +2916,69 @@
   display: none;
 }
 
+/* A key light in the grid: both sliders in the row, side by side. */
+.macro-volume.is-light .slider + .slider {
+  margin-top: 0;
+}
+
+/* A screen's inputs, in its card: a row of keys after the name, the one the
+   screen is on lit. The target is the full touch height; the face drawn in
+   it is shorter, so three of them in a card the height of a key still have
+   air round them. */
+.card-inputs {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.card-input {
+  flex: 0 1 auto;
+  min-width: 0;
+  min-height: var(--touch-min);
+  display: flex;
+  align-items: center;
+}
+
+.card-input-face {
+  max-width: 100%;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-size: 0.875rem;
+  font-weight: 580;
+  line-height: 1.3;
+  transition:
+    background-color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.card-input[aria-pressed='true'] .card-input-face {
+  background: var(--accent-soft);
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+/* Lit on this panel's say-so only: a television that will not confirm what
+   it is showing. The same quieter claim as the line under an input key. */
+.card-input-face[data-assumed] {
+  font-style: italic;
+}
+
+/* The press went. Says nothing about the screen: the key lights when the
+   screen itself reports the input. */
+.card-input-face[data-confirm] {
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.card-input[data-pressed] .card-input-face {
+  background: var(--surface-4);
+  border-color: var(--border-strong);
+}
+
 /* `size: lg`: an 11rem face has room for the key light layout proper —
    heading over a full-width slider. */
 .macro-grid[data-size='lg'] .macro-volume {
@@ -2897,6 +3024,15 @@
   background: var(--accent-soft);
   border-color: var(--accent-dim);
   color: var(--accent);
+}
+
+/* A key that toggles one light, while Home Assistant says the light is on:
+   the warm of a key light's power key, so "a light is on" is one colour on
+   this screen. Only ever from the light's own state — see MacroButton. */
+.macro-btn-face[data-on] {
+  background: var(--light-on-soft);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: var(--light-on);
 }
 
 .macro-btn-face[data-tone='danger'] {
@@ -2969,6 +3105,14 @@
   margin-bottom: var(--s-4);
 }
 
+/* In the key grid the grid's own gap spaces the rows. The margin above is
+   for cards stacked under the keys; on a card in the grid it made a row of
+   cards a sixth taller than the cards in it, and the gap after it wider than
+   every other. */
+.macro-grid > .keylight {
+  margin-bottom: 0;
+}
+
 .keylight-head {
   display: flex;
   align-items: center;
@@ -3014,6 +3158,36 @@
    so it gets a little more of the width than a volume card's. */
 .macro-grid:not([data-size='lg']) .macro-volume.is-display .keylight-head {
   max-width: 55%;
+}
+
+/* With inputs in it a card's heading is most of the card: the one-row card
+   stops capping it, and the titles are what give way. The input keys go to
+   the end of the heading, against the card's edge or its mute key. */
+.macro-grid:not([data-size='lg']) .macro-volume .keylight-head[data-inputs] {
+  flex: 1 1 auto;
+  max-width: none;
+  min-width: 0;
+}
+.keylight-head[data-inputs] .keylight-titles {
+  flex: 1 1 3rem;
+}
+/* A card tall enough for two lines (`size: fit`, on a panel with the height)
+   puts the inputs under the name when they do not fit beside it, instead of
+   squeezing "Mac Studio" down to "Ma…". Where they fit, nothing wraps. */
+.macro-grid[data-tall] .macro-volume .keylight-head[data-inputs] {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: var(--s-1);
+}
+.macro-grid[data-tall] .keylight-head[data-inputs] .card-inputs {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+
+/* ...and a slider after it keeps enough track to drag. */
+.macro-volume .keylight-head[data-inputs] + .slider {
+  flex: 1 1 8rem;
+  min-width: 6rem;
 }
 
 .keylight-titles {
@@ -3107,6 +3281,56 @@
   align-items: center;
   gap: var(--s-4);
   min-width: 0;
+}
+
+/*
+ * A page that is one device and nothing else: the tile IS the page, so it
+ * takes the page's height rather than its own.
+ *
+ * The meeting list gets the length — it is the one part with more to show
+ * than fits — and the toggle keys take what the controls column has left,
+ * so they are large targets on a Navigator and still all on screen on a
+ * shorter panel, where the tile at its own height used to run under the nav.
+ * A screen too short for even the smallest keys scrolls, as before.
+ *
+ * Capped, because past a point a taller key is not a better key: on a
+ * desktop browser the tile stops growing and the page ends under it.
+ */
+.screen-body[data-lone] {
+  display: flex;
+  flex-direction: column;
+}
+
+.screen-body[data-lone] > .devtile {
+  flex: 1 0 auto;
+  max-height: 46rem;
+  margin-bottom: 0;
+}
+
+.devtile[data-fill] .devtile-keys {
+  flex: 1 1 auto;
+  grid-auto-rows: minmax(min-content, 1fr);
+}
+
+/* Every key is one height here, so a key with a second line under its name
+   would get a shorter face than the rest. The others hold the same line
+   open — one line of `.devtile-key-sub`, less the overlap it has — and the
+   rows close up by about as much, that line being the space between them. */
+.devtile[data-fill] .devtile-keys[data-sub] {
+  row-gap: var(--s-1);
+}
+
+.devtile[data-fill] .devtile-keys[data-sub] .devtile-key-name:last-child {
+  margin-bottom: 1.125rem;
+}
+
+.devtile[data-fill] .devtile-key-face {
+  flex: 1 1 auto;
+  height: auto;
+  /* A little under the tile's usual key, and still above the touch minimum:
+     what lets six keys, the volume and the call keys all fit a 1024x600 Hub. */
+  min-height: 3.5rem;
+  max-height: 11rem;
 }
 
 .devtile-name {
@@ -3699,11 +3923,16 @@ html[data-theme='light'] .joinprompt {
 }
 
 /* The alert count is a real control — it opens the alerts sheet — so it gets
-   a real target rather than the height of the text inside it. */
+   a real target rather than the height of the text inside it. "No alerts" is
+   not one: it opens nothing, and holding a touch target's height open for it
+   made the whole footer a row taller than its text. */
 .devtile-alerts {
   margin-left: auto;
-  min-height: var(--touch-min);
   padding: 0 var(--s-2);
+}
+
+.devtile-alerts.is-raised {
+  min-height: var(--touch-min);
 }
 
 /*
@@ -3720,6 +3949,24 @@ html[data-theme='light'] .joinprompt {
  * squeezing it is worse than making it longer.
  */
 @media (max-width: 34rem) {
+  /* A card with inputs, or a key light's two sliders, does not fit one row
+     of a phone: the heading takes the first line and the sliders the next. */
+  .macro-grid:not([data-size='lg']) .macro-volume.is-light,
+  .macro-grid:not([data-size='lg']) .macro-volume.is-display {
+    height: auto;
+    min-height: 4.75rem;
+    flex-wrap: wrap;
+    row-gap: var(--s-2);
+  }
+  .macro-grid:not([data-size='lg']) .macro-volume.is-light .keylight-head,
+  .macro-grid:not([data-size='lg']) .macro-volume.is-display .keylight-head {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .macro-volume.is-light .slider {
+    flex: 1 1 40%;
+  }
+
   /* The head wraps rather than shrinking the device's own name to "De…".
      Four things share that row — name, state, a people count, expand and
      power — and the name is the one that identifies the tile. */

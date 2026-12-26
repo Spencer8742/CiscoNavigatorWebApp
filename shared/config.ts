@@ -512,6 +512,16 @@ export interface ControlLight {
   /** A key light id from `controls.keylights`, or `all` for every one. */
   light: string;
   name: string;
+  /**
+   * Columns in the key grid, or 0 for the full card under the keys.
+   *
+   * The full card is the default because it is the better control: two
+   * sliders with room to drag. Given a width, the light joins the grid where
+   * it is written, as one row the height of a key — power, brightness and
+   * temperature side by side — for a page that carries a whole room and
+   * cannot give one light a third of the screen.
+   */
+  span: number;
 }
 
 /**
@@ -710,6 +720,8 @@ export interface ControlVolume {
   /** A device id from `controls.roomos`. */
   device: string;
   name: string;
+  /** Columns in the key grid. 0 takes the rest of the row. See `ControlDisplay.span`. */
+  span: number;
 }
 
 /**
@@ -726,6 +738,21 @@ export interface ControlDisplay {
   /** A display id from `controls.displays`. */
   display: string;
   name: string;
+  /**
+   * Columns in the key grid. 0 takes the rest of the row.
+   *
+   * The rest of the row is right for one card beside a few keys. A page
+   * with three screens wants them side by side, and "the rest" gives the
+   * first one everything; a width says how many share the row.
+   */
+  span: number;
+  /**
+   * Draw the display's listed inputs in the card, the current one lit.
+   *
+   * On unless the page says `inputs: false`. A card that shows which input
+   * is up, beside two keys that choose it, says the same thing three times.
+   */
+  inputs: boolean;
 }
 
 /**
@@ -743,6 +770,10 @@ export interface ControlTv {
   /** A television id from `controls.tvs`. */
   tv: string;
   name: string;
+  /** Columns in the key grid. 0 takes the rest of the row. See `ControlDisplay.span`. */
+  span: number;
+  /** Draw the set's listed inputs in the card. See `ControlDisplay.inputs`. */
+  inputs: boolean;
 }
 
 export type ControlItem =
@@ -774,14 +805,20 @@ export interface ControlPage {
    * A page of eight keys on a 10.1" panel has room to spare, and a bigger
    * target is a better target on a screen someone stabs at mid-call without
    * looking straight at it.
+   *
+   * `fit` shares the page's height between its rows: every key and card as
+   * tall as will still leave the whole page on screen, between the standard
+   * height and `lg`. For a page that carries a room — several rows of keys
+   * and cards — where a fixed height either leaves a third of the panel
+   * empty or runs the last row under the nav, depending on the panel.
    */
   size: ControlSize;
   items: ControlItem[];
 }
 
-export type ControlSize = 'md' | 'lg';
+export type ControlSize = 'md' | 'lg' | 'fit';
 
-export const CONTROL_SIZES: readonly ControlSize[] = ['md', 'lg'];
+export const CONTROL_SIZES: readonly ControlSize[] = ['md', 'lg', 'fit'];
 
 /**
  * One Elgato Key Light on the LAN.

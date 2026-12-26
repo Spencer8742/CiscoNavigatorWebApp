@@ -532,6 +532,7 @@ controls:
         id: 'rkm_volume',
         device: 'rkm',
         name: 'Room Kit Mini',
+        span: 0,
       });
     } finally {
       controls.stop();

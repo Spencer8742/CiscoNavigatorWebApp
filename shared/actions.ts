@@ -50,6 +50,14 @@ export function tvActionId(tv: string, op: string): string {
   return `${DERIVED_ACTION_PREFIX}tv:${tv}:${op}`;
 }
 
+/**
+ * The same for a display — `on`, `off`, `input:HDMI1` — for the input keys in
+ * a `display:` card.
+ */
+export function displayActionId(display: string, op: string): string {
+  return `${DERIVED_ACTION_PREFIX}display:${display}:${op}`;
+}
+
 export interface ActionOption {
   /**
    * What a key carrying this action presses: `@tv:office_lg:input:HDMI_2`
@@ -174,7 +182,7 @@ function derivedGroups(cfg: DashboardConfig, opts: CatalogOptions): ActionGroup[
     // Switched off in Settings: the backend holds no connection to it, so a
     // key for it would only ever fail.
     if (d.enabled === false) continue;
-    const id = (rest: string) => `${DERIVED_ACTION_PREFIX}display:${d.id}:${rest}`;
+    const id = (rest: string) => displayActionId(d.id, rest);
     type Op = Extract<ControlAction, { kind: 'display' }>['op'];
     const act = (op: Op, input?: string): ControlAction[] => [
       { kind: 'display', display: d.id, op, ...(input !== undefined ? { input } : {}) },
