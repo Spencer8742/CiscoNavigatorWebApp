@@ -1048,6 +1048,14 @@ export interface AppleTvConfig {
   identifier?: string;
   /** Apps shown directly below this Apple TV's remote controls. */
   shortcuts: AppleTvShortcutConfig[];
+  /**
+   * Added in Settings rather than written in dashboard.yaml.
+   *
+   * Only ever `true`, and only set by the backend (server/src/config/added.ts):
+   * it is what tells Settings which Apple TVs it may rename or remove. One
+   * from the YAML is the file's, and is changed there.
+   */
+  added?: true;
 }
 
 export interface ControlsConfig {

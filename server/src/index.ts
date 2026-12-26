@@ -32,6 +32,7 @@ import { canSearch } from '~/sonos/services.ts';
 import { CastKeeper } from '~/cast/keeper.ts';
 import { Controls } from '~/controls/index.ts';
 import { AppleTvBridge } from '~/apple-tv/index.ts';
+import { AppleTvSetup } from '~/apple-tv/setup.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
@@ -467,6 +468,16 @@ async function main(): Promise<void> {
     },
   );
 
+  // Settings' "Add an Apple TV": the bridge does the looking, the config
+  // store does the keeping.
+  const appleTvSetup = new AppleTvSetup({
+    discover: (host) => appleTv.discover(host),
+    appleTvs: () => config.current.controls.appleTvs,
+    add: (name, host) => config.addAppleTv(name, host),
+    rename: (id, name) => config.renameAppleTv(id, name),
+    remove: (id) => config.removeAppleTv(id),
+  });
+
   const plex = new PlexClient(env.plex, {
     art: mediaArt,
     appleTvs: () => config.current.controls.appleTvs,
@@ -597,6 +608,7 @@ async function main(): Promise<void> {
     onAppleTvSwipe: (device, gesture) => appleTv.swipe(device, gesture),
     onAppleTvApp: (device, app) => appleTv.launchApp(device, app),
     onAppleTvPair: (device, op, pin) => appleTv.pair(device, op, pin),
+    onAppleTvSetup: (request) => appleTvSetup.handle(request),
     onControl: (button) => controls.press(button),
     onKeyLight: (light, op, value) => controls.keyLight(light, op, value),
     onSource: (item, value) => controls.selectSource(item, value),

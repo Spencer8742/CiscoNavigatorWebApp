@@ -280,7 +280,13 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
   );
 }
 
-function Pairing({ tv, pin, setPin }: {
+/**
+ * The pairing box: a key that starts it, then the PIN the Apple TV shows.
+ *
+ * Also drawn in Settings › Devices, under an Apple TV that has just been
+ * added there, so adding one and pairing it are one visit.
+ */
+export function Pairing({ tv, pin, setPin }: {
   tv: AppleTvState;
   pin: string;
   setPin: (value: string) => void;

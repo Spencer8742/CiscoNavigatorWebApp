@@ -71,8 +71,8 @@ export const plexSessionsHere = computed<PlexSession[]>(() =>
  * and while this panel allows players like it (`plexOtherPlayers`). The rest
  * of the time the room is worked out as it is with nothing chosen, in order:
  * the Apple TV named like this panel (`?panel=office` and an Apple TV with
- * the id `office`), which is how two panels in two rooms each find their own
- * without anybody setting anything; whichever was last looked at on the
+ * the id `office`; `-` and `_` count as the same), which is how two panels
+ * in two rooms each find their own without anybody setting anything; whichever was last looked at on the
  * device page, which on a panel given one Apple TV is that one; the first.
  */
 export const plexHome = computed<string | null>(() => {
@@ -80,8 +80,12 @@ export const plexHome = computed<string | null>(() => {
   if (room?.startsWith('plex:') && plexTargetShown(room) && plexPlayersById.value.has(room)) return room;
 
   const tvs = panelDevices.value;
+  // `living-room` and `living_room` are one name. A panel named in Settings
+  // is given the first and an Apple TV added in Settings the second, and
+  // two things both called Living Room have to find each other.
+  const plain = (id: string): string => id.toLowerCase().replace(/[-_]+/g, '-');
   const tvCalled = (id: string | null): string | null =>
-    id === null ? null : (tvs.find((tv) => tv.key.toLowerCase() === id.toLowerCase())?.key ?? null);
+    id === null ? null : (tvs.find((tv) => plain(tv.key) === plain(id))?.key ?? null);
 
   const chosen = tvCalled(room) ?? tvCalled(getPanelId());
   if (chosen) return `atv:${chosen}`;

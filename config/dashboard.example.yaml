@@ -896,6 +896,14 @@ controls:
   #   - { name: Wake Mac, icon: power, ssh: mac_studio, run: caffeinate -u -t 1 }
 
   # Apple TVs appear on their own page in the bottom navigation.
+  #
+  # They do not have to be listed here: Settings > Devices > Find Apple TVs
+  # finds them on the network and adds one under a name you type, from any
+  # panel or a phone. Those are kept in added-devices.json beside this file
+  # and renamed or removed in Settings. List one here instead when you want
+  # app shortcuts on it or want it under version control; an address listed
+  # here wins over the same address added in Settings.
+  #
   # Give each one a fixed DHCP lease. The first Pair tap displays a PIN on the
   # television; enter it on the panel once. Credentials are encrypted by the
   # Apple protocol and persisted in /config/apple-tv.json.

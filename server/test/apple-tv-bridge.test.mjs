@@ -140,6 +140,92 @@ describe('Apple TV bridge', () => {
   });
 });
 
+describe('Apple TV search, for Settings', () => {
+  const NETWORK = [
+    { address: '10.0.0.31', name: 'Living Room', rawModel: 'AppleTV14,1', model: 'Apple TV 4K (gen 3)' },
+    { address: '10.0.0.30', name: 'Bedroom', rawModel: 'AppleTV6,2', model: 'Apple TV 4K' },
+    // Everything else that answers AirPlay on a home network.
+    { address: '10.0.0.40', name: 'Kitchen', rawModel: 'AudioAccessory5,1', model: 'HomePod Mini' },
+    { address: '10.0.0.41', name: 'Office TV', rawModel: 'OLED55C2PUA', model: 'OLED55C2PUA' },
+    { address: '10.0.0.42', name: 'Studio', rawModel: 'Mac14,13', model: 'Mac14,13' },
+    // A model pyatv has no name for yet: it hands back the hardware's own.
+    { address: '10.0.0.32', name: 'Apple TV', rawModel: 'AppleTV99,1', model: 'AppleTV99,1' },
+  ];
+
+  it('finds the Apple TVs on the network, and only the Apple TVs', async () => {
+    const bridge = start({ network: NETWORK });
+    // No configure first: the first Apple TV has to be findable too.
+    const reply = await bridge.send({ t: 'discover' });
+
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.found, [
+      { address: '10.0.0.32', name: 'Apple TV', model: 'AppleTV99,1' },
+      { address: '10.0.0.30', name: 'Bedroom', model: 'Apple TV 4K' },
+      { address: '10.0.0.31', name: 'Living Room', model: 'Apple TV 4K (gen 3)' },
+    ]);
+    const scan = bridge.calls.find((call) => call.event === 'scan');
+    assert.equal(scan.hosts, null, 'the whole network, not one address');
+    assert.equal(scan.storage, false, 'without the credentials file, which a scan would write to');
+  });
+
+  it('asked about one address, says what answers there', async () => {
+    const bridge = start({ network: NETWORK, onlyNetwork: true });
+
+    const there = await bridge.send({ t: 'discover', host: '10.0.0.30' });
+    assert.deepEqual(there.found, [{ address: '10.0.0.30', name: 'Bedroom', model: 'Apple TV 4K' }]);
+    assert.deepEqual(bridge.calls.filter((call) => call.event === 'scan').at(-1).hosts, ['10.0.0.30']);
+
+    // Named by the person, so not second-guessed by model.
+    const speaker = await bridge.send({ t: 'discover', host: '10.0.0.40' });
+    assert.deepEqual(speaker.found, [{ address: '10.0.0.40', name: 'Kitchen', model: 'HomePod Mini' }]);
+
+    const nothing = await bridge.send({ t: 'discover', host: '10.0.0.99' });
+    assert.equal(nothing.ok, true);
+    assert.deepEqual(nothing.found, []);
+  });
+
+  it('looks up a name before asking, because the scan takes only an address', async () => {
+    const bridge = start({ network: NETWORK });
+
+    const reply = await bridge.send({ t: 'discover', host: 'localhost' });
+    assert.equal(reply.ok, true);
+    assert.deepEqual(bridge.calls.filter((call) => call.event === 'scan').at(-1).hosts, ['127.0.0.1']);
+    // What comes back is the address, which is what gets stored.
+    assert.equal(reply.found[0].address, '127.0.0.1');
+
+    const unknown = await bridge.send({ t: 'discover', host: 'no-such-apple-tv.invalid' });
+    assert.equal(unknown.ok, false);
+    assert.match(unknown.error, /could not find an address for no-such-apple-tv\.invalid/);
+    assert.equal(bridge.calls.filter((call) => call.event === 'scan').length, 1, 'and nothing was scanned for it');
+  });
+
+  it('finds nothing, without failing, on a network with no Apple TV', async () => {
+    const bridge = start({ scanEmpty: true });
+    const reply = await bridge.send({ t: 'discover' });
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.found, []);
+  });
+
+  it('leaves the configured Apple TVs connected while it looks', async () => {
+    const bridge = start({ network: NETWORK });
+    await bridge.configure();
+    await bridge.untilState((state) => state.reachable);
+
+    const reply = await bridge.send({ t: 'discover' });
+    assert.equal(reply.found.length, 3);
+    const press = await bridge.send({ t: 'command', device: 'living-room', op: 'select' });
+    assert.equal(press.ok, true);
+    assert.equal(bridge.state().reachable, true);
+  });
+
+  it('reports a search that failed as a failure', async () => {
+    const bridge = start({ scan: 'protocol' });
+    const reply = await bridge.send({ t: 'discover' });
+    assert.equal(reply.ok, false);
+    assert.equal(typeof reply.error, 'string');
+  });
+});
+
 describe('Apple TV probe', () => {
   it('reports a healthy device as reachable and paired', async () => {
     const bridge = start();

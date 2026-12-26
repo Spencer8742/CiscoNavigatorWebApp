@@ -32,6 +32,8 @@ import {
   EMPTY_PLEX_LIVE,
   HEARTBEAT_MS,
   HEARTBEAT_TIMEOUT_MS,
+  type AppleTvSetupRequest,
+  type AppleTvSetupResult,
   type AssistResult,
   type BrowseRequest,
   type BrowseResult,
@@ -118,6 +120,8 @@ const browseWaiters = new Map<number, Waiter<BrowseResult>>();
 const linkWaiters = new Map<number, Waiter<ServiceLink>>();
 const assistWaiters = new Map<number, Waiter<AssistResult>>();
 const plexWaiters = new Map<number, Waiter<PlexResult>>();
+/** In-flight Apple TV setup requests from Settings: a search, an add, a rename. */
+const setupWaiters = new Map<number, Waiter<AppleTvSetupResult>>();
 
 export function connect(): void {
   closed = false;
@@ -322,6 +326,16 @@ function handle(msg: ServerMessage): void {
       appleTvs.value = msg.appleTvs;
       break;
 
+    case 'apple-tv-setup': {
+      const waiter = setupWaiters.get(msg.ref);
+      if (waiter) {
+        setupWaiters.delete(msg.ref);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg.result);
+      }
+      break;
+    }
+
     case 'plex-live':
       plexLive.value = msg.live;
       break;
@@ -424,6 +438,15 @@ function handle(msg: ServerMessage): void {
         plexWaiters.delete(msg.ref);
         clearTimeout(plexWaiter.timer);
         plexWaiter.reject(new Error(msg.message));
+        break;
+      }
+      // A refused search or add is said in Settings, beside the thing that
+      // was asked for, not in a toast over it.
+      const setupWaiter = msg.ref === undefined ? undefined : setupWaiters.get(msg.ref);
+      if (setupWaiter && msg.ref !== undefined) {
+        setupWaiters.delete(msg.ref);
+        clearTimeout(setupWaiter.timer);
+        setupWaiter.reject(new Error(msg.message));
         break;
       }
       const assistWaiter = msg.ref === undefined ? undefined : assistWaiters.get(msg.ref);
@@ -655,6 +678,30 @@ export function launchAppleTvApp(appleTv: string, app: string): boolean {
 
 export function pairAppleTv(appleTv: string, op: 'begin' | 'pin' | 'cancel', pin?: string): boolean {
   return send({ t: 'apple-tv-pair', id: nextId(), appleTv, op, ...(pin ? { pin } : {}) });
+}
+
+/**
+ * Find, add, rename or remove an Apple TV, from Settings.
+ *
+ * Answered rather than assumed: a search takes several seconds and returns
+ * a list, and an add can be refused. What changes as a result — a new Apple
+ * TV in the config, on every panel — arrives the ordinary way; the promise
+ * is only this request's own answer.
+ */
+export function appleTvSetup(request: AppleTvSetupRequest): Promise<AppleTvSetupResult> {
+  return new Promise((resolve, reject) => {
+    const id = nextId();
+    if (!send({ t: 'apple-tv-setup', id, request })) {
+      reject(new Error('Not connected to the server'));
+      return;
+    }
+    // A search listens for a few seconds on the backend, which allows itself
+    // fifteen; this is the backstop behind that, not the deadline.
+    const timer = setTimeout(() => {
+      if (setupWaiters.delete(id)) reject(new Error('The server did not answer'));
+    }, 25_000);
+    setupWaiters.set(id, { resolve, reject, timer });
+  });
 }
 
 /**

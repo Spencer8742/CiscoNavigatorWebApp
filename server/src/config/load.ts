@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { logger } from '~/lib/log.ts';
 import { DeviceSwitches, applyDeviceSwitches, type DeviceKind } from '~/config/switches.ts';
+import { AddedDevices, applyAddedDevices, type AddedAppleTv } from '~/config/added.ts';
 import { ddcSourceName } from '~/display/ddc.ts';
 import {
   CAST_PANES,
@@ -1881,11 +1882,15 @@ function validHex(hex: string): string {
 
 export class ConfigStore {
   #path: string;
-  /** dashboard.yaml as read, before the Settings switches. */
+  /** dashboard.yaml as read, before anything Settings has changed. */
   #loaded: DashboardConfig = FALLBACK_CONFIG;
-  /** What everything else sees: #loaded with the switches applied. */
+  /**
+   * What everything else sees: #loaded, plus the devices added in Settings,
+   * with the Settings switches applied.
+   */
   #current: DashboardConfig = FALLBACK_CONFIG;
   readonly #switches: DeviceSwitches;
+  readonly #added: AddedDevices;
   #watcher: FSWatcher | undefined;
   #debounce: ReturnType<typeof setTimeout> | undefined;
   #listeners = new Set<(cfg: DashboardConfig) => void>();
@@ -1893,6 +1898,7 @@ export class ConfigStore {
   constructor(path: string) {
     this.#path = resolve(path);
     this.#switches = new DeviceSwitches(this.#path);
+    this.#added = new AddedDevices(this.#path);
   }
 
   get current(): DashboardConfig {
@@ -1915,7 +1921,7 @@ export class ConfigStore {
       const parsed = parseYaml(text) as unknown;
       const next = validate(parsed);
       this.#loaded = next;
-      this.#current = applyDeviceSwitches(next, this.#switches);
+      this.#current = this.#derive();
       log.info(
         `Loaded ${this.#path}: ${next.rooms.length} rooms, ` +
           `${next.home.favorites.length} favourites, ${next.media.players.length} media players`,
@@ -1971,9 +1977,74 @@ export class ConfigStore {
     if (!dev) return 'Unknown device';
     if (!this.#switches.set(kind, device, enabled)) return null;
     log.info(`${dev.name} (${device}) switched ${enabled ? 'on' : 'off'} in Settings`);
-    this.#current = applyDeviceSwitches(this.#loaded, this.#switches);
+    this.#current = this.#derive();
     this.#emit();
     return null;
+  }
+
+  /**
+   * Add an Apple TV from the panel's Settings.
+   *
+   * Kept beside the YAML (added-devices.json) and applied straight away:
+   * listeners get the new config exactly as they would after an edit to
+   * dashboard.yaml, so the bridge starts connecting to it and every panel
+   * gains it. Returns the new entry, or a sentence for the panel.
+   *
+   * `host` is not checked here to be an Apple TV. The caller is the one that
+   * found it answering as one — see server/src/apple-tv/setup.ts.
+   */
+  addAppleTv(name: string, host: string): AddedAppleTv | string {
+    const listed = this.#current.controls.appleTvs.find((tv) => tv.host === host);
+    if (listed) return `${listed.name} is already at that address`;
+    // Stored but not in use: one whose id dashboard.yaml has since given to
+    // something else. Nothing shows it, so nothing could remove it, and it
+    // would refuse this address for good. Adding it again replaces it.
+    const unused = this.#added.appleTvs.find((tv) => tv.host === host);
+    if (unused) this.#added.removeAppleTv(unused.id);
+    const taken = new Set(this.#loaded.controls.appleTvs.map((tv) => tv.id));
+    const entry = this.#added.addAppleTv(name, host, taken);
+    if (typeof entry === 'string') return entry;
+    log.info(`${entry.name} (${entry.id}) at ${entry.host} added in Settings`);
+    this.#current = this.#derive();
+    this.#emit();
+    return entry;
+  }
+
+  /** Rename an Apple TV that was added in Settings. Its id does not change. */
+  renameAppleTv(id: string, name: string): AddedAppleTv | string {
+    if (this.#loaded.controls.appleTvs.some((tv) => tv.id === id)) {
+      return 'That Apple TV is in dashboard.yaml; rename it there';
+    }
+    const before = this.#added.appleTvs.find((tv) => tv.id === id)?.name;
+    const entry = this.#added.renameAppleTv(id, name);
+    if (typeof entry === 'string') return entry;
+    if (entry.name !== before) {
+      log.info(`${before ?? id} (${id}) renamed ${entry.name} in Settings`);
+      this.#current = this.#derive();
+      this.#emit();
+    }
+    return entry;
+  }
+
+  /**
+   * Take away an Apple TV that was added in Settings. Its pairing stays in
+   * the bridge's own file, so adding it again does not ask for a PIN.
+   */
+  removeAppleTv(id: string): AddedAppleTv | string {
+    if (this.#loaded.controls.appleTvs.some((tv) => tv.id === id)) {
+      return 'That Apple TV is in dashboard.yaml; remove it there';
+    }
+    const entry = this.#added.removeAppleTv(id);
+    if (typeof entry === 'string') return entry;
+    log.info(`${entry.name} (${id}) removed in Settings`);
+    this.#current = this.#derive();
+    this.#emit();
+    return entry;
+  }
+
+  /** dashboard.yaml with everything Settings has changed laid over it. */
+  #derive(): DashboardConfig {
+    return applyDeviceSwitches(applyAddedDevices(this.#loaded, this.#added), this.#switches);
   }
 
   async #reload(): Promise<void> {

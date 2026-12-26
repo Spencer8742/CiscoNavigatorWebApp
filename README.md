@@ -405,6 +405,23 @@ answers — and the timeout that follows looks exactly like a pairing problem.
 Replace the `ports:` block in `docker-compose.yml` with `network_mode: host`;
 the probe below checks this first and says so when it is wrong.
 
+**An Apple TV does not have to be written in the file.** Settings → Devices →
+**Find Apple TVs** has the server look for the Apple TVs on its network; give
+the one you want the name of its room, press **Add**, then **Pair** it and
+type the PIN it shows. That is the whole of it, and it works from a phone. One
+the search does not list — the server is on another network, or on Docker's
+bridge — can be looked for by its address instead. An Apple TV added this way
+is every panel's, exactly as one from the file is, and can be renamed or
+removed in the same place. It is kept in `added-devices.json` beside
+`dashboard.yaml`, which the app never writes to: an Apple TV in the file is
+renamed and removed in the file, and if the same address is in both, the
+file's entry is the one used. App shortcuts are still only for an Apple TV
+written in the file.
+
+A panel only ever asks the server to look; it cannot hand it an address to
+connect to. What gets added is something the server itself found answering as
+an Apple TV within the last fifteen minutes.
+
 Configured Apple TVs appear on their own page with pairing, power, directional
 navigation, Home/Back, playback, skipping, volume, live media metadata and
 allow-listed app shortcuts. Each shortcut names an installed app's bundle id;
