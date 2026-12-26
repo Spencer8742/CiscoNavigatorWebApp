@@ -716,7 +716,7 @@ export function setPref(key: 'visiblePages', value: PanelPrefs['visiblePages']):
 export function setPref(key: 'lastPage', value: PanelPrefs['lastPage']): boolean;
 export function setPref(key: RememberedId, value: string | null): boolean;
 export function setPref(key: 'plexRoom' | 'plexSound', value: string | null): boolean;
-export function setPref(key: 'shownDevices', value: string[] | null): boolean;
+export function setPref(key: 'shownDevices' | 'plexLibraries', value: string[] | null): boolean;
 export function setPref(key: BooleanPref, value: boolean): boolean;
 export function setPref(
   key:
@@ -732,6 +732,7 @@ export function setPref(
     | 'plexRoom'
     | 'plexSound'
     | 'shownDevices'
+    | 'plexLibraries'
     | BooleanPref,
   value:
     | PanelPrefs['homeSide']
@@ -784,6 +785,9 @@ export function setPref(
     return send({ t: 'pref', id: nextId(), key, value: value as string | null });
   }
   if (key === 'shownDevices') {
+    return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
+  }
+  if (key === 'plexLibraries') {
     return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
   }
   return send({ t: 'pref', id: nextId(), key, value: value as boolean });

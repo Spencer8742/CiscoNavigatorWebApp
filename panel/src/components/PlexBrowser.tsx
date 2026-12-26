@@ -100,6 +100,10 @@ export function PlexBrowser() {
   const here = path[path.length - 1] ?? null;
   const offset = here?.offset ?? 0;
 
+  // Which libraries this panel has. Sent with the question rather than
+  // applied to the answer: what is from a library left off is taken out
+  // before a shelf is cut to size, so the shelf is still full.
+  const libraries = prefs.value.plexLibraries;
   const request: PlexRequest = here
     ? {
         kind: 'open',
@@ -110,8 +114,8 @@ export function PlexBrowser() {
         ...(here.of === 'library' && !here.view ? { filter: here.filter } : {}),
       }
     : query
-      ? { kind: 'search', query }
-      : { kind: 'home' };
+      ? { kind: 'search', query, libraries }
+      : { kind: 'home', libraries };
   const asked = JSON.stringify(request);
 
   useEffect(() => {
@@ -198,6 +202,7 @@ export function PlexBrowser() {
   // server is doing, and nowhere else: to whoever came to watch something it
   // is a hostname.
   const details = prefs.value.plexServerDetails;
+  const links = !here && !query && result?.kind === 'home' ? result.libraries : [];
   const title = here ? here.title : query ? `“${query}”` : details && result?.kind === 'home' ? result.server : null;
   const covered = focus !== null;
   // A season's episodes are told apart by their own frames; anywhere else an
@@ -246,27 +251,14 @@ export function PlexBrowser() {
     );
 
   const shelves = (sections: { title: string; items: PlexItem[] }[]): ComponentChildren =>
-    sections.map((section) =>
-      section.title === 'Libraries' ? (
-        <div key={section.title} class="plex-section">
-          <div class="group-section">{section.title}</div>
-          {section.items.length ? (
-            <div class="plex-libraries">
-              {section.items.map((item) => <Row key={item.id} item={item} {...rows} />)}
-            </div>
-          ) : (
-            <p class="browse-note">This Plex server has no movie or TV libraries.</p>
-          )}
+    sections.map((section) => (
+      <div key={section.title} class="plex-section is-shelf">
+        <div class="group-section">{section.title}</div>
+        <div class="plex-shelf">
+          {section.items.map((item) => <Card key={item.id} item={item} {...rows} />)}
         </div>
-      ) : (
-        <div key={section.title} class="plex-section is-shelf">
-          <div class="group-section">{section.title}</div>
-          <div class="plex-shelf">
-            {section.items.map((item) => <Card key={item.id} item={item} {...rows} />)}
-          </div>
-        </div>
-      ),
-    );
+      </div>
+    ));
 
   const pager =
     !loading && result?.kind === 'list' && (offset > 0 || result.more) ? (
@@ -345,18 +337,39 @@ export function PlexBrowser() {
             aria-hidden={covered || undefined}
           >
             <section class="plex">
-              {here || query || title !== null ? (
+              {here || query ? (
                 <header class="plex-head">
-                  {here || query ? (
-                    <Pressable
-                      class="sheet-back p-sm"
-                      onPress={here ? back : () => setQuery('')}
-                      ariaLabel={here ? 'Back' : 'Leave search'}
-                    >
-                      <Icon name="chevronLeft" size="1.4rem" weight={2.2} />
-                    </Pressable>
-                  ) : null}
+                  <Pressable
+                    class="sheet-back p-sm"
+                    onPress={here ? back : () => setQuery('')}
+                    ariaLabel={here ? 'Back' : 'Leave search'}
+                  >
+                    <Icon name="chevronLeft" size="1.4rem" weight={2.2} />
+                  </Pressable>
                   <h2 class="plex-title truncate">{title ?? 'Plex'}</h2>
+                </header>
+              ) : title !== null || links.length ? (
+                // The front page: the server's name, on a panel that shows
+                // it, and beside it the way into each library. They were a
+                // list at the foot of the page, under two shelves and below
+                // the fold; "Movies" is the second thing anybody is here for.
+                <header class="plex-head is-front">
+                  {title !== null ? <h2 class="plex-title truncate">{title}</h2> : null}
+                  {links.length ? (
+                    <nav class="plex-links" aria-label="Libraries">
+                      {links.map((library) => (
+                        <Pressable
+                          key={library.id}
+                          class="plex-link"
+                          onPress={() => open(library)}
+                          ariaLabel={`Open ${library.title}`}
+                        >
+                          <Icon name={library.subtitle === 'TV Shows' ? 'tv' : 'film'} size="1.2rem" weight={1.8} />
+                          <span class="truncate">{library.title}</span>
+                        </Pressable>
+                      ))}
+                    </nav>
+                  ) : null}
                 </header>
               ) : null}
 
@@ -370,6 +383,13 @@ export function PlexBrowser() {
                     <>
                       {result.hero ? <Hero item={result.hero} {...rows} /> : null}
                       {shelves(withoutHero(result.sections, result.hero))}
+                      {links.length === 0 ? (
+                        <p class="browse-note">
+                          {libraries === null
+                            ? 'This Plex server has no movie or TV libraries.'
+                            : 'This panel has every library switched off. Settings → Plex → Libraries chooses them.'}
+                        </p>
+                      ) : null}
                       {details ? <PlexActivity /> : null}
                     </>
                   ) : result?.kind === 'search' ? (

@@ -52,6 +52,8 @@ export interface PlexEnv {
 export interface PlexMetadata {
   ratingKey?: string;
   key?: string;
+  /** The library it is in, where a listing spans libraries: on deck, recently added, search. */
+  librarySectionID?: number | string;
   type?: string;
   subtype?: string;
   title?: string;

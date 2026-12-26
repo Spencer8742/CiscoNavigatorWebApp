@@ -1,17 +1,18 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
 import { plexHome, plexRoomChoices, plexTargetName } from '~/state/plex.ts';
 import { speakers } from '~/state/selectors.ts';
-import { prefs } from '~/state/ui.ts';
-import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
+import { prefs, shownDevicesAfter } from '~/state/ui.ts';
+import type { PlexCheck, PlexCheckRow, PlexItem } from '@shared/protocol.ts';
 
 /**
  * Settings → Plex: which room this panel is in, what makes the sound there,
- * whether browsing shows on the television, how much of the server this
- * panel shows, and a check of what each Apple TV's Plex actually answers.
+ * whether browsing shows on the television, which libraries and how much of
+ * the server this panel shows, and a check of what each Apple TV's Plex
+ * actually answers.
  *
  * The check is the part that earns its place. Remote control depends on
  * things nobody can see from a Play button — Plex being open, "Advertise as
@@ -191,6 +192,8 @@ export function PlexSettings() {
         </p>
       )}
 
+      <LibraryChoices />
+
       <div class="settings-page-grid" role="group" aria-label="What this panel shows of the server">
         <Pressable
           class={details ? 'settings-page is-active' : 'settings-page'}
@@ -210,6 +213,68 @@ export function PlexSettings() {
       </p>
 
       <PlayersCheck />
+    </>
+  );
+}
+
+/**
+ * Which of the server's libraries this panel has.
+ *
+ * A server collects libraries that are not for choosing a film from — one of
+ * trailers, one of home videos — and each of them is a link on the Plex page
+ * and a share of Recently Added. Switched off here, a library is off this
+ * panel: no link, and nothing of its on the front page or in a search.
+ *
+ * The list is the server's, asked for when Settings is opened; nothing is
+ * drawn until it answers, and nothing at all for a server with one library,
+ * where there is nothing to choose.
+ */
+function LibraryChoices() {
+  const [all, setAll] = useState<PlexItem[] | null>(null);
+  useEffect(() => {
+    let stale = false;
+    plex({ kind: 'libraries' })
+      .then((r) => {
+        if (!stale && r.kind === 'libraries') setAll(r.libraries);
+      })
+      // Plex not answering is said by the check below; this is only a list.
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, []);
+
+  if (!all || all.length < 2) return null;
+  const chosen = prefs.value.plexLibraries;
+  const ids = all.map((library) => library.id);
+
+  return (
+    <>
+      <div class="settings-page-grid" role="group" aria-label="Plex libraries on this panel">
+        {all.map((library) => {
+          const active = chosen === null || chosen.includes(library.id);
+          return (
+            <Pressable
+              key={library.id}
+              class={active ? 'settings-page is-active' : 'settings-page'}
+              // The rule the playback devices go by: all of them on is stored as
+              // "no list", so a library added to the server later arrives on.
+              onPress={() => setPref('plexLibraries', shownDevicesAfter(chosen, ids, library.id))}
+              ariaPressed={active}
+              ariaLabel={`Plex library ${library.title} ${active ? 'shown' : 'hidden'}`}
+            >
+              <span class="truncate">{library.title}</span>
+              <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
+            </Pressable>
+          );
+        })}
+      </div>
+      <p class="settings-note">
+        <strong>Libraries.</strong> The ones switched on are the links across the top of this
+        panel's Plex page. One switched off is off this panel altogether: no link, and none of its
+        titles in Continue Watching, Recently Added or search. With all of them on, a library added
+        to the server later is on too.
+      </p>
     </>
   );
 }
