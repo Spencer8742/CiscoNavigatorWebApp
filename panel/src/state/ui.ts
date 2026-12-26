@@ -10,6 +10,7 @@ import {
 } from '@shared/protocol.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
 import { deviceInfo } from '~/lib/device.ts';
+import { isSetup } from '~/net/auth.ts';
 import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
 
 /**
@@ -131,7 +132,9 @@ export const assistWakePaused = signal(false);
 export function openAssistAndListen(): void {
   // Covers the Assist button and the Android wrapper's own wake word alike:
   // with the microphone turned off in Settings, neither may start a capture.
-  if (deviceInfo().isRoomNavigator || !prefs.value.alwaysListening) return;
+  // Nor may a browser that is only setting a panel up: the switch it sees is
+  // the panel's, and says nothing about this computer's microphone.
+  if (deviceInfo().isRoomNavigator || !prefs.value.alwaysListening || isSetup()) return;
   timersOpen.value = false;
   assistWakePaused.value = true;
   assistOpen.value = true;
@@ -309,8 +312,11 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
       (page !== 'plex' || plexEnabled) &&
       (page !== 'apple-tv' || devices),
   );
+  // Somebody setting the panel up always has Settings, whatever the panel
+  // shows: it is what they came for, and the panel's own switch is one of
+  // the things they may be turning off.
   const routes: Route[] =
-    prefs.value.showSettings || revealed.value ? [...pages, 'settings'] : [...pages];
+    prefs.value.showSettings || revealed.value || isSetup() ? [...pages, 'settings'] : [...pages];
 
   /*
    * Never nothing. Hiding every page AND Settings would leave a panel with no

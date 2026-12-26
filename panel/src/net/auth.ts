@@ -27,6 +27,11 @@
  *
  * It is NOT stripped. It is not a secret, and leaving it visible is the only
  * way to tell from the address which panel a browser is pretending to be.
+ *
+ * `&setup=1` beside it says this browser is not the panel but somebody
+ * setting it up from a computer — see "Setting a panel up from somewhere
+ * else" in shared/protocol.ts. It stays in the address for the same reason
+ * the id does.
  */
 
 import { PANEL_ID_PATTERN } from '@shared/protocol.ts';
@@ -36,6 +41,7 @@ const STORAGE_KEY = 'np.token';
 
 let token: string | null = null;
 let panelId: string | null = null;
+let setup = false;
 
 /**
  * Resolve the token, in priority order:
@@ -56,6 +62,7 @@ export function initAuth(): void {
     const params = new URLSearchParams(window.location.search);
     fromUrl = params.get('t');
     idFromUrl = params.get('panel');
+    setup = params.get('setup') === '1';
   } catch {
     /* malformed query string — fall through to storage */
   }
@@ -188,6 +195,63 @@ export function getPanelId(): string | null {
   return panelId;
 }
 
+/**
+ * Whether this browser is setting a panel up rather than being one.
+ *
+ * Read when it is needed, never into a constant at the top of a module:
+ * modules are evaluated before `initAuth` has read the address.
+ */
+export function isSetup(): boolean {
+  return setup;
+}
+
+/**
+ * The address that sets a panel up from this browser.
+ *
+ * `target` is the panel's id, or null for the settings every panel shares;
+ * `undefined` is the way out — this browser as itself again, naming nobody.
+ * The token is put back, as `reloadUrl` does, because the address in the bar
+ * has had it taken out.
+ */
+export function setupUrl(href: string, current: string | null, target: string | null | undefined): string {
+  try {
+    const url = new URL(href);
+    if (current) url.searchParams.set('t', current);
+    url.searchParams.delete('panel');
+    url.searchParams.delete('setup');
+    if (target !== undefined) {
+      if (target) url.searchParams.set('panel', target);
+      url.searchParams.set('setup', '1');
+    }
+    url.hash = '';
+    return url.href;
+  } catch {
+    return href;
+  }
+}
+
+/**
+ * The address a panel is given so that it is the panel called `id`: this
+ * server, the token it needs, and its name. What is typed into the
+ * Navigator's web app setting, or opened on a tablet.
+ */
+export function panelUrl(href: string, current: string | null, id: string): string {
+  try {
+    const url = new URL(href);
+    const address = new URL(url.pathname, url.origin);
+    if (current) address.searchParams.set('t', current);
+    address.searchParams.set('panel', id);
+    return address.href;
+  } catch {
+    return href;
+  }
+}
+
+/** Go and set a panel up, or (`undefined`) stop. Loads the page again: a panel's identity is its address. */
+export function openSetup(target: string | null | undefined): void {
+  window.location.assign(setupUrl(window.location.href, token, target));
+}
+
 function readPanelId(value: string | null): string | null {
   if (!value) return null;
   const id = value.trim().toLowerCase();
@@ -225,6 +289,7 @@ function wsUrl(path: string): string {
   // this panel's preferences in `hello`, which it sends before the panel has
   // said anything at all.
   if (panelId) query.set('panel', panelId);
+  if (setup) query.set('setup', '1');
   const q = query.toString();
   return q ? `${proto}//${window.location.host}${path}?${q}` : `${proto}//${window.location.host}${path}`;
 }

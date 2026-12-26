@@ -152,6 +152,180 @@ img {
   grid-template-areas: 'main';
 }
 
+/* ═══ Setting a panel up from a browser ═════════════════════════════════
+   `?panel=<id>&setup=1` (shared/protocol.ts): the panel's screen, drawn as
+   the panel draws it, under a strip that says whose it is and holds Save.
+
+   The strip is a root of its own above `#app` (main.tsx), and the app is
+   given what is left: `body` is padded by the strip's height, so every
+   percentage height below resolves against the panel's part of the window.
+   Its sizes are in px, not rem — the root size follows the window, and a
+   toolbar that grew with the preview would take the room the preview needs. */
+html[data-setup] {
+  --setup-h: 48px;
+}
+
+html[data-setup] body {
+  box-sizing: border-box;
+  padding-top: var(--setup-h);
+}
+
+#setup-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* Over everything, the screensaver and the sheets included: whatever the
+     panel's screen is doing, Save is where it was. */
+  z-index: 1000;
+  height: var(--setup-h);
+}
+
+.setup-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--accent-dim);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.setup-bar-icon {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.setup-bar-who {
+  flex: 0 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.setup-bar-kicker {
+  color: var(--text-dim);
+}
+
+.setup-bar-name {
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+}
+
+.setup-bar-state {
+  flex: 0 1 auto;
+  overflow: hidden;
+  min-width: 0;
+  padding-left: 16px;
+  color: var(--text-dim);
+  text-overflow: ellipsis;
+  position: relative;
+}
+
+.setup-bar-state::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 2px;
+  width: 8px;
+  height: 8px;
+  margin-top: -4px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.setup-bar-state[data-tone='ok']::before {
+  background: var(--ok);
+}
+
+.setup-bar-state[data-tone='warn']::before {
+  background: var(--warn);
+}
+
+.setup-bar-gap {
+  flex: 1 1 0;
+}
+
+.setup-bar-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+}
+
+.setup-bar-rule {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 20px;
+  background: var(--border);
+}
+
+.setup-bar-key {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-3);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.setup-bar-key.is-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+/* Drawn, because the bar would jump about if Save came and went — and dim,
+   so that it does not look like something a press would act on. */
+.setup-bar-key:disabled,
+.setup-bar-key[aria-disabled='true'] {
+  border-color: var(--border-subtle);
+  background: none;
+  color: var(--text-faint);
+}
+
+/* A narrow window keeps the name and the keys, and lets the sentence go. */
+@media (max-width: 900px) {
+  .setup-bar-state,
+  .setup-bar-kicker {
+    display: none;
+  }
+}
+
+@media (max-width: 560px) {
+  .setup-bar {
+    gap: 6px;
+    padding: 0 8px;
+  }
+
+  .setup-bar-count,
+  .setup-bar-rule {
+    display: none;
+  }
+
+  .setup-bar-key {
+    padding: 0 8px;
+  }
+}
+
 /* The way back into a finished panel: hold the corner for two seconds.
 
    Invisible until touched, and mounted only while something is hidden — see

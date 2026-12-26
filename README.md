@@ -168,6 +168,36 @@ running, what the device reports — and carries a dot when an update is
 waiting or a link is down. A part with nothing in it is not listed: a Room
 Navigator has no *Voice & alerts*, a house without Plex no *Plex*.
 
+### Setting a panel up from your computer
+
+A panel never has to be set up standing at the panel. Open the server's
+address in a browser on a computer and go to **Settings → Panels**: every
+panel is listed by the name in its address (`?panel=living-room`), with
+whether it is on, what kind of device it is and the size of its screen.
+**Set up** opens that panel in the browser — its own pages, drawn with its
+own settings — under a strip across the top that says whose it is.
+
+Change whatever you like. Nothing reaches the panel yet: the strip counts
+what has been changed, and **Save to panel** sends it. The server stores the
+settings under the panel's name and the panel on the wall takes them at
+once; a panel that is off has them the next time it starts. **Discard**
+throws the changes away, **Panels** goes back to the list, **Done** leaves.
+Arranging a page with *Edit layout* works there as well, and is saved by the
+editor's own Save.
+
+The browser is not the panel while it does this. It is not counted as the
+panel being connected, where it wanders is not recorded as where the panel
+was left, and it does none of what a panel does for its room — browsing Plex
+there puts nothing on the television, and "always listening" does not open
+the computer's microphone.
+
+**Add a panel** names one that does not exist yet, so it can be set up before
+the device is ever switched on; **Copy address** beside a panel copies the
+address to put into the device. Panels with no name in their address all use
+the *Shared settings*, which are set up the same way — so give each panel a
+name to set it up on its own. See
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#panel--giving-a-panel-its-own-settings).
+
 ## The look
 
 Two looks, chosen per panel in **Settings → Appearance** and stored on the

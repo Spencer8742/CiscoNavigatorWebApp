@@ -554,6 +554,7 @@ async function main(): Promise<void> {
     },
 
     getPrefs: (panelId) => prefs.for(panelId),
+    getPanelIds: () => prefs.panelIds(),
     onPref: (key, value, panelId) => prefs.set(key, value, panelId),
     onDeviceEnabled: (device, enabled, kind) => config.setDeviceEnabled(device, enabled, kind),
     onLayout: (layout, panelId) =>

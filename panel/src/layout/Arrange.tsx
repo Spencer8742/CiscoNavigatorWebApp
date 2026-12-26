@@ -8,6 +8,7 @@ import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { markActivity, narrow, prefs, showToast } from '~/state/ui.ts';
 import { setPageLayout } from '~/net/socket.ts';
 import { deviceInfo } from '~/lib/device.ts';
+import { isSetup } from '~/net/auth.ts';
 import {
   PAGE_BOX_ID,
   clampBox,
@@ -233,7 +234,9 @@ function editorAvailable(): boolean {
   // The Navigator itself is the wrong place to arrange anything: it has no
   // pointer precision and nobody to read the toolbar from arm's length. The
   // switch is per panel, so the same panel opened in Chrome gets the button.
-  return prefs.value.layoutEditing && !narrow.value && !deviceInfo().isRoomNavigator;
+  // Somebody setting the panel up from a computer has it without the switch:
+  // arranging the panel's pages is part of setting it up.
+  return (prefs.value.layoutEditing || isSetup()) && !narrow.value && !deviceInfo().isRoomNavigator;
 }
 
 export function Arrange({

@@ -43,6 +43,7 @@ const bundle = await build({
       builder.onResolve({ filter: /^~\/net\/auth\.ts$/ }, ({ path }) => ({ path, namespace: 'fixture' }));
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
         contents: `export function getPanelId() { return globalThis.__panelId ?? null; }
+          export function isSetup() { return false; }
           export function getToken() { return null; }`,
         loader: 'js',
       }));

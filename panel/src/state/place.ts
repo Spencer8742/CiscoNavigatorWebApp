@@ -1,5 +1,6 @@
 import { effect } from '@preact/signals';
 import { controlPages, roomsById } from '~/config/index.ts';
+import { isSetup } from '~/net/auth.ts';
 import { setPref } from '~/net/socket.ts';
 import { selectedAppleTv } from '~/state/controls.ts';
 import {
@@ -195,6 +196,17 @@ function resync(): void {
 }
 
 export function startPlaceMemory(): void {
+  /*
+   * A browser setting a panel up is not the panel. It opens on Settings,
+   * which is what it is for, and where it goes from there is nobody's
+   * business: recorded, it would be where the panel on the wall comes back
+   * to after its next restart.
+   */
+  if (isSetup()) {
+    route.value = 'settings';
+    return;
+  }
+
   readGoFromUrl();
 
   /*

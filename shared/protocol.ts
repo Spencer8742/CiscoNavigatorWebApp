@@ -1291,6 +1291,11 @@ export type ServerMessage =
   /** A preference changed — on this panel or another one. */
   | { t: 'prefs'; prefs: PanelPrefs }
   /**
+   * Every panel the backend knows of: sent in answer to `panels`, and again
+   * to whoever asked each time the list changes.
+   */
+  | { t: 'panels'; panels: PanelSummary[] }
+  /**
    * A batch of photos for the slideshow to preload. `ref` matches the
    * request's id; optional only so a panel still accepts an older backend.
    */
@@ -1527,6 +1532,17 @@ export type ClientMessage =
    * display), and the worst outcome is a second of blank screens.
    */
   | { t: 'reload'; id: number }
+  /**
+   * What this device is, said once per connection, for the list of panels:
+   * the one thing about a panel on a wall that cannot be read from here.
+   */
+  | { t: 'about'; id: number; about: PanelAbout }
+  /**
+   * Ask for the list of panels, and to be sent it again whenever it changes
+   * for as long as this connection lasts. Only a browser that is setting
+   * panels up asks; a panel on a wall has no use for the others.
+   */
+  | { t: 'panels'; id: number }
   /**
    * Switch a device in `controls.roomos` or `controls.displays` on or off for
    * every panel.
@@ -1979,6 +1995,50 @@ export interface PlayerLayout {
  * a panel offering one is treated as if it offered none.
  */
 export const PANEL_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
+
+/* ── Setting a panel up from somewhere else ───────────────────────────────
+ *
+ * A panel's settings are the backend's, keyed by the panel's id, and a
+ * change is pushed to the panel as it is made. So a panel never has to be
+ * set up standing in front of it: a browser on a computer opens the same
+ * address with `&setup=1` (`?panel=office&setup=1`), is given that panel's
+ * settings, and what it saves is the panel's.
+ *
+ * `setup=1` is what tells the two apart. Without it a browser that names a
+ * panel IS that panel as far as anybody can tell — it counts as the panel
+ * being connected, and where it wanders is recorded as where the panel was
+ * left. With it the browser is somebody setting the panel up: it is not
+ * counted, it records nothing about where it has been, and it does none of
+ * the things a panel does for its room on its own.
+ */
+
+/** What a panel's device says about itself. Each field is the device's word, bounded by the backend. */
+export interface PanelAbout {
+  /** The build it is running, which is the backend's only until a new image is deployed. */
+  version: string;
+  /** A Room Navigator, some other RoomOS device, or a browser (a tablet, a phone, a computer). */
+  device: 'navigator' | 'roomos' | 'browser';
+  /** The model, where RoomOS names one. */
+  model: string | null;
+  /** Its screen, in CSS pixels: the figure Cisco does not publish for a Navigator. */
+  width: number;
+  height: number;
+}
+
+/** One line of the list of panels. */
+export interface PanelSummary {
+  /** The id the panel names itself with. Null is the settings every panel shares. */
+  id: string | null;
+  /** How many devices are connected under this id now. A browser setting it up is not one. */
+  online: number;
+  /** Whether anything has been stored for it: a panel can be set up before it first connects. */
+  stored: boolean;
+  /** What its device says about itself, while one is connected: the latest, if there are several. */
+  about: PanelAbout | null;
+}
+
+/** The longest a device's own description of its build or model is taken to be. */
+export const PANEL_ABOUT_TEXT_MAX = 64;
 
 /**
  * The panel id in `value`, lowercased, or null when it is not one.

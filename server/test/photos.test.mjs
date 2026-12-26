@@ -89,9 +89,13 @@ async function waitFor(check, description, timeoutMs = 8000) {
 
 /** Minimal panel client that can request photo batches. */
 class PhotoPanel {
-  constructor(port = PANEL_PORT, panelId = null) {
+  constructor(port = PANEL_PORT, panelId = null, setup = false) {
     this.port = port;
     this.panelId = panelId;
+    /** A browser setting the panel up (`&setup=1`), not the panel. */
+    this.setup = setup;
+    /** The list of panels, once asked for. */
+    this.panels = null;
     this.photos = [];
     this.photoRefs = [];
     this.config = null;
@@ -102,7 +106,8 @@ class PhotoPanel {
 
   async connect() {
     const id = this.panelId ? `&panel=${encodeURIComponent(this.panelId)}` : '';
-    this.ws = new WebSocket(`ws://127.0.0.1:${this.port}/ws?t=${TOKEN}${id}`);
+    const setup = this.setup ? '&setup=1' : '';
+    this.ws = new WebSocket(`ws://127.0.0.1:${this.port}/ws?t=${TOKEN}${id}${setup}`);
     this.ws.on('message', (data) => {
       const msg = JSON.parse(data.toString());
       if (msg.t === 'hello') {
@@ -116,6 +121,8 @@ class PhotoPanel {
         this.health = msg.health;
       } else if (msg.t === 'prefs') {
         this.prefs = msg.prefs;
+      } else if (msg.t === 'panels') {
+        this.panels = msg.panels;
       } else if (msg.t === 'error') {
         this.errors.push(msg);
       }
@@ -746,6 +753,110 @@ describe('panel preferences', () => {
 
     leftAgain.close();
     rightAgain.close();
+    await second.stop();
+    rmSync(PREFS_FILE, { force: true });
+  });
+
+  /*
+   * A panel is set up from a browser on a computer, never standing at the
+   * panel: the browser opens the panel's address with `&setup=1`, is given
+   * the panel's settings, and what it saves is the panel's — pushed to the
+   * panel on the wall as it is saved. The browser is not the panel, though,
+   * so it is not counted as the panel being connected.
+   */
+  test('a panel is set up from a browser somewhere else, and listed for it', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+    const port = first.panel.port;
+    const row = (panel, id) => panel.panels?.find((entry) => entry.id === id);
+
+    const wall = new PhotoPanel(port, 'wall');
+    await wall.connect();
+    // What the device says of itself is a client's word: kept to a shape.
+    wall.send({
+      t: 'about',
+      id: 1,
+      about: { version: 'v'.repeat(200), device: 'navigator', model: '  Cisco   Room\nNavigator ', width: 1200.4, height: 800 },
+    });
+
+    const desk = new PhotoPanel(port, 'wall', true);
+    await desk.connect();
+    assert.deepEqual(desk.prefs, wall.prefs, 'the browser is given the panel\'s settings');
+
+    desk.send({ t: 'panels', id: 1 });
+    await waitFor(() => row(desk, 'wall')?.about, 'the list of panels');
+    assert.deepEqual(
+      desk.panels.map((entry) => entry.id),
+      [null, 'wall'],
+      'the shared settings first, then every panel by name',
+    );
+    assert.deepEqual(row(desk, null), { id: null, online: 1, stored: true, about: null }, 'the unnamed panel');
+    assert.deepEqual(row(desk, 'wall'), {
+      id: 'wall',
+      online: 1,
+      stored: false,
+      about: { version: 'v'.repeat(64), device: 'navigator', model: 'Cisco Room Navigator', width: 1200, height: 800 },
+    }, 'one device is connected as the panel: the browser setting it up is not counted');
+
+    // A browser's word on itself is not the panel's, even sent in good order.
+    desk.send({ t: 'about', id: 2, about: { version: 'desk', device: 'browser', model: null, width: 1440, height: 860 } });
+    // Nonsense is a browser of no size, not a crash.
+    const odd = new PhotoPanel(port, 'odd');
+    await odd.connect();
+    odd.send({ t: 'about', id: 1, about: { version: 7, device: 'toaster', model: {}, width: 'wide', height: -3 } });
+    await waitFor(() => row(desk, 'odd')?.about, 'the new panel to be listed without asking again');
+    assert.deepEqual(row(desk, 'odd').about, { version: '', device: 'browser', model: null, width: 0, height: 0 });
+    assert.equal(row(desk, 'wall').about.device, 'navigator');
+    odd.close();
+    await waitFor(() => row(desk, 'odd') === undefined, 'a panel that left with nothing stored to go');
+
+    // Saved at the desk, it is the panel's: stored under its name and
+    // pushed to the panel on the wall.
+    desk.send({ t: 'pref', id: 3, key: 'look', value: 'classic' });
+    desk.send({ t: 'pref', id: 4, key: 'showSettings', value: false });
+    await waitFor(() => wall.prefs.look === 'classic' && wall.prefs.showSettings === false, 'the wall panel to be told');
+    assert.equal(first.panel.prefs.look, 'ambient', 'and no other panel');
+    await waitFor(() => row(desk, 'wall').stored === true, 'the list to say it has settings now');
+    assert.equal(wall.panels, null, 'a panel that never asked is not sent the list');
+
+    // A panel can be set up before it has ever been switched on.
+    const early = new PhotoPanel(port, 'porch', true);
+    await early.connect();
+    early.send({ t: 'pref', id: 1, key: 'theme', value: 'dark' });
+    await waitFor(() => row(desk, 'porch'), 'the panel that does not exist yet');
+    assert.deepEqual(row(desk, 'porch'), { id: 'porch', online: 0, stored: true, about: null });
+    early.close();
+
+    // The panel goes off: still listed, since it has settings, and no
+    // longer described by a device that is not there.
+    wall.close();
+    await waitFor(() => row(desk, 'wall').online === 0, 'the list to say the panel is off');
+    assert.deepEqual(row(desk, 'wall'), { id: 'wall', online: 0, stored: true, about: null });
+
+    desk.close();
+    await first.stop();
+
+    // All of it outlives the backend, and is there for the panel when it starts.
+    const second = await isolated();
+    const again = new PhotoPanel(second.panel.port, 'wall');
+    const porch = new PhotoPanel(second.panel.port, 'porch');
+    await again.connect();
+    await porch.connect();
+    assert.equal(again.prefs.look, 'classic');
+    assert.equal(again.prefs.showSettings, false);
+    assert.equal(porch.prefs.theme, 'dark', 'set up before it was first switched on');
+    again.send({ t: 'panels', id: 1 });
+    await waitFor(() => again.panels, 'the list after a restart');
+    // The one asking is never counted: the list is of the panels out on the
+    // walls, and a browser looking at it is not one, whatever it is called.
+    assert.deepEqual(again.panels.map((entry) => [entry.id, entry.online, entry.stored]), [
+      [null, 1, true],
+      ['porch', 1, true],
+      ['wall', 0, true],
+    ]);
+
+    again.close();
+    porch.close();
     await second.stop();
     rmSync(PREFS_FILE, { force: true });
   });

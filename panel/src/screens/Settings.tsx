@@ -11,6 +11,7 @@ import {
   shownDevicesAfter,
   socketState,
   type PlaybackDevice,
+  route,
 } from '~/state/ui.ts';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
@@ -18,8 +19,10 @@ import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
+import { PanelSettings } from '~/components/PanelSettings.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
-import { getPanelId, reloadPanel } from '~/net/auth.ts';
+import { getPanelId, isSetup, reloadPanel } from '~/net/auth.ts';
+import { panelLabel, panelList } from '~/state/setup.ts';
 import { pushStatus } from '~/net/push.ts';
 import { readWakeSensitivity } from '~/assist/native.ts';
 import {
@@ -30,6 +33,7 @@ import {
   type BackdropScene,
   type PanelPage,
   type PanelPrefs,
+  type PanelSummary,
 } from '@shared/protocol.ts';
 import { Scene } from '~/components/Backdrop.tsx';
 import { SCENE_LABELS } from '~/lib/scenes.ts';
@@ -59,7 +63,7 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * behind the key at the end of its heading (`SettingsSection`).
  */
 
-type SettingsTab = 'look' | 'idle' | 'pages' | 'devices' | 'plex' | 'voice' | 'status';
+type SettingsTab = 'look' | 'idle' | 'pages' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
 
 interface TabSpec {
   id: SettingsTab;
@@ -76,6 +80,22 @@ interface TabSpec {
  * first part of the list.
  */
 const settingsTab = signal<SettingsTab>('look');
+
+/** Open Settings on the list of panels, from wherever this is. */
+export function showPanels(): void {
+  settingsTab.value = 'panels';
+  route.value = 'settings';
+}
+
+/**
+ * The panel being set up from here, as the backend lists it — or undefined
+ * on a panel that is simply itself, and until the list has arrived.
+ */
+function remotePanel(): PanelSummary | undefined {
+  if (!isSetup()) return undefined;
+  const id = getPanelId();
+  return panelList.value?.find((panel) => panel.id === id);
+}
 
 export function Settings() {
   const h = health.value;
@@ -98,11 +118,19 @@ export function Settings() {
   // A part with nothing in it is not listed. A Room Navigator has no
   // microphone switch, no wake word and nothing to notify, so it has no
   // Voice part at all rather than an empty one.
-  const microphone = !dev.isRoomNavigator;
-  const voice =
-    microphone ||
-    pushStatus.value !== 'unsupported' ||
-    (prefs.value.alwaysListening && readWakeSensitivity() !== null);
+  //
+  // Setting a panel up from elsewhere, the device that matters is the
+  // panel's and not this one: its microphone switch is offered unless the
+  // panel is known to be a Navigator, and nothing else is, since the wake
+  // word's tuning and the permission to notify belong to a device and can
+  // only be given on it.
+  const setup = isSetup();
+  const microphone = setup ? remotePanel()?.about?.device !== 'navigator' : !dev.isRoomNavigator;
+  const voice = setup
+    ? microphone
+    : microphone ||
+      pushStatus.value !== 'unsupported' ||
+      (prefs.value.alwaysListening && readWakeSensitivity() !== null);
 
   const tabs: TabSpec[] = [
     { id: 'look', label: 'Appearance', icon: 'sun' },
@@ -111,6 +139,9 @@ export function Settings() {
     { id: 'devices', label: 'Devices', icon: 'tv' },
     ...(plex ? [{ id: 'plex' as const, label: 'Plex', icon: 'plex' }] : []),
     ...(voice ? [{ id: 'voice' as const, label: 'Voice & alerts', icon: 'mic' }] : []),
+    // Every panel, and the way in to set one up from here. A browser's part:
+    // see components/PanelSettings.tsx for why a RoomOS device has none.
+    ...(dev.isRoomOS ? [] : [{ id: 'panels' as const, label: 'Panels', icon: 'desktop' }]),
     {
       id: 'status',
       label: 'Status',
@@ -175,6 +206,8 @@ export function Settings() {
             <PlexSettings />
           ) : tab === 'voice' ? (
             <VoicePane microphone={microphone} />
+          ) : tab === 'panels' ? (
+            <PanelSettings />
           ) : (
             <StatusPane stale={stale} />
           )}
@@ -563,8 +596,17 @@ function VoicePane({ microphone }: { microphone: boolean }) {
           </div>
         </Section>
       ) : null}
-      {prefs.value.alwaysListening ? <WakeSettings /> : null}
-      <NotificationSettings />
+      {isSetup() ? (
+        <p class="settings-note">
+          How sensitive the wake word is, and whether the device may show notifications, are kept
+          by the device itself and can only be set on it. A Room Navigator has neither.
+        </p>
+      ) : (
+        <>
+          {prefs.value.alwaysListening ? <WakeSettings /> : null}
+          <NotificationSettings />
+        </>
+      )}
     </>
   );
 }
@@ -609,9 +651,50 @@ function StatusPane({ stale }: { stale: boolean }) {
   const h = health.value;
   const dev = deviceInfo();
   const backendVersion = h?.version;
+  // Setting a panel up from elsewhere: this browser's screen and engine are
+  // not the panel's, so what the panel last said of itself stands in for them.
+  const setup = isSetup();
+  const remote = remotePanel();
 
   return (
     <div class="settings-cols">
+      {setup ? (
+        <Section title={getPanelId() === null ? 'Shared settings' : 'The panel'}>
+          <div class="rows">
+            <Row k="Setting up" v={panelLabel(getPanelId())} />
+            {getPanelId() === null ? (
+              <Row k="Panels without a name" v={remote ? `${remote.online} connected` : '—'} />
+            ) : (
+              <Row
+                k="Connected"
+                v={!remote ? '—' : remote.online === 0 ? 'no' : remote.online === 1 ? 'yes' : `yes, in ${remote.online} places`}
+                tone={remote && remote.online > 0 ? 'ok' : undefined}
+              />
+            )}
+            {remote?.about ? (
+              <>
+                <Row
+                  k="Device"
+                  v={
+                    remote.about.device === 'navigator'
+                      ? (remote.about.model ?? 'Room Navigator')
+                      : remote.about.device === 'roomos'
+                        ? (remote.about.model ?? 'RoomOS device')
+                        : 'Browser'
+                  }
+                />
+                <Row k="Viewport (CSS px)" v={`${remote.about.width} × ${remote.about.height}`} />
+                <Row
+                  k="It is running"
+                  v={remote.about.version || '—'}
+                  tone={backendVersion && remote.about.version !== backendVersion ? 'warn' : undefined}
+                />
+              </>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
+
       <Section title="Connection">
         <div class="rows">
           <Row k="Panel → backend" v={socketState.value} tone={tone(socketState.value)} />
@@ -649,13 +732,13 @@ function StatusPane({ stale }: { stale: boolean }) {
               identical to look at, and "Shared" versus a name is the
               difference between a tap that changes one wall and one that
               changes all of them. */}
-          <Row k="This panel" v={getPanelId() ?? 'Shared (no id)'} />
+          {setup ? null : <Row k="This panel" v={getPanelId() ?? 'Shared (no id)'} />}
         </div>
       </Section>
 
       <Section title="Version">
         <div class="rows">
-          <Row k="This panel is running" v={__APP_VERSION__} />
+          <Row k={setup ? 'This browser is running' : 'This panel is running'} v={__APP_VERSION__} />
           <Row k="The backend is running" v={backendVersion ?? '—'} />
           {stale ? (
             <Row k="Status" v="Update available" tone="warn" />
@@ -703,7 +786,7 @@ function StatusPane({ stale }: { stale: boolean }) {
         </div>
       </Section>
 
-      <Section title="Display">
+      <Section title={setup ? "This browser's display" : 'Display'}>
         <div class="rows">
           {/*
             The important one. docs/ROOMOS.md §7: Cisco publishes 1920x1080 for
@@ -719,7 +802,7 @@ function StatusPane({ stale }: { stale: boolean }) {
         </div>
       </Section>
 
-      <Section title="Device">
+      <Section title={setup ? 'This browser' : 'Device'}>
         <div class="rows">
           <Row k="RoomOS" v={dev.isRoomOS ? 'yes' : 'no'} tone={dev.isRoomOS ? 'ok' : undefined} />
           <Row k="Model" v={dev.model ?? '—'} />
