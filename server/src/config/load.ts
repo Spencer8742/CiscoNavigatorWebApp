@@ -4,7 +4,15 @@ import { dirname, resolve } from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { logger } from '~/lib/log.ts';
 import { DeviceSwitches, applyDeviceSwitches, type DeviceKind } from '~/config/switches.ts';
-import { AddedDevices, applyAddedDevices, type AddedAppleTv } from '~/config/added.ts';
+import {
+  AddedDevices,
+  DEVICE_LISTS,
+  applyAddedDevices,
+  bareHost,
+  cleanMac,
+  type AddedDevice,
+  type AddedExtra,
+} from '~/config/added.ts';
 import { ddcSourceName } from '~/display/ddc.ts';
 import {
   CAST_PANES,
@@ -14,7 +22,7 @@ import {
   KEY_LIGHT_OPS,
   APPLE_TV_KEY_OPS,
 } from '@shared/config.ts';
-import { panelIdOf } from '@shared/protocol.ts';
+import { panelIdOf, type AddableDeviceKind } from '@shared/protocol.ts';
 import type {
   AlertRule,
   NotificationsConfig,
@@ -1972,7 +1980,9 @@ export class ConfigStore {
    * Returns an error for the panel, or null.
    */
   setDeviceEnabled(device: string, enabled: boolean, kind: DeviceKind = 'roomos'): string | null {
-    const list = kind === 'display' ? this.#loaded.controls.displays : this.#loaded.controls.roomos;
+    // The config in use, not only the file: a display added in Settings is
+    // switched like any other.
+    const list = kind === 'display' ? this.#current.controls.displays : this.#current.controls.roomos;
     const dev = list.find((d) => d.id === device);
     if (!dev) return 'Unknown device';
     if (!this.#switches.set(kind, device, enabled)) return null;
@@ -1983,43 +1993,46 @@ export class ConfigStore {
   }
 
   /**
-   * Add an Apple TV from the panel's Settings.
+   * Add a device from the panel's Settings.
    *
    * Kept beside the YAML (added-devices.json) and applied straight away:
    * listeners get the new config exactly as they would after an edit to
-   * dashboard.yaml, so the bridge starts connecting to it and every panel
+   * dashboard.yaml, so the backend starts connecting to it and every panel
    * gains it. Returns the new entry, or a sentence for the panel.
    *
-   * `host` is not checked here to be an Apple TV. The caller is the one that
-   * found it answering as one — see server/src/apple-tv/setup.ts.
+   * `host` is not checked here to be that kind of device, and `extra` is
+   * taken as given. The caller is the one that found it answering as one and
+   * learned the rest from it — see server/src/config/setup.ts.
    */
-  addAppleTv(name: string, host: string): AddedAppleTv | string {
-    const listed = this.#current.controls.appleTvs.find((tv) => tv.host === host);
+  addDevice(kind: AddableDeviceKind, name: string, host: string, extra: AddedExtra = {}): AddedDevice | string {
+    const listed = this.#listed(this.#current, kind).find((d) => bareHost(d.host) === host);
     if (listed) return `${listed.name} is already at that address`;
     // Stored but not in use: one whose id dashboard.yaml has since given to
     // something else. Nothing shows it, so nothing could remove it, and it
     // would refuse this address for good. Adding it again replaces it.
-    const unused = this.#added.appleTvs.find((tv) => tv.host === host);
-    if (unused) this.#added.removeAppleTv(unused.id);
-    const taken = new Set(this.#loaded.controls.appleTvs.map((tv) => tv.id));
-    const entry = this.#added.addAppleTv(name, host, taken);
+    const unused = this.#added.list(kind).find((d) => d.host === host);
+    if (unused) this.#added.remove(kind, unused.id);
+    const taken = new Set(this.#listed(this.#loaded, kind).map((d) => d.id));
+    // `light: all` is every key light, so no single one can be called that.
+    if (kind === 'keylight') taken.add('all');
+    const entry = this.#added.add(kind, name, host, taken, extra);
     if (typeof entry === 'string') return entry;
-    log.info(`${entry.name} (${entry.id}) at ${entry.host} added in Settings`);
+    log.info(`${entry.name} (${DEVICE_LISTS[kind]}: ${entry.id}) at ${entry.host} added in Settings`);
     this.#current = this.#derive();
     this.#emit();
     return entry;
   }
 
-  /** Rename an Apple TV that was added in Settings. Its id does not change. */
-  renameAppleTv(id: string, name: string): AddedAppleTv | string {
-    if (this.#loaded.controls.appleTvs.some((tv) => tv.id === id)) {
-      return 'That Apple TV is in dashboard.yaml; rename it there';
+  /** Rename a device that was added in Settings. Its id does not change. */
+  renameDevice(kind: AddableDeviceKind, id: string, name: string): AddedDevice | string {
+    if (this.#listed(this.#loaded, kind).some((d) => d.id === id)) {
+      return 'That is in dashboard.yaml; rename it there';
     }
-    const before = this.#added.appleTvs.find((tv) => tv.id === id)?.name;
-    const entry = this.#added.renameAppleTv(id, name);
+    const before = this.#added.list(kind).find((d) => d.id === id)?.name;
+    const entry = this.#added.rename(kind, id, name);
     if (typeof entry === 'string') return entry;
     if (entry.name !== before) {
-      log.info(`${before ?? id} (${id}) renamed ${entry.name} in Settings`);
+      log.info(`${before ?? id} (${DEVICE_LISTS[kind]}: ${id}) renamed ${entry.name} in Settings`);
       this.#current = this.#derive();
       this.#emit();
     }
@@ -2027,19 +2040,58 @@ export class ConfigStore {
   }
 
   /**
-   * Take away an Apple TV that was added in Settings. Its pairing stays in
-   * the bridge's own file, so adding it again does not ask for a PIN.
+   * Take away a device that was added in Settings. What it was paired with
+   * stays where pairings are kept, so adding it again does not ask twice.
    */
-  removeAppleTv(id: string): AddedAppleTv | string {
-    if (this.#loaded.controls.appleTvs.some((tv) => tv.id === id)) {
-      return 'That Apple TV is in dashboard.yaml; remove it there';
+  removeDevice(kind: AddableDeviceKind, id: string): AddedDevice | string {
+    if (this.#listed(this.#loaded, kind).some((d) => d.id === id)) {
+      return 'That is in dashboard.yaml; remove it there';
     }
-    const entry = this.#added.removeAppleTv(id);
+    const entry = this.#added.remove(kind, id);
     if (typeof entry === 'string') return entry;
-    log.info(`${entry.name} (${id}) removed in Settings`);
+    // Its switch goes with it: the next display given this id is a new one,
+    // and should not arrive switched off.
+    if (kind === 'display' && this.#switches.displays.has(id)) this.#switches.set('display', id, true);
+    log.info(`${entry.name} (${DEVICE_LISTS[kind]}: ${id}) removed in Settings`);
     this.#current = this.#derive();
     this.#emit();
     return entry;
+  }
+
+  /**
+   * Record what a later search learned about a device added in Settings — a
+   * television's MAC address, read once it was on. Only fills in what is
+   * missing, and says nothing when there was nothing to fill in.
+   */
+  learnDevice(kind: AddableDeviceKind, id: string, extra: AddedExtra): void {
+    if (!this.#added.learn(kind, id, extra)) return;
+    log.info(`Learned more about ${DEVICE_LISTS[kind]}: ${id} from a search`);
+    this.#current = this.#derive();
+    this.#emit();
+  }
+
+  /**
+   * The MAC address of a television added in Settings, as somebody typed it:
+   * for the set whose address the server could not read for itself. Returns
+   * a sentence for the panel when it cannot be set.
+   */
+  setTvMac(id: string, mac: string): string | null {
+    if (this.#loaded.controls.tvs.some((tv) => tv.id === id)) {
+      return 'That is in dashboard.yaml; set its mac there';
+    }
+    const clean = cleanMac(mac);
+    if (!clean) return 'That is not a MAC address. One looks like a0:b1:c2:d3:e4:f5.';
+    if (!this.#added.list('tv').some((tv) => tv.id === id)) return 'That was not added in Settings';
+    if (this.#added.learn('tv', id, { mac: clean }, true)) {
+      log.info(`MAC address of tvs: ${id} set in Settings`);
+      this.#current = this.#derive();
+      this.#emit();
+    }
+    return null;
+  }
+
+  #listed(cfg: DashboardConfig, kind: AddableDeviceKind): readonly { id: string; name: string; host: string }[] {
+    return cfg.controls[DEVICE_LISTS[kind]];
   }
 
   /** dashboard.yaml with everything Settings has changed laid over it. */

@@ -37,8 +37,10 @@ export { ConfigStore } from '~/config/load.ts';
 export { MeetingRefresher } from '~/ha/meetings.ts';
 export { HaClient } from '~/ha/client.ts';
 export { AppleTvBridge, swipeBridgeRequest } from '~/apple-tv/index.ts';
-export { AppleTvSetup } from '~/apple-tv/setup.ts';
-export { validHost, cleanName } from '~/config/added.ts';
+export { DeviceSetup } from '~/config/setup.ts';
+export { keyLightFinder, mdcFinder, webosFinder } from '~/config/finders.ts';
+export { validHost, cleanName, cleanMac } from '~/config/added.ts';
+export { mdnsBrowse, mdnsInstances, mdnsQuery, neighbourMac, ssdpBrowse } from '~/lib/discover.ts';
 
 /*
  * Sonos XML, for the same reason again — with one addition that matters more

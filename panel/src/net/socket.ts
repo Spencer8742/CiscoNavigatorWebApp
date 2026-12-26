@@ -32,8 +32,8 @@ import {
   EMPTY_PLEX_LIVE,
   HEARTBEAT_MS,
   HEARTBEAT_TIMEOUT_MS,
-  type AppleTvSetupRequest,
-  type AppleTvSetupResult,
+  type DeviceSetupRequest,
+  type DeviceSetupResult,
   type AssistResult,
   type BrowseRequest,
   type BrowseResult,
@@ -120,8 +120,8 @@ const browseWaiters = new Map<number, Waiter<BrowseResult>>();
 const linkWaiters = new Map<number, Waiter<ServiceLink>>();
 const assistWaiters = new Map<number, Waiter<AssistResult>>();
 const plexWaiters = new Map<number, Waiter<PlexResult>>();
-/** In-flight Apple TV setup requests from Settings: a search, an add, a rename. */
-const setupWaiters = new Map<number, Waiter<AppleTvSetupResult>>();
+/** In-flight device setup requests from Settings: a search, an add, a rename. */
+const setupWaiters = new Map<number, Waiter<DeviceSetupResult>>();
 
 export function connect(): void {
   closed = false;
@@ -326,7 +326,7 @@ function handle(msg: ServerMessage): void {
       appleTvs.value = msg.appleTvs;
       break;
 
-    case 'apple-tv-setup': {
+    case 'device-setup': {
       const waiter = setupWaiters.get(msg.ref);
       if (waiter) {
         setupWaiters.delete(msg.ref);
@@ -681,17 +681,17 @@ export function pairAppleTv(appleTv: string, op: 'begin' | 'pin' | 'cancel', pin
 }
 
 /**
- * Find, add, rename or remove an Apple TV, from Settings.
+ * Find, add, rename or remove a device, from Settings.
  *
  * Answered rather than assumed: a search takes several seconds and returns
- * a list, and an add can be refused. What changes as a result — a new Apple
- * TV in the config, on every panel — arrives the ordinary way; the promise
- * is only this request's own answer.
+ * a list, and an add can be refused. What changes as a result — a new device
+ * in the config, on every panel — arrives the ordinary way; the promise is
+ * only this request's own answer.
  */
-export function appleTvSetup(request: AppleTvSetupRequest): Promise<AppleTvSetupResult> {
+export function deviceSetup(request: DeviceSetupRequest): Promise<DeviceSetupResult> {
   return new Promise((resolve, reject) => {
     const id = nextId();
-    if (!send({ t: 'apple-tv-setup', id, request })) {
+    if (!send({ t: 'device-setup', id, request })) {
       reject(new Error('Not connected to the server'));
       return;
     }

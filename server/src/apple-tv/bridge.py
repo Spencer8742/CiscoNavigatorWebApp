@@ -122,7 +122,7 @@ PAIR_TIMEOUT = seconds("APPLE_TV_PAIR_TIMEOUT", 15.0)
 PIN_WINDOW = seconds("APPLE_TV_PIN_WINDOW", 300.0)
 # Looking up the Apple TV's address, for the routing check below.
 RESOLVE_TIMEOUT = 5.0
-# How long Settings' "Find Apple TVs" listens for answers. Longer than the
+# How long Settings' "Add an Apple TV" listens for answers. Longer than the
 # scan before a connect: that one asks a single known address, this one waits
 # for every set on the network to say it is there, and one that is asleep
 # answers through another device's sleep proxy, a beat behind the rest.

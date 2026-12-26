@@ -230,6 +230,53 @@ describe('pairing', () => {
   });
 });
 
+describe('pairing when Settings asks for it', () => {
+  test('puts the prompt on a set that has never been paired, and is paired once it is accepted', async () => {
+    const set = new MockWebosTv(19866);
+    set.requirePrompt = true;
+    await set.start();
+    const c = client({ host: '127.0.0.1:19866', keyFile: join(keyDir, 'asked.json'), syncMs: 100 });
+    try {
+      // Watching alone never connects to it: no prompt nobody asked for.
+      c.watch();
+      await new Promise((r) => setTimeout(r, 300));
+      assert.equal(set.registrations.length, 0);
+      assert.equal(c.paired, false);
+
+      assert.equal(await c.pair(), null);
+      assert.equal(c.paired, true);
+      assert.equal(set.registrations.length, 1);
+      assert.equal(set.unregisteredRequests, 0, 'nothing was asked of the set before it accepted');
+
+      // Asked again, it is simply paired: no second prompt.
+      assert.equal(await c.pair(), null);
+      assert.equal(set.registrations.length, 1);
+    } finally {
+      await c.stop();
+      await set.stop();
+    }
+  });
+
+  test('says why not, when nobody accepts or the set is off', async () => {
+    const set = new MockWebosTv(19867);
+    set.requirePrompt = true;
+    set.promptAnswer = 'ignore';
+    await set.start();
+    const ignored = client({ host: '127.0.0.1:19867', keyFile: join(keyDir, 'asked-ignored.json'), pairTimeoutMs: 300 });
+    const off = client({ host: '127.0.0.1:19868', keyFile: join(keyDir, 'asked-off.json') });
+    try {
+      assert.match((await ignored.pair()) ?? '', /Nobody accepted/);
+      assert.equal(ignored.paired, false);
+      assert.equal(typeof (await off.pair()), 'string');
+      assert.equal(off.paired, false);
+    } finally {
+      await ignored.stop();
+      await off.stop();
+      await set.stop();
+    }
+  });
+});
+
 describe('commands', () => {
   test('switchInput sends the TV its own input id', async () => {
     tv.commands.length = 0;

@@ -33,7 +33,7 @@ import type {
   EntityState,
   ServerMessage,
   StatePatch,
-  AppleTvSetupResult,
+  DeviceSetupResult,
 } from '@shared/protocol.ts';
 import type { KeyLightOp } from '@shared/config.ts';
 
@@ -133,7 +133,7 @@ export interface HubDeps {
    * Error whose message is for the panel. The request is passed as it came
    * off the wire: see server/src/apple-tv/setup.ts, which checks it.
    */
-  onAppleTvSetup?: (request: unknown) => Promise<AppleTvSetupResult>;
+  onDeviceSetup?: (request: unknown) => Promise<DeviceSetupResult>;
   /** Music services the household has, sent in `hello`. */
   getSources: () => MusicSource[];
   /**
@@ -466,21 +466,21 @@ export class Hub {
         break;
       }
 
-      case 'apple-tv-setup': {
-        if (!this.#deps.onAppleTvSetup) return;
+      case 'device-setup': {
+        if (!this.#deps.onDeviceSetup) return;
         try {
-          const result = await this.#deps.onAppleTvSetup(msg.request);
-          this.#send(panel, { t: 'apple-tv-setup', ref: msg.id, result });
+          const result = await this.#deps.onDeviceSetup(msg.request);
+          this.#send(panel, { t: 'device-setup', ref: msg.id, result });
         } catch (err) {
           this.#send(panel, {
             t: 'error',
             ref: msg.id,
-            code: 'apple_tv_setup_failed',
-            message: err instanceof Error ? err.message : 'Apple TV setup failed',
+            code: 'device_setup_failed',
+            message: err instanceof Error ? err.message : 'That did not work',
           });
         }
-        // An Apple TV added, renamed or removed reaches every panel, this
-        // one included, through the config broadcast the store fires.
+        // A device added, renamed or removed reaches every panel, this one
+        // included, through the config broadcast the store fires.
         break;
       }
 

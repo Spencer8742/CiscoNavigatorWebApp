@@ -78,9 +78,21 @@ WORKDIR /app
 # graceful shutdown path runs (panels then reconnect immediately on the new
 # container instead of waiting out a heartbeat timeout).
 # su-exec drops privileges in the entrypoint; wget backs the healthcheck.
+#
+# srptools is held below 2: pyatv names no upper limit for what it depends on,
+# so pip takes the newest, and srptools 2.0 made keyword-only an argument that
+# pyatv 0.18 passes by position. Every pairing then failed the moment its PIN
+# was typed — "SRPClientSession.__init__() takes 2 positional arguments but 3
+# were given" — while Apple TVs paired earlier went on working, which is what
+# made it look like one Apple TV's fault.
+#
+# The last line is that moment, run here: both of pyatv's pairing protocols
+# take a PIN. The next release that breaks it stops the build instead of
+# reaching somebody standing at a television with a PIN on it.
 RUN apk add --no-cache tini su-exec wget python3 py3-pip \
  && python3 -m venv /opt/pyatv \
- && /opt/pyatv/bin/pip install --no-cache-dir pyatv==0.18.0
+ && /opt/pyatv/bin/pip install --no-cache-dir pyatv==0.18.0 'srptools<2' \
+ && /opt/pyatv/bin/python -c "from pyatv.auth.hap_srp import SRPAuthHandler as Hap; from pyatv.protocols.airplay.srp import LegacySRPAuthHandler as Legacy, new_credentials; h = Hap(); h.initialize(); h.step1(1234); a = Legacy(new_credentials()); a.initialize(); a.step1('panel', '1234')"
 
 COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=build /app/server/dist ./dist

@@ -72,8 +72,13 @@ export interface ControlsDeps {
   /**
    * The Secure MDC PIN for one `controls.displays` display, from the
    * environment, or '' when the display does not use one.
+   *
+   * `own`: only a PIN set for this display by name (`MDC_PIN_<ID>`), never
+   * the one shared by every display. Asked for a display added in Settings,
+   * whose address a panel supplied: the shared PIN is for the addresses
+   * written in dashboard.yaml, and is not sent anywhere else.
    */
-  mdcPin?: (id: string) => string;
+  mdcPin?: (id: string, own?: boolean) => string;
   /**
    * The xAPI password for one `controls.roomos` device, from the environment.
    * Never in dashboard.yaml: that file is sent to every panel.
@@ -258,7 +263,13 @@ export class Controls {
     for (const [id, client] of this.#tvs) {
       if (!nextTvs.has(id)) void client.stop();
     }
+    // A set that has just been added says nothing by itself until it is
+    // paired, so the panels are told it is there: Settings offers to pair
+    // what it knows to be unpaired, not what it has never heard of.
+    const tvsChanged =
+      nextTvs.size !== this.#tvs.size || [...nextTvs].some(([id, c]) => this.#tvs.get(id) !== c);
     this.#tvs = nextTvs;
+    if (tvsChanged) this.#deps.onTvs(this.tvSnapshot());
 
     /*
      * RoomOS devices, held open permanently.
@@ -349,7 +360,7 @@ export class Controls {
         nextDisplays.set(d.id, client);
         continue;
       }
-      const pin = this.#deps.mdcPin?.(d.id) ?? '';
+      const pin = this.#deps.mdcPin?.(d.id, d.added === true) ?? '';
       const opts = {
         id: d.id,
         host: d.host,
@@ -405,8 +416,22 @@ export class Controls {
         input: confirmed ?? tv.assumedInput ?? null,
         confirmed: confirmed !== undefined,
         power: tv.on ?? null,
+        paired: tv.paired,
       };
     });
+  }
+
+  /**
+   * Put a television's pairing prompt on its screen, for Settings. Resolves
+   * with null once it is paired, or with why it is not. Every panel is told
+   * afterwards, so the one that asked stops offering to pair it.
+   */
+  async pairTv(id: string): Promise<string | null> {
+    const tv = this.#tvs.get(id);
+    if (!tv) return 'No such television';
+    const problem = await tv.pair();
+    this.#deps.onTvs(this.tvSnapshot());
+    return problem;
   }
 
   /** Every Samsung display's state, for `hello`. */
