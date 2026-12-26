@@ -1058,7 +1058,7 @@ async function main(): Promise<void> {
         res.end('unauthorized');
         return;
       }
-      await mediaArt.serve(res, query.get('k'));
+      await mediaArt.serve(res, query.get('k'), query.get('n'));
       return;
     }
 

@@ -1292,6 +1292,8 @@ media:
       ['plexRoom', 'z'.repeat(65)],
       ['plexRoom', ['office']],
       ['plexShowOnTv', 'false'],
+      ['plexAutoSkip', 'true'],
+      ['plexAutoSkip', 1],
       ['__proto__', 'polluted'],
       ['haToken', 'stolen'],
     ]) {
@@ -1331,6 +1333,7 @@ media:
         'photoScreensaverTime',
         'photoScreensaverWeather',
         'players',
+        'plexAutoSkip',
         'plexRoom',
         'plexShowOnTv',
         'rememberPage',
@@ -1346,6 +1349,7 @@ media:
     assert.equal(t.panel.prefs.lastControlPage, null, 'nor a macro page id that is not one');
     assert.equal(t.panel.prefs.plexRoom, null, 'nor an Apple TV id that is not one');
     assert.equal(t.panel.prefs.plexShowOnTv, true, 'and the string "false" did not turn it off');
+    assert.equal(t.panel.prefs.plexAutoSkip, false, 'nor did anything but a real true start skipping intros');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');
     await t.stop();
   });

@@ -3,13 +3,14 @@ import { effect } from '@preact/signals';
 import { setNativeWakePaused } from '~/assist/native.ts';
 import { App } from '~/app.tsx';
 import { initAuth } from '~/net/auth.ts';
-import { connect, probe } from '~/net/socket.ts';
+import { connect, plex, probe } from '~/net/socket.ts';
 import { refreshPush, startPush } from '~/net/push.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import { installKineticScroll, prefersNativeTouchScroll } from '~/lib/kinetic.ts';
 import { resyncClock, startClock } from '~/state/clock.ts';
 import { startIdleMonitor } from '~/state/idle.ts';
 import { startPlaceMemory } from '~/state/place.ts';
+import { startPlexAutoSkip } from '~/state/plex.ts';
 import { startTheme } from '~/state/theme.ts';
 import { startTimers } from '~/state/timers.ts';
 import { assistWakePaused, openAssistAndListen, prefs } from '~/state/ui.ts';
@@ -58,6 +59,11 @@ installKineticScroll({ touch: !nativeTouchScroll });
 // and the panel restores where it was in the same tick rather than after a
 // visible frame on Home.
 startPlaceMemory();
+// Quietly: a skip that did not land is an intro that plays, which needs no
+// toast on a panel nobody is looking at.
+startPlexAutoSkip((target, seconds) => {
+  plex({ kind: 'control', target, op: 'seek', value: seconds }).catch(() => undefined);
+});
 connect();
 // After connect(): registering the worker is the least urgent thing at boot.
 startPush();

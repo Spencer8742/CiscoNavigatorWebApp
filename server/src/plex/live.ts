@@ -13,10 +13,22 @@ import type {
 } from '@shared/protocol.ts';
 import type { Companion, Timeline } from '~/plex/companion.ts';
 import { videoOf } from '~/plex/companion.ts';
-import { deliveryOf, episodeLabel, itemOf, markersOf, streamsOf } from '~/plex/items.ts';
+import {
+  chaptersOf,
+  deliveryOf,
+  episodeLabel,
+  hasStream,
+  itemOf,
+  markersOf,
+  positionAt,
+  streamSource,
+  streamsOf,
+} from '~/plex/items.ts';
+import type { ArtOf } from '~/plex/items.ts';
 import type { Player, PlexPlayers } from '~/plex/players.ts';
 import { ID_RE, messageOf } from '~/plex/server.ts';
 import type { PlexMetadata, PlexServer } from '~/plex/server.ts';
+import { SleepTimers } from '~/plex/sleep.ts';
 
 const log = logger('plex');
 
@@ -49,9 +61,10 @@ const log = logger('plex');
  * ## How often
  *
  * Every few seconds while something is open or playing, and only while a
- * panel is connected to care. Positions are sent with the moment they were
- * read and the panel moves its own bar, so nothing is broadcast unless
- * something other than the clock changed.
+ * panel is connected to care — or a sleep timer is set, which has to see the
+ * end of the episode whether or not anybody is still looking. Positions are
+ * sent with the moment they were read and the panel moves its own bar, so
+ * nothing is broadcast unless something other than the clock changed.
  */
 
 const BUSY_MS = 3_000;
@@ -68,6 +81,10 @@ const DRIFT_S = 2;
 const SETTLE_MS = 1_200;
 /** How often other players are looked for when there is no sign of one. */
 const REDISCOVER_MS = 5 * 60_000;
+/** A seek to within this of where it already is, is not sent. */
+const SAME_PLACE_S = 1.5;
+/** What a title is asked for with, once, while it plays. */
+const DESCRIBE = { includeMarkers: '1', includeChapters: '1' };
 
 const ALL: PlexControl[] = ['play', 'pause', 'stop', 'seek', 'back', 'forward', 'next', 'previous', 'audio', 'subtitles'];
 /** What an Apple TV's own remote protocol can do when Plex is not answering. */
@@ -151,12 +168,18 @@ export class PlexLiveWatcher {
   #lastTick = 0;
   #listedAt = 0;
   #stopped = true;
+  readonly #sleeps: SleepTimers;
 
   constructor(server: PlexServer, players: PlexPlayers, companion: Companion, deps: LiveDeps) {
     this.#server = server;
     this.#players = players;
     this.#companion = companion;
     this.#deps = deps;
+    this.#sleeps = new SleepTimers({
+      playingAt: (target) => this.playingAt(target),
+      stop: (target) => this.control(target, 'stop'),
+      onChange: () => this.#resleep(),
+    });
   }
 
   get snapshot(): PlexLive {
@@ -173,6 +196,7 @@ export class PlexLiveWatcher {
     this.#stopped = true;
     clearTimeout(this.#timer);
     this.#timer = undefined;
+    this.#sleeps.stop();
   }
 
   /**
@@ -223,6 +247,59 @@ export class PlexLiveWatcher {
     return this.#rooms.get(target)?.name ?? 'That player';
   }
 
+  /**
+   * Which subtitles the player itself says are on: a stream id, `'0'` for
+   * none, or undefined when it does not say — which is not the same as none.
+   */
+  subtitlesOn(target: string): string | undefined {
+    const timeline = this.#rooms.get(target)?.timeline;
+    if (!timeline || (timeline.audioStreamID === null && timeline.subtitleStreamID === null)) return undefined;
+    return timeline.subtitleStreamID ?? '0';
+  }
+
+  /**
+   * The file being played has changed on the server — it has a subtitle it
+   * did not have. Read its description again, and the player with it, now.
+   */
+  async reread(target: string): Promise<PlexPlaying | null> {
+    const room = this.#rooms.get(target);
+    const id = this.playingAt(target)?.item.id;
+    const held = id ? this.#described.get(id) : undefined;
+    if (id && held) {
+      // In place, so that the next episode found for it is kept.
+      held.meta = await this.#server.metadata(id, DESCRIBE).catch(() => held.meta);
+    }
+    if (room) room.heldUntil = 0;
+    await this.#tick(true);
+    return this.playingAt(target);
+  }
+
+  /**
+   * Stop a player later: in `after` minutes, at the end of what it is
+   * playing, or — null — not at all.
+   */
+  sleep(target: string, after: number | 'end' | null): void {
+    const room = this.#rooms.get(target);
+    if (!room) throw new Error('That player is not available');
+    if (after === null) {
+      this.#sleeps.clear(target);
+      return;
+    }
+    const playing = this.playingAt(target);
+    if (!playing) throw new Error(`Nothing is playing on ${room.name}`);
+    if (!playing.can.includes('stop')) throw new Error(`${room.name} cannot be stopped from here`);
+    this.#sleeps.set(target, after, playing);
+  }
+
+  /** A timer was set, taken off or went off: say so, without waiting for the next look. */
+  #resleep(): void {
+    this.#live = {
+      ...this.#live,
+      players: this.#live.players.map((p) => ({ ...p, sleep: this.#sleeps.of(p.id) })),
+    };
+    this.#deps.onChange?.(this.#live);
+  }
+
   /* ── The loop ──────────────────────────────────────────────────────────── */
 
   #schedule(delayMs: number): void {
@@ -242,12 +319,12 @@ export class PlexLiveWatcher {
       await this.#running;
       if (!force) return;
     }
-    if (!force && this.#deps.watching && !this.#deps.watching()) {
+    if (!force && !this.#sleeps.armed && this.#deps.watching && !this.#deps.watching()) {
       // Nobody is looking. What was true when they last were is not kept to
       // be shown as true when they come back.
       if (this.#live.players.some((p) => p.ready || p.playing) || this.#live.sessions.length) {
         this.#live = {
-          players: this.#live.players.map((p) => ({ ...p, ready: false, playing: null })),
+          players: this.#live.players.map((p) => ({ ...p, ready: false, playing: null, sleep: null })),
           sessions: [],
         };
         for (const room of this.#rooms.values()) Object.assign(room, { player: null, timeline: null, answers: false, probedAt: 0 });
@@ -291,6 +368,7 @@ export class PlexLiveWatcher {
         appleTv: room.appleTv,
         ready: room.player !== null,
         playing,
+        sleep: this.#sleeps.of(room.id),
       });
     }
 
@@ -409,8 +487,11 @@ export class PlexLiveWatcher {
     const described = await this.#describe(key);
     if (!described) return null;
     const { meta } = described;
-    const item = itemOf(meta, (path, shape) => this.#server.artwork(path, shape));
+    const art: ArtOf = (path, shape) => this.#server.artwork(path, shape);
+    const item = itemOf(meta, art);
     if (!item) return null;
+    // A trailer or a song has neither chapters worth listing nor a strip.
+    const film = item.kind === 'movie' || item.kind === 'episode';
 
     const now = Date.now();
     const duration = (timeline?.duration ?? meta.duration ?? null);
@@ -422,8 +503,7 @@ export class PlexLiveWatcher {
     const chosen = timeline && (timeline.audioStreamID !== null || timeline.subtitleStreamID !== null)
       ? { audio: timeline.audioStreamID, subtitles: timeline.subtitleStreamID ?? '0' }
       : {};
-    const from = session?.Media?.[0]?.Part?.[0]?.Stream?.length ? session : meta;
-    const streams = streamsOf(from, chosen);
+    const streams = streamsOf(streamSource(session, meta), chosen);
 
     return {
       item,
@@ -435,6 +515,8 @@ export class PlexLiveWatcher {
       audio: streams.audio,
       subtitles: streams.subtitles,
       markers: markersOf(meta),
+      chapters: film ? chaptersOf(meta, art) : [],
+      previews: film ? this.#server.previews(meta) : null,
       next: described.next ?? null,
       delivery: session ? deliveryOf(session) : null,
     };
@@ -460,9 +542,9 @@ export class PlexLiveWatcher {
     } else {
       can = [];
     }
-    return can.filter((control) =>
-      control === 'audio' ? streams.audio.length > 1 : control === 'subtitles' ? streams.subtitles.length > 0 : true,
-    );
+    // Subtitles stay even for a file with none: a player that can be told
+    // which to show can be told to show one that is fetched for it.
+    return can.filter((control) => (control === 'audio' ? streams.audio.length > 1 : true));
   }
 
   /** Plex's own description of a title, asked for once while it plays. */
@@ -470,7 +552,7 @@ export class PlexLiveWatcher {
     const held = this.#described.get(key);
     if (held) return held;
     try {
-      const meta = await this.#server.metadata(key, { includeMarkers: '1' });
+      const meta = await this.#server.metadata(key, DESCRIBE);
       const described: Described = { meta, next: meta.type === 'episode' ? undefined : null };
       this.#described.set(key, described);
       if (meta.type === 'episode') {
@@ -539,9 +621,14 @@ export class PlexLiveWatcher {
   }
 
   #publish(next: PlexLive): void {
-    if (sameLive(this.#live, next, Date.now())) return;
-    this.#live = next;
-    this.#deps.onChange?.(next);
+    if (!sameLive(this.#live, next, Date.now())) {
+      this.#live = next;
+      this.#deps.onChange?.(next);
+    }
+    // Every reading, changed or not: a timer waiting for the end of an
+    // episode aims at wherever the end is now, and one whose room has gone
+    // quiet is counted down to being dropped.
+    this.#sleeps.seen();
   }
 
   /* ── Commands ──────────────────────────────────────────────────────────── */
@@ -599,9 +686,14 @@ export class PlexLiveWatcher {
       case 'stop':
         await send('stop', {}, 'stop');
         after = null;
+        // Nothing is left for a timer to stop.
+        this.#sleeps.clear(target);
         break;
       case 'seek': {
         if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) throw new Error('Not a position');
+        // Already there. Two panels skipping the same intro are one skip, not
+        // a second one that makes the picture stutter.
+        if (Math.abs(value - position) < SAME_PLACE_S) return;
         after = { ...playing, position: await seekTo(value), positionAt: now };
         break;
       }
@@ -627,8 +719,13 @@ export class PlexLiveWatcher {
       case 'subtitles': {
         const list = op === 'audio' ? playing.audio : playing.subtitles;
         const id = typeof value === 'string' ? value : typeof value === 'number' ? String(value) : '';
-        // Only ever a stream Plex itself listed for this file.
-        if (!list.some((stream) => stream.id === id)) throw new Error('That is not one of its tracks');
+        // Only ever a stream Plex itself listed for this file — in what the
+        // panel was last sent, or in the file's description as just re-read,
+        // which is where one fetched a moment ago is first seen.
+        const described = this.#described.get(playing.item.id)?.meta;
+        const listed = list.some((stream) => stream.id === id)
+          || (op === 'subtitles' && id !== '' && described !== undefined && hasStream(described, 3, id));
+        if (!listed) throw new Error('That is not one of its tracks');
         await send('setStreams', { [op === 'audio' ? 'audioStreamID' : 'subtitleStreamID']: id });
         const chosen = list.map((stream) => ({ ...stream, selected: stream.id === id }));
         after = op === 'audio' ? { ...playing, audio: chosen } : { ...playing, subtitles: chosen };
@@ -698,13 +795,6 @@ function sessionFor(room: Room, sessions: PlexMetadata[] | null): PlexMetadata |
   const machine = room.id.startsWith('plex:') ? room.id.slice(5) : null;
   if (machine) return sessions.find((s) => s.Player?.machineIdentifier === machine) ?? null;
   return room.host ? sessions.find((s) => s.Player?.address === room.host) ?? null : null;
-}
-
-/** Where something is now, from where it was when last read. */
-export function positionAt(playing: { state: string; position: number; positionAt: number; duration: number | null }, now: number): number {
-  const moved = playing.state === 'playing' ? Math.max(0, (now - playing.positionAt) / 1000) : 0;
-  const at = playing.position + moved;
-  return playing.duration !== null ? Math.min(playing.duration, at) : at;
 }
 
 /**

@@ -879,6 +879,10 @@ function plexSlow(req: PlexRequest): boolean {
     req.kind === 'play' ||
     req.kind === 'move' ||
     req.kind === 'check' ||
+    // A subtitle search goes out to a provider on the internet, and fetching
+    // one waits for the server to bring it back.
+    req.kind === 'subtitles' ||
+    req.kind === 'subtitle' ||
     (req.kind === 'control' && req.op === 'up_next')
   );
 }

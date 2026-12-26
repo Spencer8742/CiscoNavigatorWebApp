@@ -401,6 +401,27 @@ whatever Plex is playing in each room.
   Intro** and **Skip Credits** while Plex's markers are on screen, **Up
   Next** for an episode, and **audio** and **subtitle** pickers. The swipe
   pad stays beside it. The same remote opens from the Plex page.
+- **Scrub previews and chapters.** Dragging the scrub bar shows the frame
+  under your finger and the chapter it is in, and *Chapter* lists a film's
+  chapters to jump to. The frames are the server's own *video preview
+  thumbnails*: a library that does not generate them shows the chapter and
+  the time over the bar and no picture.
+- **Sleep timer.** *Sleep* stops a room in 15, 30, 45, 60 or 90 minutes, or
+  at the end of the episode that is on. Playback stops and keeps its place;
+  the Apple TV is not switched off. The timer belongs to the backend, so it
+  goes off with every panel asleep — but it is not kept across a backend
+  restart. Stopping by hand takes the timer off.
+- **Skip intros automatically.** Settings › Plex has a switch, per panel:
+  with it on, the panel presses Skip Intro for its own room a moment after
+  an intro starts, once per episode — wind back into the intro and it
+  plays. The panel does the pressing, so it happens while that panel is on.
+- **Find subtitles.** *Subtitles* › *Find subtitles…* asks your server what
+  it can fetch for what is playing, in the panel's language, and a tap
+  fetches one: the server downloads it, keeps it with the file and chooses
+  it, and the player is told to show it. A player that will not switch to
+  a track it did not load is started again at the same place. It uses the
+  subtitle search your server already has (Settings › Agents on the server);
+  with none set up, the list comes back empty.
 - **Every room at a glance.** While anything is playing, a strip along the
   foot of the Plex page lists each room with what it has on and a pause and
   a stop key for it. It stays there while you browse.

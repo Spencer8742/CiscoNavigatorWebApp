@@ -20,7 +20,10 @@ import { build } from 'esbuild';
 
 const bundle = await build({
   stdin: {
-    contents: `export { plexHome, plexLive, plexMarkerOf, plexPositionOf, plexTargetName } from './state/plex.ts';
+    contents: `export {
+        plexChapterAt, plexHome, plexIntroDue, plexLive, plexMarkerOf, plexPositionOf, plexPreviewAt,
+        plexSleepLabel, plexTargetName, startPlexAutoSkip,
+      } from './state/plex.ts';
       export { appleTvs, iinaPlayers, selectedAppleTv } from './state/controls.ts';
       export { prefs } from './state/ui.ts';`,
     resolveDir: new URL('../src', import.meta.url).pathname,
@@ -111,6 +114,8 @@ const playing = (over = {}) => ({
   markers: [{ kind: 'intro', from: 90, to: 150 }, { kind: 'credits', from: 1100, to: 1200 }],
   next: null,
   delivery: null,
+  chapters: [],
+  previews: null,
   ...over,
 });
 
@@ -142,4 +147,127 @@ test('a room is named from what Plex says, and from the config before Plex has s
   assert.equal(mod.plexTargetName('plex:abc'), 'Bedroom TV');
   assert.equal(mod.plexTargetName('plex:nope'), null);
   assert.equal(mod.plexTargetName(null), null);
+});
+
+/* ── Chapters, the preview strip, and the sleep timer's label ───────────── */
+
+const CHAPTERS = [
+  { title: 'Cold Open', from: 0, to: 60, art: null },
+  { title: 'Titles', from: 60, to: 150, art: null },
+  { title: 'Act One', from: 150, to: 1200, art: null },
+];
+
+test('a moment belongs to the chapter that has started most recently', () => {
+  const film = playing({ chapters: CHAPTERS });
+  assert.equal(mod.plexChapterAt(film, 0).title, 'Cold Open');
+  assert.equal(mod.plexChapterAt(film, 59.9).title, 'Cold Open');
+  assert.equal(mod.plexChapterAt(film, 60).title, 'Titles');
+  assert.equal(mod.plexChapterAt(film, 5000).title, 'Act One');
+  assert.equal(mod.plexChapterAt(playing(), 100), null, 'a film without chapters has none to be in');
+  // A first chapter that starts late leaves the seconds before it unnamed.
+  assert.equal(mod.plexChapterAt(playing({ chapters: CHAPTERS.slice(1) }), 10), null);
+});
+
+test('a preview frame is asked for by a round moment, so that a finger going back finds it again', () => {
+  const film = playing({ previews: '/img/art?k=0123456789abcdef' });
+  assert.equal(mod.plexPreviewAt(film, 0), '/img/art?k=0123456789abcdef&n=0');
+  assert.equal(mod.plexPreviewAt(film, 123.4), '/img/art?k=0123456789abcdef&n=120000');
+  assert.equal(mod.plexPreviewAt(film, 126), '/img/art?k=0123456789abcdef&n=130000');
+  assert.equal(mod.plexPreviewAt(film, -3), '/img/art?k=0123456789abcdef&n=0');
+  assert.equal(mod.plexPreviewAt(playing(), 120), null, 'and not at all where the server made none');
+});
+
+test('a sleep timer says how long is left, or what it is waiting for', () => {
+  const now = 1_000_000;
+  const at = (minutes) => ({ kind: 'time', at: now + minutes * 60_000 });
+  assert.equal(mod.plexSleepLabel({ kind: 'end' }, now), 'End of episode');
+  assert.equal(mod.plexSleepLabel(at(30), now), '30 min');
+  // Rounded up: "29 min" the instant thirty was pressed reads as a mistake.
+  assert.equal(mod.plexSleepLabel(at(29.2), now), '30 min');
+  assert.equal(mod.plexSleepLabel(at(90), now), '1 h 30 min');
+  assert.equal(mod.plexSleepLabel(at(120), now), '2 h');
+  assert.equal(mod.plexSleepLabel(at(0.5), now), 'Under a minute');
+  assert.equal(mod.plexSleepLabel(at(-1), now), 'Under a minute');
+});
+
+/* ── Skipping intros without being asked ────────────────────────────────── */
+
+test('an intro is due a moment after it starts, at once inside one, and never when it is nearly over', () => {
+  const at = 1_000_000;
+  // Ten seconds before a 90–150 intro: due a second into it.
+  assert.deepEqual(mod.plexIntroDue(playing({ position: 80 }), at), { marker: { kind: 'intro', from: 90, to: 150 }, inMs: 11_000 });
+  // Resumed in the middle of it: now.
+  assert.equal(mod.plexIntroDue(playing({ position: 120 }), at).inMs, 0);
+  // Three seconds from its end: let it finish.
+  assert.equal(mod.plexIntroDue(playing({ position: 147 }), at), null);
+  assert.equal(mod.plexIntroDue(playing({ position: 400 }), at), null);
+  // Credits are not an intro.
+  assert.equal(mod.plexIntroDue(playing({ position: 1000, markers: [{ kind: 'credits', from: 1100, to: 1200 }] }), at), null);
+  assert.equal(mod.plexIntroDue(playing({ position: 120, state: 'paused' }), at), null);
+  assert.equal(mod.plexIntroDue(playing({ position: 120, can: ['play', 'pause'] }), at), null, 'a player that cannot be sent somewhere is left alone');
+});
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const room = (id, name, now) => ({ id, name, product: 'Plex for Apple TV', appleTv: id.slice(4), ready: true, playing: now, sleep: null });
+
+test('with the switch on, this panel skips the intro in its own room — once', async () => {
+  reset({ panel: 'office' });
+  mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: true };
+  const sent = [];
+  const stop = mod.startPlexAutoSkip((target, seconds) => sent.push([target, seconds]));
+  try {
+    const on = (over) => {
+      mod.plexLive.value = {
+        players: [
+          room('atv:living-room', 'Living Room', playing({ item: { id: '7', title: 'Elsewhere' }, position: 120, positionAt: Date.now() })),
+          room('atv:office', 'Office', playing({ positionAt: Date.now(), ...over })),
+        ],
+        sessions: [],
+      };
+    };
+    on({ position: 120 });
+    await pause(30);
+    assert.deepEqual(sent, [['atv:office', 150]], 'the office, not the living room');
+
+    // The reading that follows the skip, and then somebody winding back to watch it.
+    on({ position: 151 });
+    on({ position: 100 });
+    await pause(30);
+    assert.equal(sent.length, 1, 'an intro somebody went back for is theirs to watch');
+
+    // The next episode is a new intro.
+    on({ item: { id: '2', title: 'Second' }, position: 95 });
+    await pause(30);
+    assert.deepEqual(sent[1], ['atv:office', 150]);
+  } finally {
+    stop();
+    mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: false };
+    mod.plexLive.value = { players: [], sessions: [] };
+  }
+});
+
+test('with the switch off, or while paused, nothing is skipped', async () => {
+  reset({ panel: 'office' });
+  const sent = [];
+  const stop = mod.startPlexAutoSkip((target, seconds) => sent.push([target, seconds]));
+  try {
+    mod.plexLive.value = { players: [room('atv:office', 'Office', playing({ position: 120, positionAt: Date.now() }))], sessions: [] };
+    await pause(30);
+    assert.deepEqual(sent, [], 'the switch is off');
+
+    mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: true };
+    mod.plexLive.value = { players: [room('atv:office', 'Office', playing({ position: 120, positionAt: Date.now(), state: 'paused' }))], sessions: [] };
+    await pause(30);
+    assert.deepEqual(sent, [], 'paused in an intro is not the moment to jump');
+
+    // Turned off again before a skip that was waiting for its moment.
+    mod.plexLive.value = { players: [room('atv:office', 'Office', playing({ position: 89.95, positionAt: Date.now() }))], sessions: [] };
+    mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: false };
+    await pause(1200);
+    assert.deepEqual(sent, []);
+  } finally {
+    stop();
+    mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: false };
+    mod.plexLive.value = { players: [], sessions: [] };
+  }
 });

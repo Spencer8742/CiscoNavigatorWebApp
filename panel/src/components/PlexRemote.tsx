@@ -1,24 +1,31 @@
-import { useEffect, useState } from 'preact/hooks';
-import { Artwork } from '~/components/Artwork.tsx';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { Artwork, artUrl } from '~/components/Artwork.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
 import { plex, plexControl } from '~/net/socket.ts';
+import { formatDuration } from '~/lib/format.ts';
 import { iinaPlayers } from '~/state/controls.ts';
 import {
+  plexChapterAt,
   plexHome,
   plexLive,
   plexMarkerOf,
   plexPlayersById,
   plexPositionOf,
+  plexPreviewAt,
+  plexSleepLabel,
   plexStateLabel,
 } from '~/state/plex.ts';
 import { markActivity, showToast } from '~/state/ui.ts';
 import {
+  PLEX_SLEEP_MINUTES,
   PLEX_STEP_BACK,
   PLEX_STEP_FORWARD,
+  type PlexChapter,
   type PlexControlOp,
+  type PlexFoundSubtitle,
   type PlexPlayerState,
   type PlexPlaying,
   type PlexSession,
@@ -49,7 +56,8 @@ interface Destination {
 /** How many other Apple TVs get a "Move to" key of their own before the rest go behind one. */
 const DIRECT_MOVES = 2;
 
-type Picker = 'audio' | 'subtitles' | 'move';
+/** `find` is the second page of `subtitles`: what the server could fetch for a file that lacks one. */
+type Picker = 'audio' | 'subtitles' | 'find' | 'chapters' | 'sleep' | 'move';
 
 export function PlexNow({ player, playing, inline = false }: {
   player: PlexPlayerState;
@@ -93,9 +101,72 @@ export function PlexNow({ player, playing, inline = false }: {
   const running = playing.state === 'playing';
   const togglable = can('play') || can('pause');
 
+  // A choice opened in place opens under two rows of keys, which in a sheet
+  // on a short screen is under the fold: bring it up to where it can be seen.
+  const opened = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (picker && inline) opened.current?.scrollIntoView({ block: 'nearest' });
+  }, [picker, inline]);
+
+  // A timer counting down is a label that changes by the minute.
+  useSlowTick(player.sleep?.kind === 'time');
+  const episode = playing.item.kind === 'episode';
+  const setSleep = (after: number | 'end' | null): void => {
+    markActivity();
+    setPicker(null);
+    plex({ kind: 'sleep', target: player.id, after })
+      .then(() => showToast(
+        after === null ? 'Sleep timer off'
+          : after === 'end' ? `${player.name} stops at the end of this episode`
+          : `${player.name} stops in ${after} minutes`,
+      ))
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not set the timer', 'error'));
+  };
+
+  const chapters = can('seek') ? playing.chapters : [];
+  // Only where the bar can be dragged: what is under a finger that cannot
+  // move the film is not worth a picture.
+  const peek =
+    can('seek') && (playing.previews || chapters.length)
+      ? (seconds: number) => {
+          const frame = plexPreviewAt(playing, seconds);
+          return { src: frame ? artUrl(frame) : null, label: plexChapterAt(playing, seconds)?.title ?? null };
+        }
+      : undefined;
+
   const streams = picker === 'audio' ? playing.audio : playing.subtitles;
   const choice =
-    picker === 'move' ? (
+    picker === 'find' ? (
+      <FindSubtitles player={player} onDone={() => setPicker(null)} />
+    ) : picker === 'chapters' ? (
+      <ChapterList
+        playing={playing}
+        onPick={(chapter) => {
+          send('seek', chapter.from);
+          setPicker(null);
+        }}
+      />
+    ) : picker === 'sleep' ? (
+      <>
+        <OptionRow
+          ariaLabel="Sleep timer"
+          options={[
+            { value: 'off', label: 'Off' },
+            ...(episode && playing.duration !== null ? [{ value: 'end', label: 'End of episode' }] : []),
+            ...PLEX_SLEEP_MINUTES.map((minutes) => ({ value: String(minutes), label: `${minutes} min` })),
+          ]}
+          value={player.sleep === null ? 'off' : player.sleep.kind === 'end' ? 'end' : undefined}
+          onSelect={(value) => setSleep(value === 'off' ? null : value === 'end' ? 'end' : Number(value))}
+        />
+        <p class="sheet-hint">
+          {player.sleep?.kind === 'time'
+            ? `${player.name} stops in ${plexSleepLabel(player.sleep).toLowerCase()}. `
+            : ''}
+          Playback stops and keeps its place. The timer is the backend's, so it goes off whether or
+          not this panel is still on.
+        </p>
+      </>
+    ) : picker === 'move' ? (
       <>
         {places.map((place) => (
           <Pressable key={place.id} class="play-option" onPress={() => move(place)} ariaLabel={`Move to ${place.name}`}>
@@ -106,15 +177,35 @@ export function PlexNow({ player, playing, inline = false }: {
         <p class="sheet-hint">It starts there where it has got to here, and then stops here.</p>
       </>
     ) : picker ? (
-      <OptionRow
-        ariaLabel={PICKER_TITLE[picker]}
-        options={streams.map((stream) => ({ value: stream.id, label: stream.label }))}
-        value={streams.find((stream) => stream.selected)?.id}
-        onSelect={(value) => {
-          send(picker, value);
-          setPicker(null);
-        }}
-      />
+      <>
+        {streams.length ? (
+          <OptionRow
+            ariaLabel={PICKER_TITLE[picker]}
+            options={streams.map((stream) => ({ value: stream.id, label: stream.label }))}
+            value={streams.find((stream) => stream.selected)?.id}
+            onSelect={(value) => {
+              send(picker, value);
+              setPicker(null);
+            }}
+          />
+        ) : null}
+        {picker === 'subtitles' ? (
+          <Pressable
+            class="play-option plex-find"
+            onPress={() => {
+              markActivity();
+              setPicker('find');
+            }}
+            ariaLabel="Find subtitles"
+          >
+            <Icon name="search" size="1.3rem" />
+            <span class="plex-target">
+              <span class="truncate">{streams.length ? 'Find more subtitles…' : 'Find subtitles…'}</span>
+              <small>{streams.length ? 'Ones this file does not have' : 'This file has none of its own'}</small>
+            </span>
+          </Pressable>
+        ) : null}
+      </>
     ) : null;
 
   return (
@@ -142,6 +233,7 @@ export function PlexNow({ player, playing, inline = false }: {
           duration={playing.duration}
           running={running}
           onSeek={can('seek') ? (seconds) => send('seek', seconds) : undefined}
+          peek={peek}
         />
 
         <SkipRow playing={playing} onSkip={() => send('skip')} onNext={() => send('up_next')} />
@@ -167,8 +259,12 @@ export function PlexNow({ player, playing, inline = false }: {
         </div>
 
         <div class="iina-pickers">
-          {can('subtitles') && playing.subtitles.length > 1 ? (
-            <Pressable class="iina-pick" onPress={() => toggle('subtitles')} ariaLabel="Subtitles">
+          {can('subtitles') ? (
+            <Pressable
+              class={picker === 'subtitles' || picker === 'find' ? 'iina-pick is-open' : 'iina-pick'}
+              onPress={() => toggle('subtitles')}
+              ariaLabel="Subtitles"
+            >
               <span class="iina-pick-label">Subtitles</span>
               <span class="truncate">{chosen(playing.subtitles) ?? 'None'}</span>
             </Pressable>
@@ -177,6 +273,26 @@ export function PlexNow({ player, playing, inline = false }: {
             <Pressable class="iina-pick" onPress={() => toggle('audio')} ariaLabel="Audio track">
               <span class="iina-pick-label">Audio</span>
               <span class="truncate">{chosen(playing.audio) ?? 'Default'}</span>
+            </Pressable>
+          ) : null}
+          {chapters.length ? (
+            <Pressable
+              class={picker === 'chapters' ? 'iina-pick is-open' : 'iina-pick'}
+              onPress={() => toggle('chapters')}
+              ariaLabel="Chapters"
+            >
+              <span class="iina-pick-label">Chapter</span>
+              <span class="truncate">{plexChapterAt(playing, plexPositionOf(playing))?.title ?? 'Choose…'}</span>
+            </Pressable>
+          ) : null}
+          {can('stop') ? (
+            <Pressable
+              class={picker === 'sleep' ? 'iina-pick is-open' : player.sleep ? 'iina-pick is-set' : 'iina-pick'}
+              onPress={() => toggle('sleep')}
+              ariaLabel="Sleep timer"
+            >
+              <span class="iina-pick-label">Sleep</span>
+              <span class="truncate">{player.sleep ? plexSleepLabel(player.sleep) : 'Off'}</span>
             </Pressable>
           ) : null}
           {direct.map((place) => (
@@ -212,7 +328,7 @@ export function PlexNow({ player, playing, inline = false }: {
       </div>
 
       {picker && inline ? (
-        <div class="plex-now-choice">
+        <div class="plex-now-choice" ref={opened}>
           <div class="sheet-section-label">{PICKER_TITLE[picker]}</div>
           {choice}
         </div>
@@ -268,7 +384,160 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
   );
 }
 
-const PICKER_TITLE: Record<Picker, string> = { audio: 'Audio', subtitles: 'Subtitles', move: 'Move to' };
+const PICKER_TITLE: Record<Picker, string> = {
+  audio: 'Audio',
+  subtitles: 'Subtitles',
+  find: 'Find subtitles',
+  chapters: 'Chapters',
+  sleep: 'Sleep timer',
+  move: 'Move to',
+};
+
+/**
+ * A film's chapters, to jump to.
+ *
+ * The one that is playing is marked and brought into view when the list
+ * opens: forty chapters starting from the first is a list to scroll through
+ * before it is any use, and "the next one" is what is usually wanted.
+ */
+function ChapterList({ playing, onPick }: { playing: PlexPlaying; onPick: (chapter: PlexChapter) => void }) {
+  const current = plexChapterAt(playing, plexPositionOf(playing));
+  const here = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    here.current?.scrollIntoView({ block: 'center' });
+  }, []);
+
+  return (
+    <div class="plex-chapters" role="group" aria-label="Chapters">
+      {playing.chapters.map((chapter) => {
+        const now = chapter === current;
+        return (
+          <div key={chapter.from} ref={now ? here : undefined}>
+            <Pressable
+              class={now ? 'plex-chapter is-current' : 'plex-chapter'}
+              onPress={() => onPick(chapter)}
+              ariaLabel={`${chapter.title}, at ${formatDuration(Math.round(chapter.from))}`}
+            >
+              <Artwork src={chapter.art} icon="tv" class="plex-chapter-still" />
+              <span class="plex-target">
+                <span class="truncate">{chapter.title}</span>
+                <small class="tnum">
+                  {formatDuration(Math.round(chapter.from))}
+                  {now ? ' · Playing' : ''}
+                </small>
+              </span>
+            </Pressable>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** The language a search for subtitles is made in: this panel's own. */
+function panelLanguage(): string {
+  const primary = (typeof navigator !== 'undefined' ? navigator.language : '').split('-')[0]?.toLowerCase() ?? '';
+  return /^[a-z]{2,3}$/.test(primary) ? primary : 'en';
+}
+
+type Search =
+  | { phase: 'searching' }
+  | { phase: 'found'; found: PlexFoundSubtitle[] }
+  | { phase: 'failed'; message: string };
+
+/**
+ * Subtitles the server can fetch for what is playing, and a tap to fetch one.
+ *
+ * Both halves are slow in the way the rest of the remote is not — the search
+ * goes out to a subtitle provider, and a fetch waits for the file to arrive
+ * and for the player to take it — so both say that they are working, and
+ * neither can be pressed twice.
+ */
+function FindSubtitles({ player, onDone }: { player: PlexPlayerState; onDone: () => void }) {
+  const [search, setSearch] = useState<Search>({ phase: 'searching' });
+  const [attempt, setAttempt] = useState(0);
+  const [fetching, setFetching] = useState<string | null>(null);
+  const item = player.playing?.item.id ?? null;
+
+  useEffect(() => {
+    let live = true;
+    setSearch({ phase: 'searching' });
+    plex({ kind: 'subtitles', target: player.id, language: panelLanguage() })
+      .then((result) => {
+        if (live && result.kind === 'subtitles') setSearch({ phase: 'found', found: result.found });
+      })
+      .catch((err: unknown) => {
+        if (live) setSearch({ phase: 'failed', message: err instanceof Error ? err.message : 'Plex did not answer' });
+      });
+    return () => {
+      live = false;
+    };
+  }, [player.id, item, attempt]);
+
+  const fetch = (found: PlexFoundSubtitle): void => {
+    if (fetching) return;
+    markActivity();
+    setFetching(found.key);
+    plex({ kind: 'subtitle', target: player.id, key: found.key })
+      .then((result) => {
+        if (result.kind === 'subtitle') {
+          showToast(result.restarted ? 'Subtitles on — it started again to show them' : `Subtitles on: ${result.label}`);
+        }
+        onDone();
+      })
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not fetch that subtitle', 'error'))
+      .finally(() => setFetching(null));
+  };
+
+  if (search.phase === 'searching') {
+    return (
+      <p class="plex-finding" role="status">
+        <span class="spinner plex-spinner" />
+        Asking Plex what it can find…
+      </p>
+    );
+  }
+  if (search.phase === 'failed') {
+    return (
+      <>
+        <p class="apple-tv-error">{search.message}</p>
+        <Pressable class="play-option" onPress={() => setAttempt((n) => n + 1)} ariaLabel="Search again">
+          <Icon name="refresh" size="1.3rem" />
+          <span>Search again</span>
+        </Pressable>
+      </>
+    );
+  }
+  if (search.found.length === 0) {
+    return <p class="sheet-hint">Plex found no subtitles for this. Its subtitle search is set up under Settings › Agents on the server.</p>;
+  }
+  return (
+    <>
+      <div class="plex-chapters is-names" role="group" aria-label="Subtitles found">
+        {search.found.map((found) => {
+          const notes = [found.language, found.provider, found.hearingImpaired ? 'SDH' : null, found.forced ? 'Forced' : null];
+          return (
+            <Pressable
+              key={found.key}
+              class="play-option plex-found"
+              onPress={() => fetch(found)}
+              disabled={fetching !== null}
+              ariaLabel={`Fetch ${found.title}`}
+            >
+              {fetching === found.key ? <span class="spinner plex-spinner" /> : <Icon name="plus" size="1.3rem" />}
+              <span class="plex-target">
+                <span class="truncate">{found.title}</span>
+                <small>{fetching === found.key ? 'Fetching…' : notes.filter(Boolean).join(' · ')}</small>
+              </span>
+            </Pressable>
+          );
+        })}
+      </div>
+      <p class="sheet-hint">Plex fetches the one you pick, keeps it with this file, and it is switched on here.</p>
+    </>
+  );
+}
 
 function Key({ icon, label, onPress, primary = false }: {
   icon: string;
@@ -386,7 +655,10 @@ function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boo
       <Pressable as="div" class="plex-room-main" onPress={onOpen} ariaLabel={`${player.name}: ${playing.item.title}. Open remote`}>
         <Artwork src={playing.item.art} icon="tv" />
         <span class="plex-room-text">
-          <span class="plex-room-name truncate">{player.name}{here ? ' · this room' : ''}</span>
+          <span class="plex-room-name truncate">
+            {player.name}{here ? ' · this room' : ''}
+            {player.sleep ? ` · sleep ${plexSleepLabel(player.sleep).toLowerCase()}` : ''}
+          </span>
           <span class="plex-room-what truncate">
             {playing.item.title}
             {playing.item.subtitle ? ` · ${playing.item.subtitle}` : ''}

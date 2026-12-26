@@ -1,10 +1,13 @@
-import { computed, signal } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import {
   EMPTY_PLEX_LIVE,
+  PLEX_PREVIEW_STEP,
+  type PlexChapter,
   type PlexLive,
   type PlexMarker,
   type PlexPlayerState,
   type PlexPlaying,
+  type PlexSleep,
 } from '@shared/protocol.ts';
 import { getPanelId } from '~/net/auth.ts';
 import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
@@ -82,4 +85,98 @@ export function plexMarkerOf(playing: PlexPlaying, now = Date.now()): PlexMarker
 /** "Playing" / "Paused" / "Buffering", for a status line. */
 export function plexStateLabel(state: PlexPlaying['state']): string {
   return state === 'playing' ? 'Playing' : state === 'paused' ? 'Paused' : 'Buffering';
+}
+
+/** The chapter a moment falls in, or null for a film without any. */
+export function plexChapterAt(playing: PlexPlaying, seconds: number): PlexChapter | null {
+  for (let i = playing.chapters.length - 1; i >= 0; i--) {
+    const chapter = playing.chapters[i];
+    if (chapter && seconds >= chapter.from) return chapter;
+  }
+  return null;
+}
+
+/**
+ * Where the frame of the film nearest a moment is fetched from, or null when
+ * the server has made none.
+ *
+ * Rounded to `PLEX_PREVIEW_STEP`: a finger crossing a two-hour film passes
+ * seven thousand different seconds and a few hundred different pictures, and
+ * asking by the round number is what lets the ones already fetched be reused
+ * on the way back.
+ */
+export function plexPreviewAt(playing: PlexPlaying, seconds: number): string | null {
+  if (!playing.previews) return null;
+  const at = Math.max(0, Math.round(seconds / PLEX_PREVIEW_STEP) * PLEX_PREVIEW_STEP);
+  return `${playing.previews}&n=${at * 1000}`;
+}
+
+/** What a sleep timer is waiting for, in a few words: "28 min", "1 h 5 min", "End of episode". */
+export function plexSleepLabel(sleep: PlexSleep, now = Date.now()): string {
+  if (sleep.kind === 'end') return 'End of episode';
+  const minutes = Math.ceil((sleep.at - now) / 60_000);
+  if (minutes <= 1) return 'Under a minute';
+  if (minutes < 60) return `${minutes} min`;
+  const rest = minutes % 60;
+  return rest ? `${Math.floor(minutes / 60)} h ${rest} min` : `${minutes / 60} h`;
+}
+
+/* ── Skipping intros without being asked ────────────────────────────────── */
+
+/** How far into an intro the skip is pressed: far enough that the player is certainly inside it. */
+const AUTO_SKIP_AFTER_S = 1;
+/** An intro with less than this left is not worth a jump. */
+const AUTO_SKIP_MIN_LEFT_S = 4;
+
+/**
+ * The intro to skip for what is playing, and how long until it should be:
+ * the next one that has not finished, pressed a moment after it starts — or
+ * now, for something resumed in the middle of one. Null while paused, for a
+ * player that cannot be told where to go, and when no intro is left.
+ */
+export function plexIntroDue(playing: PlexPlaying, now = Date.now()): { marker: PlexMarker; inMs: number } | null {
+  if (playing.state !== 'playing' || !playing.can.includes('seek')) return null;
+  const position = plexPositionOf(playing, now);
+  const marker = playing.markers.find((m) => m.kind === 'intro' && position < m.to - AUTO_SKIP_MIN_LEFT_S);
+  if (!marker) return null;
+  return { marker, inMs: Math.max(0, (marker.from + AUTO_SKIP_AFTER_S - position) * 1000) };
+}
+
+/**
+ * Press Skip Intro for this panel's room, when the preference says to.
+ *
+ * It is this panel doing the pressing, so it happens while this panel is on
+ * and connected — which a panel on a wall is. Each intro is skipped once:
+ * winding back into one afterwards is somebody wanting to watch it.
+ *
+ * `seek` is handed in rather than imported, because the socket module
+ * already imports this one. Returns a function that stops it.
+ */
+export function startPlexAutoSkip(seek: (target: string, seconds: number) => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let done: string | null = null;
+  const stop = effect(() => {
+    clearTimeout(timer);
+    timer = undefined;
+    if (!prefs.value.plexAutoSkip) return;
+    const home = plexHome.value;
+    const playing = home ? (plexPlayersById.value.get(home)?.playing ?? null) : null;
+    if (!home || !playing) {
+      // Nothing on: the same episode started again later is a new watching of it.
+      done = null;
+      return;
+    }
+    const due = plexIntroDue(playing);
+    if (!due) return;
+    const key = `${home}|${playing.item.id}|${due.marker.from}`;
+    if (key === done) return;
+    timer = setTimeout(() => {
+      done = key;
+      seek(home, due.marker.to);
+    }, due.inMs);
+  });
+  return () => {
+    clearTimeout(timer);
+    stop();
+  };
 }

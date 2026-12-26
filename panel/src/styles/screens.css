@@ -4069,7 +4069,17 @@ html[data-theme='light'] .joinprompt {
 /* The next episode takes what Skip Intro leaves, on the same line, rather
    than dropping under it the moment the column narrows. */
 .plex-now .iina-next { flex: 1 1 11rem; }
-.plex-now .iina-pick { max-width: 12rem; }
+/*
+ * Six keys where there were three: in columns of one width, so that they
+ * fill a row evenly and a second row lines up under the first instead of
+ * wrapping wherever each label happened to end. `auto-fill`, not `auto-fit`:
+ * two keys stay two keys wide rather than stretching across the card.
+ */
+.plex-now .iina-pickers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
+}
+.plex-now .iina-pick { max-width: none; }
 
 .plex-move-name {
   display: flex;
@@ -4079,6 +4089,69 @@ html[data-theme='light'] .joinprompt {
   max-width: 100%;
 }
 .plex-move .plex-spinner { flex: 0 0 auto; width: 1rem; height: 1rem; }
+
+/* A key whose setting is doing something: a sleep timer that is counting. */
+.iina-pick.is-set { border-color: var(--accent-dim); }
+.iina-pick.is-set > .truncate { color: var(--accent); }
+
+/*
+ * A film's chapters, and the subtitles found for it: rows to pick from.
+ *
+ * Two columns where there is room for them — forty chapters in one is a long
+ * way to the one that is playing — and never taller than most of the screen,
+ * so the list scrolls inside its own box and the keys above it stay put.
+ */
+.plex-chapters {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  gap: var(--s-2);
+  max-height: min(24rem, 52vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-bottom: var(--s-3);
+}
+.plex-chapters .play-option { margin-bottom: 0; }
+/* Found subtitles are told apart by a release name, which wants the whole width. */
+.plex-chapters.is-names { grid-template-columns: minmax(0, 1fr); }
+
+.plex-chapter {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  min-height: var(--touch);
+  padding: var(--s-2);
+  padding-right: var(--s-4);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--text);
+  font-weight: 560;
+  text-align: left;
+}
+.plex-chapter.is-current { border-color: var(--accent-dim); background: var(--accent-soft); }
+.plex-chapter.is-current small { color: var(--accent); }
+.plex-chapter-still.browse-cover {
+  flex: 0 0 auto;
+  width: 5.6rem;
+  height: 3.15rem;
+  border-radius: var(--r-sm);
+}
+
+.plex-find { margin-top: var(--s-3); margin-bottom: 0; }
+.plex-found > svg { flex: 0 0 auto; }
+.plex-found:disabled,
+.plex-found[data-disabled] { opacity: 0.55; }
+.plex-finding {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--touch);
+  margin: 0;
+  color: var(--text-dim);
+}
+.plex-finding .plex-spinner { flex: 0 0 auto; width: 1.3rem; height: 1.3rem; }
+.plex-now-choice .sheet-hint { margin-top: var(--s-3); }
 
 /* A choice opened in place, inside the sheet. */
 .plex-now-choice {
