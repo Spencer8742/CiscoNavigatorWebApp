@@ -36,6 +36,7 @@ import {
 } from '~/state/ui.ts';
 import { isCastDashboard, isCastMode, startCastReceiver } from '~/lib/cast.ts';
 import { deviceInfo } from '~/lib/device.ts';
+import { isSetup } from '~/net/auth.ts';
 
 /**
  * The shell.
@@ -159,7 +160,7 @@ export function App() {
           only one can ever be open. */}
       {/* Only while something is actually hidden: a panel with its nav and
           Settings on screen has no dead corner. */}
-      {!showScreensaver && (navHidden.value || !prefs.value.showSettings) ? <RevealCorner /> : null}
+      {!showScreensaver && !isSetup() && (navHidden.value || !prefs.value.showSettings) ? <RevealCorner /> : null}
 
       <EntitySheet />
       {/* Same reasoning as the entity sheet, and the same reason it is HERE:
@@ -169,7 +170,9 @@ export function App() {
       <SourcesSheet />
       <DeviceSourceSheet />
       <DeviceAlertsSheet />
-      {VOICE_ENABLED && !CAST && !NATIVE_WAKE ? <AssistWakeListener /> : null}
+      {/* Not while setting a panel up from here: "always listening" is the
+          panel's setting, and must not open this computer's microphone. */}
+      {VOICE_ENABLED && !CAST && !NATIVE_WAKE && !isSetup() ? <AssistWakeListener /> : null}
       {VOICE_ENABLED ? <AssistSheet /> : null}
       <TimerSheet />
       <TimerAlerts />

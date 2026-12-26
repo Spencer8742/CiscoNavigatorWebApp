@@ -84,6 +84,14 @@ export class PrefsStore {
   }
 
   /**
+   * Every panel that has a setting of its own, by id. The shared block is
+   * not a panel and is not listed.
+   */
+  panelIds(): string[] {
+    return [...this.#scopes.keys()].filter((id) => id !== SHARED).sort();
+  }
+
+  /**
    * Notify that something changed, somewhere.
    *
    * Deliberately carries no payload. Which panels are affected depends on

@@ -277,6 +277,110 @@
   color: var(--text);
 }
 
+/* Settings › Panels: one row a panel. The dot is whether it is connected,
+   which is also said in words beside it. */
+.panel-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.panel-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--touch);
+  padding: var(--s-2) var(--s-3) var(--s-2) var(--s-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+}
+
+.panel-row.is-current {
+  border-color: var(--accent-dim);
+  background: var(--accent-soft);
+}
+
+.panel-row-dot {
+  flex: 0 0 auto;
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+
+.panel-row-dot[data-on] {
+  background: var(--ok);
+}
+
+.panel-row-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.panel-row-name {
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.panel-row-sub {
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+}
+
+.panel-row-key {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-4);
+  border: 1px solid var(--accent-dim);
+  border-radius: var(--r-md);
+  background: var(--accent-soft);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.panel-row-key.is-quiet {
+  border-color: var(--border-subtle);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+
+/* The one being set up: a label now, not a key. */
+.panel-row-key.is-current {
+  border-color: transparent;
+  background: none;
+  color: var(--accent);
+}
+
+.panel-new {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  max-width: 32rem;
+}
+
+.panel-new .browse-input,
+.panel-new .browse-go {
+  min-height: var(--touch-min);
+}
+
+.panel-new .browse-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel-new .browse-go {
+  flex: 0 0 auto;
+}
+
 .settings-page {
   display: flex;
   align-items: center;

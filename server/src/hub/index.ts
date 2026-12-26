@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { logger } from '~/lib/log.ts';
 import type { PanelAuth } from '~/http/auth.ts';
 import type { ConfigStore } from '~/config/load.ts';
-import { EMPTY_PLEX_LIVE, panelIdOf } from '@shared/protocol.ts';
+import { EMPTY_PLEX_LIVE, PANEL_ABOUT_TEXT_MAX, panelIdOf } from '@shared/protocol.ts';
 import { panelConfig } from '~/config/panel.ts';
 import type {
   BackendHealth,
@@ -26,7 +26,9 @@ import type {
   MusicCommand,
   MusicSource,
   ServiceLink,
+  PanelAbout,
   PanelPrefs,
+  PanelSummary,
   ClientMessage,
   EntityState,
   ServerMessage,
@@ -99,6 +101,8 @@ export interface HubDeps {
   onMusic?: (cmd: MusicCommand) => Promise<string | null>;
   /** This panel's preferences, sent in `hello`. */
   getPrefs: (panelId: string | null) => PanelPrefs;
+  /** Every panel with settings stored for it, connected or not. */
+  getPanelIds?: () => string[];
   /** Apply a preference change, for the panel that asked. */
   onPref?: (key: string, value: unknown, panelId: string | null) => string | null;
   /** Switch a `controls.roomos` device or a display on or off. Returns an error, or null. */
@@ -166,6 +170,19 @@ interface Panel {
    * shared defaults, which is how every panel behaved before this existed.
    */
   panelId: string | null;
+  /**
+   * A browser setting the panel up (`&setup=1`), not the panel. It is given
+   * the panel's settings and may change them like the panel itself, but it
+   * is not the panel being connected.
+   */
+  setup: boolean;
+  /** What the device said it is, once it has. */
+  about: PanelAbout | null;
+  /**
+   * The list of panels as last sent to this connection, which asked for it
+   * and is told when it changes. Null for a panel that never asked.
+   */
+  panelsSent: string | null;
 }
 
 export class Hub {
@@ -227,11 +244,14 @@ export class Hub {
   #accept(socket: WebSocket, req: IncomingMessage): void {
     this.#seq += 1;
     const named = panelIdFrom(req.url);
-    const panel: Panel = { socket, alive: true, id: this.#seq, panelId: named.id };
+    const panel: Panel = {
+      socket, alive: true, id: this.#seq, panelId: named.id, setup: named.setup, about: null, panelsSent: null,
+    };
     this.#panels.add(panel);
 
     const from = req.socket.remoteAddress ?? 'unknown';
-    const who = panel.panelId ? `"${panel.panelId}"` : 'unnamed';
+    const name = panel.panelId ? `"${panel.panelId}"` : panel.setup ? 'the shared settings' : 'unnamed';
+    const who = panel.setup ? `setting up ${name}` : name;
     log.info(`Panel #${panel.id} (${who}) connected from ${from} (${this.#panels.size} total)`);
     if (named.rejected !== null) {
       log.warn(
@@ -240,6 +260,9 @@ export class Hub {
           `check the ?panel= value in this device's URL.`,
       );
     }
+
+    // A panel coming on line is news to whoever is looking at the list.
+    this.#panelsChanged();
 
     socket.on('pong', () => {
       panel.alive = true;
@@ -250,6 +273,7 @@ export class Hub {
     socket.on('close', () => {
       this.#panels.delete(panel);
       log.info(`Panel #${panel.id} disconnected (${this.#panels.size} remaining)`);
+      this.#panelsChanged();
     });
 
     socket.on('error', (err) => {
@@ -317,6 +341,18 @@ export class Hub {
       case 'ping':
         this.#send(panel, { t: 'pong', ref: msg.id });
         break;
+
+      case 'about':
+        panel.about = aboutOf(msg.about);
+        this.#panelsChanged();
+        break;
+
+      case 'panels': {
+        const panels = this.#panelList(panel);
+        panel.panelsSent = JSON.stringify(panels);
+        this.#send(panel, { t: 'panels', panels });
+        break;
+      }
 
       case 'reload': {
         // Logged at info because it blanks every screen in the building for a
@@ -625,6 +661,53 @@ export class Hub {
     for (const panel of this.#panels) {
       this.#send(panel, { t: 'prefs', prefs: this.#deps.getPrefs(panel.panelId) });
     }
+    // A panel given its first setting is a panel the list did not have.
+    this.#panelsChanged();
+  }
+
+  /**
+   * Every panel there is to set up: the ones connected now and the ones
+   * with settings stored, under the settings they all share.
+   *
+   * A browser setting a panel up is not the panel: it is left out of the
+   * count, and what it says about itself is not the panel's device. Nor is
+   * the connection being answered (`asker`) — the list is of the panels
+   * out on the walls, and a browser that opened it to look is not one of
+   * them, whatever its address calls it.
+   */
+  #panelList(asker: Panel): PanelSummary[] {
+    const rows = new Map<string | null, PanelSummary>();
+    const row = (id: string | null): PanelSummary => {
+      let found = rows.get(id);
+      if (!found) {
+        found = { id, online: 0, stored: false, about: null };
+        rows.set(id, found);
+      }
+      return found;
+    };
+    row(null).stored = true;
+    for (const id of this.#deps.getPanelIds?.() ?? []) row(id).stored = true;
+    for (const panel of this.#panels) {
+      if (panel.setup || panel === asker) continue;
+      const entry = row(panel.panelId);
+      entry.online += 1;
+      // The set is in the order they connected, so the last word is the latest.
+      if (panel.about) entry.about = panel.about;
+    }
+    return [...rows.values()].sort((a, b) =>
+      a.id === null ? -1 : b.id === null ? 1 : a.id.localeCompare(b.id));
+  }
+
+  /** Tell whoever asked for the list of panels, if it is not what they have. */
+  #panelsChanged(): void {
+    for (const panel of this.#panels) {
+      if (panel.panelsSent === null) continue;
+      const panels = this.#panelList(panel);
+      const frame = JSON.stringify(panels);
+      if (frame === panel.panelsSent) continue;
+      panel.panelsSent = frame;
+      this.#send(panel, { t: 'panels', panels });
+    }
   }
 
   broadcastPlayers(players: Player[], queues: PlayerQueue[]): void {
@@ -725,15 +808,37 @@ export class Hub {
  * browser WebSocket API cannot set request headers, and RoomOS reloads the
  * provisioned URL and nothing else.
  */
-function panelIdFrom(url: string | undefined): { id: string | null; rejected: string | null } {
+function panelIdFrom(url: string | undefined): { id: string | null; rejected: string | null; setup: boolean } {
   const q = (url ?? '').indexOf('?');
-  if (q === -1) return { id: null, rejected: null };
-  const raw = new URLSearchParams((url ?? '').slice(q + 1)).get('panel');
+  if (q === -1) return { id: null, rejected: null, setup: false };
+  const query = new URLSearchParams((url ?? '').slice(q + 1));
+  const raw = query.get('panel');
+  const setup = query.get('setup') === '1';
   const id = panelIdOf(raw);
   // A panel that ASKED for an id and was refused is a provisioning mistake --
   // almost always a stray character in a hand-typed URL. It has to look
   // different in the log from a panel that never asked, because the two
   // behave identically (both get the shared settings) and the only way to
   // tell them apart is to be told.
-  return { id, rejected: id === null && raw ? raw : null };
+  return { id, rejected: id === null && raw ? raw : null, setup };
+}
+
+/**
+ * What a device says it is, held to a shape: it is a client's word, sent to
+ * every browser that lists the panels.
+ */
+function aboutOf(raw: unknown): PanelAbout | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const given = raw as Record<string, unknown>;
+  const text = (value: unknown): string =>
+    typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, PANEL_ABOUT_TEXT_MAX) : '';
+  const size = (value: unknown): number =>
+    typeof value === 'number' && Number.isFinite(value) && value > 0 && value < 100_000 ? Math.round(value) : 0;
+  return {
+    version: text(given['version']),
+    device: given['device'] === 'navigator' || given['device'] === 'roomos' ? given['device'] : 'browser',
+    model: text(given['model']) || null,
+    width: size(given['width']),
+    height: size(given['height']),
+  };
 }

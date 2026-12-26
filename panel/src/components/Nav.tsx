@@ -3,6 +3,7 @@ import { hasIcon, Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { controlPages, ui } from '~/config/index.ts';
 import { deviceInfo } from '~/lib/device.ts';
+import { isSetup } from '~/net/auth.ts';
 import {
   controlPage,
   devicePage,
@@ -88,7 +89,9 @@ export function Nav() {
         );
       })}
 
-      {!deviceInfo().isRoomNavigator ? (
+      {/* Not while setting a panel up from here, where it could only do
+          nothing: this computer's microphone is not the panel's. */}
+      {!deviceInfo().isRoomNavigator && !isSetup() ? (
         // Disabled, not hidden, when the microphone is off in Settings: a
         // missing button reads as a broken panel, a crossed-out one as a
         // choice somebody made.

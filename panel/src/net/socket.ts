@@ -1,6 +1,6 @@
 import { batch } from '@preact/signals';
 import { Backoff } from '@shared/backoff.ts';
-import { authHeaders, reloadPanel, socketUrl } from '~/net/auth.ts';
+import { authHeaders, getPanelId, isSetup, reloadPanel, socketUrl } from '~/net/auth.ts';
 import { applyPatch, applySnapshot, failCall } from '~/state/entities.ts';
 import { failMusic, setPlayers, sources } from '~/state/players.ts';
 import {
@@ -16,6 +16,16 @@ import { plexLive } from '~/state/plex.ts';
 import { setConfig } from '~/config/index.ts';
 import { connectionProblem, health, prefs, ready, showToast, socketState } from '~/state/ui.ts';
 import { diagnose } from '~/net/diagnose.ts';
+import { deviceInfo } from '~/lib/device.ts';
+import {
+  drafted,
+  panelLabel,
+  panelList,
+  setupDraft,
+  setupSaved,
+  setupSaving,
+  unsaved,
+} from '~/state/setup.ts';
 import type { KeyLightOp } from '@shared/config.ts';
 import {
   BOOLEAN_PREFS,
@@ -28,6 +38,7 @@ import {
   type ServiceLink,
   type ClientMessage,
   type MusicCommand,
+  type PanelAbout,
   type PanelPrefs,
   type PageButton,
   type PageLayout,
@@ -253,7 +264,7 @@ function handle(msg: ServerMessage): void {
       setConfig(msg.config);
       applySnapshot(msg.states);
       health.value = msg.health;
-      prefs.value = msg.prefs;
+      takePrefs(msg.prefs);
       setPlayers(msg.players, msg.queues);
       keyLights.value = msg.keylights;
       tvs.value = msg.tvs;
@@ -271,6 +282,11 @@ function handle(msg: ServerMessage): void {
       // open one. A backend that accepts sockets and immediately drops them
       // would otherwise defeat the backoff entirely.
       backoff.reset();
+      // Once per connection, and not from a browser that is only setting a
+      // panel up: what that browser is says nothing about the panel.
+      if (!isSetup()) send({ t: 'about', id: nextId(), about: aboutThisDevice() });
+      // The list is kept up for one connection; a new one has to ask again.
+      if (wantPanels) send({ t: 'panels', id: nextId() });
       break;
     }
 
@@ -319,7 +335,11 @@ function handle(msg: ServerMessage): void {
       break;
 
     case 'prefs':
-      prefs.value = msg.prefs;
+      takePrefs(msg.prefs);
+      break;
+
+    case 'panels':
+      panelList.value = msg.panels;
       break;
 
     case 'photos': {
@@ -428,6 +448,12 @@ function handle(msg: ServerMessage): void {
         // A refused call or music command: no state will follow to correct
         // the optimistic write, so undo it here.
         if (!failCall(msg.ref)) failMusic(msg.ref);
+      }
+      // A setting refused on Save: the draft keeps it, and nothing more is
+      // coming that would end the wait.
+      if (msg.code === 'pref_rejected' && setupSaving.peek()) {
+        clearTimeout(saveTimer);
+        setupSaving.value = false;
       }
       // Everything else: a transient toast, never a blocking dialog.
       showToast(msg.message, 'error');
@@ -749,6 +775,11 @@ export function setPref(
     | boolean,
 ): boolean {
   prefs.value = { ...prefs.value, [key]: value };
+  // Setting a panel up from elsewhere: drawn here, sent when Save is pressed.
+  if (isSetup()) {
+    setupDraft.value = drafted(setupDraft.peek(), setupSaved.peek(), key, value);
+    return true;
+  }
   if (key === 'homeSide') {
     return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['homeSide'] });
   }
@@ -791,6 +822,98 @@ export function setPref(
     return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
   }
   return send({ t: 'pref', id: nextId(), key, value: value as boolean });
+}
+
+/* ── Setting a panel up from elsewhere ───────────────────────────────────
+   See state/setup.ts for what a draft is and why there is one. */
+
+/**
+ * The backend's word on this panel's settings.
+ *
+ * On a panel that is the whole of it. In a browser setting the panel up,
+ * the draft stays on top: the panel itself may write a setting while this
+ * is open — where it was left, say — and that must not undo what has been
+ * chosen here and not yet saved.
+ */
+function takePrefs(next: PanelPrefs): void {
+  if (!isSetup()) {
+    prefs.value = next;
+    return;
+  }
+  const draft = unsaved(setupDraft.peek(), next);
+  const wasSaving = setupSaving.peek();
+  batch(() => {
+    setupSaved.value = next;
+    setupDraft.value = draft;
+    prefs.value = { ...next, ...draft };
+    if (wasSaving && Object.keys(draft).length === 0) {
+      clearTimeout(saveTimer);
+      setupSaving.value = false;
+    }
+  });
+  if (wasSaving && Object.keys(draft).length === 0) {
+    showToast(`Saved to ${panelLabel(getPanelId())}`);
+  }
+}
+
+let saveTimer: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Send the draft to the backend, which stores it and passes it to the panel.
+ *
+ * Nothing is taken out of the draft here. It empties when the backend's own
+ * copy comes back saying the same thing (`takePrefs`), so "saved" on the
+ * screen means stored, not sent; a setting the backend refuses stays in the
+ * draft with its reason in a toast.
+ */
+export function saveSetup(): boolean {
+  const entries = Object.entries(setupDraft.peek());
+  if (entries.length === 0) return true;
+  for (const [key, value] of entries) {
+    // Each key under its own name, exactly as a panel would have sent it,
+    // so each is checked by the same rules.
+    if (!send({ t: 'pref', id: nextId(), key, value } as ClientMessage)) {
+      showToast('Not connected — nothing was saved', 'error');
+      return false;
+    }
+  }
+  setupSaving.value = true;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    if (!setupSaving.peek()) return;
+    setupSaving.value = false;
+    showToast('Not everything was saved — what is left is still here', 'error');
+  }, 6_000);
+  return true;
+}
+
+/** Throw the draft away and show what the panel has. */
+export function discardSetup(): void {
+  const saved = setupSaved.peek();
+  batch(() => {
+    setupDraft.value = {};
+    if (saved) prefs.value = saved;
+  });
+}
+
+let wantPanels = false;
+
+/** Ask for the list of panels, and for it to be kept up to date. */
+export function watchPanels(): void {
+  wantPanels = true;
+  send({ t: 'panels', id: nextId() });
+}
+
+/** What this device is, for the list of panels. */
+function aboutThisDevice(): PanelAbout {
+  const dev = deviceInfo();
+  return {
+    version: __APP_VERSION__,
+    device: dev.isRoomNavigator ? 'navigator' : dev.isRoomOS ? 'roomos' : 'browser',
+    model: dev.model,
+    width: window.innerWidth,
+    height: window.innerHeight,
+  };
 }
 
 /**

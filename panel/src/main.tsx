@@ -2,7 +2,8 @@ import { render } from 'preact';
 import { effect } from '@preact/signals';
 import { setNativeWakePaused } from '~/assist/native.ts';
 import { App } from '~/app.tsx';
-import { initAuth } from '~/net/auth.ts';
+import { SetupBar } from '~/components/SetupBar.tsx';
+import { initAuth, isSetup } from '~/net/auth.ts';
 import { connect, plex, probe } from '~/net/socket.ts';
 import { refreshPush, startPush } from '~/net/push.ts';
 import { deviceInfo } from '~/lib/device.ts';
@@ -44,6 +45,21 @@ if (root) {
   render(<App />, root);
 }
 
+/*
+ * Setting a panel up from this browser (`&setup=1`): a strip across the top
+ * says whose settings these are and holds Save. It is a root of its own,
+ * beside the app rather than in it, so that the app below is laid out as
+ * the panel lays it out — and so the layout editor's frame, which sizes
+ * `#app`, frames the panel and not the panel plus a toolbar.
+ */
+if (root && isSetup()) {
+  const bar = document.createElement('div');
+  bar.id = 'setup-bar';
+  document.body.insertBefore(bar, root);
+  document.documentElement.dataset['setup'] = '';
+  render(<SetupBar />, bar);
+}
+
 startClock();
 startIdleMonitor();
 // Every list in the app glides after a swipe; the Navigator's own touch
@@ -61,9 +77,13 @@ installKineticScroll({ touch: !nativeTouchScroll });
 startPlaceMemory();
 // Quietly: a skip that did not land is an intro that plays, which needs no
 // toast on a panel nobody is looking at.
-startPlexAutoSkip((target, seconds) => {
-  plex({ kind: 'control', target, op: 'seek', value: seconds }).catch(() => undefined);
-});
+// Not from a browser setting the panel up: the panel in the room does this
+// itself, and a second skip from a computer elsewhere is a jump nobody asked for.
+if (!isSetup()) {
+  startPlexAutoSkip((target, seconds) => {
+    plex({ kind: 'control', target, op: 'seek', value: seconds }).catch(() => undefined);
+  });
+}
 // A film paused in this panel's room keeps the idle screen for a few minutes.
 startPlexPauseHold();
 connect();
@@ -80,7 +100,7 @@ function startAssistFromNativeWake(): void {
 let lastNativeWake = -Infinity;
 // The Android wrapper listens for the wake word itself; turning the
 // microphone off in Settings holds it paused for as long as it stays off.
-effect(() => setNativeWakePaused(assistWakePaused.value || !prefs.value.alwaysListening));
+effect(() => setNativeWakePaused(assistWakePaused.value || !prefs.value.alwaysListening || isSetup()));
 
 declare global {
   interface Window {

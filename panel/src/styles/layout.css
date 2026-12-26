@@ -77,6 +77,17 @@ html[data-layout-frame] #app {
   height: min(62.5vw, 100vh);
 }
 
+/* Setting a panel up from a browser (base.css): the strip across the top
+   takes its height off what the frame has to fit in. */
+html[data-setup][data-layout-frame] {
+  font-size: min(1.25vw, (100vh - var(--setup-h)) * 0.02);
+}
+
+html[data-setup][data-layout-frame] #app {
+  width: min(100vw, (100vh - var(--setup-h)) * 1.6);
+  height: min(62.5vw, 100vh - var(--setup-h));
+}
+
 /* Navigating away would throw the draft away; Save or Cancel first. */
 html[data-layout-frame] .shell-nav {
   pointer-events: none;

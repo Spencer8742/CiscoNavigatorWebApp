@@ -731,6 +731,55 @@ tap. It is documented because it is the one place to look when a panel is
 showing something you did not expect. An older flat file, from before ids,
 is read as the `default` block and upgrades silently.
 
+### `&setup=1` — setting a panel up from a computer
+
+Nothing has to be tapped at the panel itself. In a browser on a computer,
+open the server's address and go to **Settings → Panels**. Every panel is
+there: each id with settings stored for it and each one connected now, with
+whether it is on, what its device says it is (a Room Navigator, another
+RoomOS device, a browser) and its viewport in CSS pixels. **Set up** loads
+the page again as:
+
+```
+https://panel.example.com/?panel=office&setup=1
+```
+
+That is the panel's own address with `&setup=1` beside the id — typing it by
+hand works just as well, and with no `panel=` it sets up the shared settings.
+The browser is given the panel's settings and draws the panel's pages, under
+a strip that names the panel and holds **Save to panel**.
+
+What is changed there is a draft. It is drawn in the browser at once, so the
+choice can be looked at, and goes to the backend when Save is pressed —
+stored in `panel-prefs.json` under the panel's id and pushed to the panel on
+the wall in the same moment. A panel that is off has it the next time it
+connects, and a panel that has never been switched on can be set up ahead
+(**Add a panel**). The strip only says *saved* once the backend has answered
+with the stored settings; anything the backend refused stays in the draft.
+
+`&setup=1` is what separates "this browser is the panel" from "this browser
+is setting the panel up", and the difference is not cosmetic:
+
+| | `?panel=office` | `?panel=office&setup=1` |
+|---|---|---|
+| counted as the panel being connected | yes | no |
+| where it goes is recorded as where the panel was left | yes | no |
+| a change reaches the panel | as it is tapped | on **Save to panel** |
+| Settings | only if *Show Settings* is on | always |
+| *Edit layout* | only if *Layout editing* is on | always |
+| "Show on TV while browsing" Plex, skipping intros, the wake word | yes | never |
+
+So a panel can be finished — *Show Settings* off, *Layout editing* off — and
+still be changed from a desk whenever it needs it.
+
+Three things are the device's and cannot be set from elsewhere: the address
+it loads (set where the device is configured — **Copy address** in the list
+copies it, token included), the wake word's sensitivity, and the browser's
+permission to show notifications. A Room Navigator has only the first.
+
+Anybody with the panel token can do all of this, which is nothing new: the
+token already lets a browser open any panel's address and change it.
+
 ### Device configuration
 
 From the device web portal, or over SSH with `xConfiguration`:

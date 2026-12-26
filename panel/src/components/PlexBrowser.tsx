@@ -5,6 +5,7 @@ import { Icon } from '~/components/Icon.tsx';
 import { PlexActivity } from '~/components/PlexRemote.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
+import { isSetup } from '~/net/auth.ts';
 import { plex } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
 import { openPlexRemote, plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
@@ -1108,7 +1109,9 @@ function TitlePage({
    * a television to show it a film somebody is only reading about.
    */
   useEffect(() => {
-    if (!prefs.peek().plexShowOnTv || !DETAILED.has(opened.kind)) return;
+    // Never from a browser setting the panel up: looking through the library
+    // at a desk must not put a film on the television in the room.
+    if (isSetup() || !prefs.peek().plexShowOnTv || !DETAILED.has(opened.kind)) return;
     const home = plexHome.peek();
     const player = home === null ? null : plexPlayersById.peek().get(home);
     if (!home || !player?.ready || player.playing) return;
