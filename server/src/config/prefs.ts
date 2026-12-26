@@ -268,8 +268,9 @@ export class PrefsStore {
     }
 
     /*
-     * Which Apple TV is this panel's. Chosen in Settings, so unlike the two
-     * above it is announced: another panel sharing the id should follow.
+     * What plays Plex in this panel's room: an Apple TV, or a player like
+     * Plex HTPC. Chosen in Settings, so unlike the two above it is
+     * announced: another panel sharing the id should follow.
      */
     if (key === 'plexRoom') {
       const id = rememberedIdOf(value);

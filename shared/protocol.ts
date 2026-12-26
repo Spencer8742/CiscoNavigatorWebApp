@@ -755,81 +755,6 @@ export type AppleTvCommand =
   | 'skip_forward' | 'skip_backward' | 'volume_up' | 'volume_down'
   | 'power_on' | 'power_off' | 'screensaver';
 
-/**
- * IINA on a Mac in `controls.ssh` marked `iina: true`, as read over its mpv
- * IPC socket. Shown beside the Apple TVs; `active` is false when nothing is
- * being watched, and then every other field is stale or null.
- */
-export interface IinaState {
-  id: string;
-  name: string;
-  active: boolean;
-  /** What IINA says is playing — its media title, or the file name. */
-  title: string | null;
-  /**
-   * Poster for what is playing, as an authenticated path on this backend —
-   * known when Plex sent it there, null for anything else IINA opened.
-   */
-  art: string | null;
-  paused: boolean;
-  /** Seconds, measured at `positionAt`, like the Apple TV's `elapsed`. */
-  position: number | null;
-  positionAt: number | null;
-  duration: number | null;
-  /** IINA's own player volume, 0–100; not the Mac's. */
-  volume: number | null;
-  muted: boolean;
-  fullscreen: boolean;
-  /** Playback speed, 1 being normal. */
-  speed: number;
-  /** Audio and subtitle tracks in what is playing, with which is selected. */
-  tracks: IinaTrack[];
-  /** The Mac's own output volume, 0–100; null when the output has none (HDMI). */
-  systemVolume: number | null;
-  systemMuted: boolean;
-  /** Displays from `controls.ssh[].screens` IINA can be sent to, by name. */
-  screens: string[];
-  /** An intro or credits Plex marked, while it is on screen. */
-  skip: IinaSkip | null;
-  /** The episode after this one, offered near the end and played after it. */
-  next: IinaNext | null;
-  /** Why the last command or status read failed, when one did. */
-  error: string | null;
-}
-
-export interface IinaTrack {
-  /** mpv's track id, which `sid` / `aid` select by. */
-  id: number;
-  type: 'audio' | 'sub';
-  label: string;
-  selected: boolean;
-}
-
-export interface IinaSkip {
-  kind: 'intro' | 'credits';
-  /** Where the marker ends, in seconds — what Skip seeks to. */
-  to: number;
-}
-
-export interface IinaNext {
-  /** Plex ratingKey. */
-  id: string;
-  title: string;
-  art: string | null;
-}
-
-/**
- * `value` carries the number an op needs: seconds for `seek`, 0–100 for the
- * volumes, a rate for `speed`, a track id for `sid` / `aid` (-1 for none),
- * an index into `screens` for `screen`.
- */
-export type IinaCommand =
-  | 'status' | 'play_pause' | 'seek_back' | 'seek_forward' | 'seek' | 'stop'
-  | 'volume_up' | 'volume_down' | 'volume' | 'mute'
-  | 'fullscreen' | 'speed' | 'sid' | 'aid' | 'screen'
-  | 'system_volume' | 'system_mute'
-  | 'skip' | 'next';
-
 export interface AppleTvSwipe {
   startX: number;
   startY: number;
@@ -903,8 +828,8 @@ export interface PlexItem {
 /** Somewhere a Plex item can be sent. */
 export interface PlexTarget {
   /**
-   * `atv:<config id>` for a configured Apple TV, `mac:<ssh host id>` for IINA
-   * on a Mac, `plex:<machine id>` for any other Plex player.
+   * `atv:<config id>` for a configured Apple TV, `plex:<machine id>` for any
+   * other Plex player — Plex HTPC on a computer, a phone, a television's app.
    */
   id: string;
   name: string;
@@ -1268,8 +1193,6 @@ export type ServerMessage =
       /** Every Samsung MDC display named in `controls.displays`. */
       displays: DisplayState[];
       appleTvs: AppleTvState[];
-      /** IINA on each Mac marked `iina: true`. */
-      iina: IinaState[];
       /** Every place Plex plays and what is on, plus the server's sessions. */
       plex: PlexLive;
       /** Music services this household has. Empty until they are discovered. */
@@ -1306,7 +1229,6 @@ export type ServerMessage =
   | { t: 'roomos'; devices: RoomosState[] }
   | { t: 'displays'; displays: DisplayState[] }
   | { t: 'apple-tvs'; appleTvs: AppleTvState[] }
-  | { t: 'iina'; players: IinaState[] }
   | { t: 'plex-live'; live: PlexLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
@@ -1375,8 +1297,6 @@ export type ClientMessage =
   | ({ t: 'apple-tv-swipe'; id: number; appleTv: string } & AppleTvSwipe)
   | { t: 'apple-tv-app'; id: number; appleTv: string; app: string }
   | { t: 'apple-tv-pair'; id: number; appleTv: string; op: 'begin' | 'pin' | 'cancel'; pin?: string }
-  /** Drive IINA on a Mac. `value` is seconds for `seek`, 0–100 for `volume`. */
-  | { t: 'iina'; id: number; mac: string; op: IinaCommand; value?: number }
   /** Ask for the next N slideshow photos. */
   | { t: 'photos'; id: number; count: number }
   /**
@@ -1766,17 +1686,18 @@ export interface PanelPrefs {
   /**
    * Which playback devices this panel has.
    *
-   * Every Apple TV in `controls.appleTvs`, and every Mac with IINA, is a
-   * place something plays. This is which of them exist as far as this panel
+   * Every Apple TV in `controls.appleTvs` is a place something plays. This
+   * is which of them exist as far as this panel
    * is concerned: a panel on the living room wall lists the living room and
    * nothing else; one on a desk can list them all. A device left out is not
    * on the panel's device page, is not offered by Plex there as somewhere
    * to play or move to, and is not shown in Plex's row of rooms.
    *
-   * A device is named as the Plex page already names it when it remembers
-   * the one last looked at: an Apple TV by its config id, a Mac as
-   * `iina:<id>`. Ids out of the user's YAML, so — like `lastRoom` — they are
-   * checked for shape here and for meaning by the panel.
+   * A device is named by its config id, as the Plex page already names it
+   * when it remembers the one last looked at. Ids out of the user's YAML, so
+   * — like `lastRoom` — they are checked for shape here and for meaning by
+   * the panel. Players Plex finds that are not in the config (Plex HTPC on a
+   * computer, a phone) are not devices; `plexOtherPlayers` is their switch.
    *
    * `null`, the default, is every device, including ones added to the
    * config later. A list is exactly that list: a panel somebody set to the
@@ -1786,14 +1707,20 @@ export interface PanelPrefs {
    */
   shownDevices: string[] | null;
   /**
-   * The Apple TV in the room this panel is in, by its `controls.appleTvs`
-   * id — where Plex plays when somebody presses Play without choosing, and
-   * whose controls the Plex page shows first.
+   * What plays Plex in the room this panel is in — where Plex plays when
+   * somebody presses Play without choosing, whose controls the Plex page
+   * shows first, and what Plex puts on the idle screen.
+   *
+   * An Apple TV by its `controls.appleTvs` id, or another Plex player by its
+   * `PlexTarget.id` (`plex:<machine id>`) — Plex HTPC on the computer by the
+   * panel, say. Such a player only counts while Plex lists it, which is while
+   * its app is open, and while `plexOtherPlayers` is on; meanwhile the panel
+   * works the room out as it does for null.
    *
    * Null lets the panel work it out: an Apple TV with the same id as the
    * panel (`?panel=office` and an Apple TV called `office`), else the one
-   * last looked at on the Apple TV screen. An id out of the user's YAML, so
-   * it is checked for shape here and for meaning by the panel, like
+   * last looked at on the Apple TV screen. An id out of the user's YAML or
+   * Plex, so it is checked for shape here and for meaning by the panel, like
    * `lastRoom`.
    */
   plexRoom: string | null;

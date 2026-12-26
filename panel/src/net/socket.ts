@@ -7,7 +7,6 @@ import {
   appleTvs,
   clearPressed,
   displays,
-  iinaPlayers,
   keyLights,
   markPressed,
   roomos,
@@ -261,7 +260,6 @@ function handle(msg: ServerMessage): void {
       roomos.value = msg.roomos ?? [];
       displays.value = msg.displays ?? [];
       appleTvs.value = msg.appleTvs;
-      iinaPlayers.value = msg.iina ?? [];
       plexLive.value = msg.plex ?? EMPTY_PLEX_LIVE;
       sources.value = msg.sources;
       socketState.value = 'connected';
@@ -306,10 +304,6 @@ function handle(msg: ServerMessage): void {
 
     case 'apple-tvs':
       appleTvs.value = msg.appleTvs;
-      break;
-
-    case 'iina':
-      iinaPlayers.value = msg.players;
       break;
 
     case 'plex-live':
@@ -623,10 +617,6 @@ export function setDisplay(
 
 export function appleTvCommand(appleTv: string, op: import('@shared/protocol.ts').AppleTvCommand): boolean {
   return send({ t: 'apple-tv', id: nextId(), appleTv, op });
-}
-
-export function iinaCommand(mac: string, op: import('@shared/protocol.ts').IinaCommand, value?: number): boolean {
-  return send({ t: 'iina', id: nextId(), mac, op, ...(value === undefined ? {} : { value }) });
 }
 
 export function appleTvSwipe(appleTv: string, gesture: import('@shared/protocol.ts').AppleTvSwipe): boolean {

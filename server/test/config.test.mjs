@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ConfigStore } from '../dist/testkit.js';
 
-test('an SSH host can be offered to Plex as an IINA Mac, and is not by default', async () => {
+test('an SSH host left over from playing Plex on a Mac loads, with those settings ignored', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'navigator-config-'));
   const path = join(dir, 'dashboard.yaml');
   await writeFile(path, `
@@ -16,13 +16,12 @@ controls:
       host: 192.168.1.200
       username: spencer
       name: Mac Studio
+      # Left over from when IINA, and before it Infuse, were somewhere to play:
+      # ignored, not an error, and the host still runs its keys.
       iina: true
-      # Left over from when Infuse was somewhere to play: ignored, not an error.
       infuse: true
       screens:
         - { name: Studio Display, x: 0, y: 0 }
-        - { name: LG TV, x: 2560, y: -200 }
-        - { name: No position }
     - { id: build_box, host: 192.168.1.201, username: ci }
 `, 'utf8');
 
@@ -30,12 +29,8 @@ controls:
   try {
     assert.equal(await config.load(), true);
     assert.deepEqual(config.current.controls.ssh, [
-      {
-        id: 'mac_studio', host: '192.168.1.200', username: 'spencer', name: 'Mac Studio', iina: true,
-        // A display without a position cannot be moved to, so it is dropped.
-        screens: [{ name: 'Studio Display', x: 0, y: 0 }, { name: 'LG TV', x: 2560, y: -200 }],
-      },
-      { id: 'build_box', host: '192.168.1.201', username: 'ci', name: 'build_box', iina: false, screens: [] },
+      { id: 'mac_studio', host: '192.168.1.200', username: 'spencer', name: 'Mac Studio' },
+      { id: 'build_box', host: '192.168.1.201', username: 'ci', name: 'build_box' },
     ]);
   } finally {
     config.close();

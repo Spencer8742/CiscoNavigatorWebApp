@@ -252,7 +252,6 @@ describe('the panel hub', async () => {
     getTvs: () => [],
     getRoomos: () => [],
     getAppleTvs: () => [],
-    getIina: () => [],
     getSources: () => [],
     onControl: async (button) => {
       if (button === 'explodes') throw new Error('handler threw instead of returning a reason');

@@ -211,9 +211,8 @@ idle screen is set to.
 
 ### Playback devices, and what plays on the idle screen
 
-The Apple TVs, and the Macs that play through IINA, share one page in the
-navigation — a tab each, with its remote, and Plex's controls while Plex is
-playing there. **Settings → Playback devices** chooses which of them a panel
+The Apple TVs share one page in the navigation — a tab each, with its
+remote, and Plex's controls while Plex is playing there. **Settings → Playback devices** chooses which of them a panel
 has, per panel, and a device switched off is gone from that panel altogether:
 no tab, and nowhere Plex there offers to play, move things to, or show as a
 room. So the panel in the living room can be given the Living Room and nothing
@@ -223,7 +222,10 @@ all of them.
 While something plays in a panel's room, that panel idles on it: the poster,
 the title and how far in it is when the screensaver is set to **Music**, the
 title in the corner when it is set to **Both**. **Settings → Plex → Show on
-the idle screen** turns that off for a panel.
+the idle screen** turns that off for a panel. A panel's room is an Apple TV
+or, chosen under **Settings → Plex → This panel's room**, another Plex
+player such as Plex HTPC on the computer beside it; Macs play through Plex
+HTPC, since playing in IINA was removed.
 
 On the Plex page, pressing a title opens it: the poster grows out of the card
 that was pressed, the title's own wide art takes the place of the landscape

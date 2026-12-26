@@ -76,9 +76,8 @@ export { WeatherForecasts, normalizeForecast } from '~/ha/weather.ts';
  * short conversation between three parties (the server, plex.tv and a
  * player), and every interesting case is a property of that conversation.
  */
-export { PlexClient, iinaCommand, parseTimelines } from '~/plex/client.ts';
+export { PlexClient, parseTimelines } from '~/plex/client.ts';
 export { SleepTimers } from '~/plex/sleep.ts';
-export { Iina, mpvCommand, mpvShell, parseLine, SOCKET as IINA_SOCKET } from '~/iina/index.ts';
 export { MediaArt } from '~/http/media-art.ts';
 
 /*

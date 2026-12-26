@@ -10,7 +10,7 @@ import {
 } from '@shared/protocol.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
 import { deviceInfo } from '~/lib/device.ts';
-import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
+import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
 
 /**
  * UI-level state: which screen is showing, how healthy the link is, whether
@@ -216,8 +216,8 @@ export const revealed = signal(false);
 export const stageArt = signal<string | null>(null);
 
 /* ── Playback devices ────────────────────────────────────────────────────
-   Every Apple TV, and every Mac with IINA, is somewhere something plays.
-   They share ONE page — one item in the navigation — and which of them that
+   Every Apple TV in the config is somewhere something plays. They share
+   ONE page — one item in the navigation — and which of them that
    page is showing is `selectedAppleTv`: a place within a page, as a room is
    within Rooms.
 
@@ -228,19 +228,17 @@ export const stageArt = signal<string | null>(null);
    panel on a bedroom wall be the bedroom's and nothing else. */
 
 export interface PlaybackDevice {
-  /** An Apple TV's config id, or `iina:<id>` for a Mac. */
+  /** The Apple TV's config id. */
   key: string;
   name: string;
-  kind: 'apple-tv' | 'mac';
-  /** Reachable, for an Apple TV; playing something, for a Mac. */
+  /** Whether the Apple TV answers. */
   live: boolean;
 }
 
-/** Every playback device in the config: the Apple TVs, then the Macs. */
-export const playbackDevices = computed<PlaybackDevice[]>(() => [
-  ...appleTvs.value.map((tv) => ({ key: tv.id, name: tv.name, kind: 'apple-tv' as const, live: tv.reachable })),
-  ...iinaPlayers.value.map((mac) => ({ key: `iina:${mac.id}`, name: mac.name, kind: 'mac' as const, live: mac.active })),
-]);
+/** Every playback device in the config, in config order. */
+export const playbackDevices = computed<PlaybackDevice[]>(() =>
+  appleTvs.value.map((tv) => ({ key: tv.id, name: tv.name, live: tv.reachable })),
+);
 
 /**
  * Whether this panel has a device at all. No list is every device.
@@ -290,15 +288,12 @@ export const activeDevice = computed<PlaybackDevice | null>(() => {
  * What the device page is called in the navigation and in Settings.
  *
  * A panel with one device has, in effect, a page for that device, so it is
- * named after it — "Living Room", with a television or a Mac for its icon.
- * With several it is what they are: Apple TVs, or players when a Mac is
- * among them.
+ * named after it — "Living Room". With several it is what they are.
  */
 export const devicePage = computed<{ label: string; icon: string }>(() => {
   const devices = panelDevices.value;
   const only = devices.length === 1 ? devices[0] : undefined;
-  if (only) return { label: only.name, icon: only.kind === 'mac' ? 'desktop' : 'tv' };
-  return { label: devices.some((device) => device.kind === 'mac') ? 'Players' : 'Apple TV', icon: 'tv' };
+  return { label: only ? only.name : 'Apple TV', icon: 'tv' };
 });
 
 export const visibleRoutes = computed<readonly Route[]>(() => {

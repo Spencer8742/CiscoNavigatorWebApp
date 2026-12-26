@@ -22,10 +22,10 @@ const bundle = await build({
   stdin: {
     contents: `export {
         plexChapterAt, plexHome, plexIdle, plexIntroDue, plexLine, plexLive, plexMarkerOf, plexPlayersHere,
-        plexPositionOf, plexPreviewAt, plexSessionsHere, plexSleepLabel, plexTargetName, plexTargetShown,
+        plexPositionOf, plexPreviewAt, plexRoomChoices, plexSessionsHere, plexSleepLabel, plexTargetName, plexTargetShown,
         startPlexAutoSkip,
       } from './state/plex.ts';
-      export { appleTvs, iinaPlayers, selectedAppleTv } from './state/controls.ts';
+      export { appleTvs, selectedAppleTv } from './state/controls.ts';
       export { prefs } from './state/ui.ts';`,
     resolveDir: new URL('../src', import.meta.url).pathname,
   },
@@ -57,11 +57,10 @@ const tv = (id, name) => ({ id, name, reachable: true });
 const TVS = [tv('living-room', 'Living Room'), tv('office', 'Office')];
 
 function reset({
-  panel = null, room = null, selected = null, tvs = TVS, macs = [], shown = null, idle = true, others = true,
+  panel = null, room = null, selected = null, tvs = TVS, shown = null, idle = true, others = true,
 } = {}) {
   globalThis.__panelId = panel;
   mod.appleTvs.value = tvs;
-  mod.iinaPlayers.value = macs;
   mod.selectedAppleTv.value = selected;
   mod.prefs.value = {
     ...mod.prefs.value, plexRoom: room, shownDevices: shown, plexScreensaver: idle, plexOtherPlayers: others,
@@ -90,26 +89,81 @@ test('with no room of its own a panel follows the Apple TV page, then the first 
   assert.equal(mod.plexHome.value, null);
 });
 
-test('a Mac last looked at is the room only when no Apple TV claims the panel', () => {
-  const macs = [{ id: 'studio', name: 'Mac Studio' }];
-  reset({ panel: 'hallway', selected: 'iina:studio', macs });
-  assert.equal(mod.plexHome.value, 'mac:studio');
-  assert.equal(mod.plexTargetName('mac:studio'), 'Mac Studio');
-  reset({ panel: 'office', selected: 'iina:studio', macs });
+const htpc = (playingNow = null) => ({
+  id: 'plex:htpc-machine', name: 'HTPC', product: 'Plex HTPC', appleTv: null, ready: true, sleep: null, playing: playingNow,
+});
+const atv = (id, name, playingNow = null) => ({
+  id: `atv:${id}`, name, product: 'Apple TV', appleTv: id, ready: true, sleep: null, playing: playingNow,
+});
+
+test('Plex HTPC chosen as the room is the room while its app is open', () => {
+  // Chosen in Settings, and open: Play goes there, ahead of the Apple TV the
+  // panel is named after.
+  reset({ panel: 'office', room: 'plex:htpc-machine' });
+  mod.plexLive.value = { players: [atv('office', 'Office'), htpc()], sessions: [] };
+  assert.equal(mod.plexHome.value, 'plex:htpc-machine');
+  assert.equal(mod.plexTargetName(mod.plexHome.value), 'HTPC');
+
+  // Closed, Plex no longer lists it: the room is worked out as Automatic
+  // would, so Play still goes somewhere — and comes back when it opens.
+  mod.plexLive.value = { players: [atv('office', 'Office')], sessions: [] };
   assert.equal(mod.plexHome.value, 'atv:office');
-  // A Mac that has since left the config is not somewhere to play.
-  reset({ panel: 'hallway', selected: 'iina:gone', macs });
-  assert.equal(mod.plexHome.value, 'atv:living-room');
+  mod.plexLive.value = { players: [atv('office', 'Office'), htpc()], sessions: [] };
+  assert.equal(mod.plexHome.value, 'plex:htpc-machine');
+
+  // A panel that keeps other players out does not have it at all.
+  reset({ panel: 'office', room: 'plex:htpc-machine', others: false });
+  assert.equal(mod.plexHome.value, 'atv:office');
+
+  mod.plexLive.value = { players: [], sessions: [] };
+});
+
+test('the idle screen follows a movie playing on Plex HTPC once it is the room', () => {
+  const live = (state) => ({ players: [atv('office', 'Office'), htpc(playing({ state }))], sessions: [] });
+
+  // Automatic: the room is the Office Apple TV, which is idle, so a movie on
+  // the HTPC is not this panel's to show.
+  reset({ panel: 'office' });
+  mod.plexLive.value = live('playing');
+  assert.equal(mod.plexIdle.value, null);
+
+  // With the HTPC as the room it is.
+  reset({ panel: 'office', room: 'plex:htpc-machine' });
+  assert.equal(mod.plexIdle.value?.id, 'plex:htpc-machine');
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexIdle.value, null);
+
+  mod.plexLive.value = { players: [], sessions: [] };
+});
+
+test('Settings offers the Apple TVs, then the other players that are open, as the room', () => {
+  const ids = () => mod.plexRoomChoices.value.map((c) => [c.id, c.name, c.player, c.open]);
+  reset({ panel: 'office' });
+  mod.plexLive.value = { players: [atv('living-room', 'Living Room'), atv('office', 'Office'), htpc()], sessions: [] };
+  assert.deepEqual(ids(), [
+    ['living-room', 'Living Room', false, true],
+    ['office', 'Office', false, true],
+    ['plex:htpc-machine', 'HTPC', true, true],
+  ]);
+
+  // Chosen and then closed, it stays on the list so it can be seen and undone.
+  reset({ panel: 'office', room: 'plex:htpc-machine' });
+  mod.plexLive.value = { players: [atv('office', 'Office')], sessions: [] };
+  assert.deepEqual(ids().at(-1), ['plex:htpc-machine', 'Plex player', true, false]);
+
+  // Other players off: only the Apple TVs, and an Apple TV switched off for
+  // the panel is not offered.
+  reset({ panel: 'office', others: false, shown: ['office'] });
+  mod.plexLive.value = { players: [atv('office', 'Office'), htpc()], sessions: [] };
+  assert.deepEqual(ids(), [['office', 'Office', false, true]]);
+
+  mod.plexLive.value = { players: [], sessions: [] };
 });
 
 test('a panel given one device is that device\'s panel', () => {
   // Nothing chosen, nothing matching: the one device this panel has is its room…
   reset({ panel: 'hallway', selected: 'living-room', shown: ['office'] });
   assert.equal(mod.plexHome.value, 'atv:office');
-  // …a Mac included.
-  const macs = [{ id: 'studio', name: 'Mac Studio' }];
-  reset({ panel: 'hallway', macs, shown: ['iina:studio'] });
-  assert.equal(mod.plexHome.value, 'mac:studio');
 });
 
 test('a device this panel does not have is never its room', () => {
@@ -120,10 +174,10 @@ test('a device this panel does not have is never its room', () => {
   reset({ panel: 'living-room', shown: ['office'] });
   assert.equal(mod.plexHome.value, 'atv:office');
   // …and not when it was the one last opened, on a panel with several.
-  const macs = [{ id: 'studio', name: 'Mac Studio' }];
-  reset({ panel: 'hallway', macs, selected: 'living-room', shown: ['office', 'iina:studio'] });
+  const three = [...TVS, tv('patio', 'Patio')];
+  reset({ panel: 'hallway', tvs: three, selected: 'living-room', shown: ['office', 'patio'] });
   assert.equal(mod.plexHome.value, 'atv:office');
-  reset({ panel: 'hallway', macs, selected: 'iina:studio', shown: ['living-room', 'office'] });
+  reset({ panel: 'hallway', tvs: three, selected: 'patio', shown: ['living-room', 'office'] });
   assert.equal(mod.plexHome.value, 'atv:living-room');
   // A panel with no device at all has nowhere to play without being told.
   reset({ panel: 'office', shown: [] });
@@ -141,14 +195,12 @@ test('among the devices a panel has, the choice and the name still come first', 
 });
 
 test('a device switched off for a panel is gone from everything Plex lists there', () => {
-  const macs = [{ id: 'studio', name: 'Mac Studio' }];
   const player = (id, name, appleTv = null) => ({ id, name, product: 'Plex', appleTv, ready: true, sleep: null, playing: null });
   const session = (id, target) => ({ id, target, title: id });
   mod.plexLive.value = {
     players: [
       player('atv:living-room', 'Living Room', 'living-room'),
       player('atv:office', 'Office', 'office'),
-      player('mac:studio', 'Mac Studio'),
       player('plex:phone', "Sam's iPhone"),
     ],
     sessions: [session('a', 'atv:living-room'), session('b', 'atv:office'), session('c', 'plex:phone'), session('d', null)],
@@ -157,27 +209,26 @@ test('a device switched off for a panel is gone from everything Plex lists there
   const sessions = () => mod.plexSessionsHere.value.map((s) => s.id);
 
   // A panel nobody set up lists the house.
-  reset({ macs });
-  assert.deepEqual(players(), ['atv:living-room', 'atv:office', 'mac:studio', 'plex:phone']);
+  reset();
+  assert.deepEqual(players(), ['atv:living-room', 'atv:office', 'plex:phone']);
   assert.deepEqual(sessions(), ['a', 'b', 'c', 'd']);
 
-  // The living room's panel: the office and the Mac are not there to play
-  // to, move to, or watch over the shoulder of.
-  reset({ macs, shown: ['living-room'] });
+  // The living room's panel: the office is not there to play to, move to,
+  // or watch over the shoulder of.
+  reset({ shown: ['living-room'] });
   assert.deepEqual(players(), ['atv:living-room', 'plex:phone']);
   assert.deepEqual(sessions(), ['a', 'c', 'd']);
   assert.equal(mod.plexTargetShown('atv:office'), false);
-  assert.equal(mod.plexTargetShown('mac:studio'), false);
 
   // With other players off as well, it is the living room's and nothing else.
-  reset({ macs, shown: ['living-room'], others: false });
+  reset({ shown: ['living-room'], others: false });
   assert.deepEqual(players(), ['atv:living-room']);
   assert.deepEqual(sessions(), ['a']);
   assert.equal(mod.plexTargetShown('plex:phone'), false);
 
   // Other players off alone leaves every configured device.
-  reset({ macs, others: false });
-  assert.deepEqual(players(), ['atv:living-room', 'atv:office', 'mac:studio']);
+  reset({ others: false });
+  assert.deepEqual(players(), ['atv:living-room', 'atv:office']);
   assert.deepEqual(sessions(), ['a', 'b']);
 
   mod.plexLive.value = { players: [], sessions: [] };

@@ -1,7 +1,6 @@
 import { logger } from '~/lib/log.ts';
 import type { MediaArt } from '~/http/media-art.ts';
-import type { AppleTvConfig, SshHostConfig } from '@shared/config.ts';
-import type { IinaListener } from '~/iina/index.ts';
+import type { AppleTvConfig } from '@shared/config.ts';
 import type {
   AppleTvCommand,
   AppleTvState,
@@ -18,7 +17,6 @@ import type {
 } from '@shared/protocol.ts';
 import { PLEX_SLEEP_MAX_MINUTES } from '@shared/protocol.ts';
 import { Companion, videoOf } from '~/plex/companion.ts';
-import { PlexIina } from '~/plex/iina.ts';
 import { AUDIO, PLAYABLE, hasStream, kindOf, positionAt } from '~/plex/items.ts';
 import { PlexLibrary } from '~/plex/library.ts';
 import { PlexLiveWatcher } from '~/plex/live.ts';
@@ -27,7 +25,6 @@ import { ID_RE, PlexServer, messageOf, sleep } from '~/plex/server.ts';
 import type { PlexEnv, PlexMetadata } from '~/plex/server.ts';
 import { PlexSubtitles } from '~/plex/subtitles.ts';
 
-export { iinaCommand } from '~/plex/iina.ts';
 export { parseTimelines } from '~/plex/companion.ts';
 export type { PlexEnv } from '~/plex/server.ts';
 
@@ -47,7 +44,6 @@ const log = logger('plex');
  *  - `live.ts`       what every player is doing now, and the remote for each
  *  - `sleep.ts`      stopping a player later: in a while, or at the end
  *  - `subtitles.ts`  finding a subtitle a file does not have, and fetching it
- *  - `iina.ts`       a Mac with IINA, which needs none of the above to play
  *
  * ## Playing
  *
@@ -59,10 +55,8 @@ const log = logger('plex');
  * state — rather than in an AirPlay window.
  *
  * It depends on the player offering remote control ("Advertise as player" in
- * the Plex app's settings). The Apple TV app dropped that for a while, which
- * is why IINA on a Mac exists as somewhere to play that needs nothing from
- * Plex's own apps; with it back, an Apple TV is the first choice again and
- * the panel is its remote for as long as something plays.
+ * the Plex app's settings) — the Apple TV app, and Plex HTPC on a computer,
+ * both do — and the panel is its remote for as long as something plays.
  */
 
 const SORTS: readonly PlexSort[] = ['title', 'added', 'released', 'rating'];
@@ -93,14 +87,6 @@ export interface PlexDeps {
   /** Ask the bridge to do something to an Apple TV. Null on success. */
   appleTvCommand: (device: string, op: AppleTvCommand) => Promise<string | null>;
   openApp: (device: string, bundleId: string) => Promise<string | null>;
-  /** Hosts in `controls.ssh`, current as of now. Those marked `iina` are Plex targets. */
-  sshHosts?: () => SshHostConfig[];
-  /** Run a command on one of them. Null on success. */
-  runSsh?: (host: string, command: string) => Promise<string | null>;
-  /** Follow IINA on a Mac after something is opened there, for watch state. */
-  iinaWatch?: (host: string, listener: IinaListener) => void;
-  /** Send mpv in IINA one command — to add Plex's subtitle files. */
-  iinaMpv?: (host: string, args: (string | number | boolean)[]) => Promise<string | null>;
   /** Told whenever what the players are doing changes. */
   onLive?: (live: PlexLive) => void;
   /** Whether any panel is connected. Players are only followed while one is. */
@@ -133,7 +119,6 @@ export class PlexClient {
   readonly #players: PlexPlayers;
   readonly #companion: Companion;
   readonly #live: PlexLiveWatcher;
-  readonly #iina: PlexIina;
   readonly #subtitles: PlexSubtitles;
   readonly #paceMs: number;
 
@@ -150,7 +135,6 @@ export class PlexClient {
       ...(deps.onLive ? { onChange: deps.onLive } : {}),
       ...(deps.watching ? { watching: deps.watching } : {}),
     });
-    this.#iina = new PlexIina(this.#server, deps);
     this.#paceMs = deps.subtitlePaceMs ?? 1_000;
     this.#subtitles = new PlexSubtitles(this.#server, this.#paceMs);
   }
@@ -285,9 +269,6 @@ export class PlexClient {
       product: 'Apple TV',
       appleTv: tv.id,
     }));
-    for (const mac of this.#iina.macs()) {
-      out.push({ id: `mac:${mac.id}`, name: mac.name, product: 'IINA on Mac', appleTv: null });
-    }
     const hosts = new Set(appleTvs.map((tv) => tv.host));
     for (const player of await this.#players.list()) {
       if (hosts.has(player.host)) continue;
@@ -298,10 +279,6 @@ export class PlexClient {
 
   async play(id: string, target: string, options: PlayOptions | boolean): Promise<void> {
     const opts: PlayOptions = typeof options === 'boolean' ? { resume: options } : options;
-    if (target.startsWith('mac:')) {
-      const start = opts.offsetMs !== undefined ? Math.floor(opts.offsetMs / 1000) : undefined;
-      return this.#iina.play(id, target.slice(4), opts.resume, start);
-    }
     const playlist = opts.of === 'playlist';
     // One transient token for the whole conversation with the player: the
     // probe that finds it, and the command that tells it what to play. A

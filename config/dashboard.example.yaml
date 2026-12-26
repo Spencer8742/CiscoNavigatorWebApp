@@ -865,29 +865,15 @@ controls:
   # different key is refused before any credential is sent. Reinstalled the
   # Mac? Delete its line from that file.
   #
-  # `iina: true` also offers the host as a place to play Plex: the Plex page
-  # lists it, and choosing it opens the file in IINA on that Mac (via an
-  # iina:// link, over this same login). It needs IINA installed and someone
-  # logged in to the Mac, and the Mac must be able to reach PLEX_URL. On
-  # macOS 15+, allow IINA under Privacy & Security > Local Network, or it
-  # opens and plays nothing. `name` is what the Plex page calls it.
-  #
-  # For Plex watch state and the IINA card on the Apple TV page, add the mpv
-  # option input-ipc-server = /tmp/iina-navigator.sock in IINA > Settings >
-  # Advanced (enable advanced settings first). See docs/DEPLOYMENT.md.
-  #
-  # `screens` lists displays IINA can be sent to from the panel: a name and
-  # the display's top-left corner in macOS coordinates (docs/DEPLOYMENT.md
-  # says how to find them). Needs Accessibility for sshd-keygen-wrapper.
+  # To play Plex on a Mac, run Plex HTPC on it with "Advertise as player" on:
+  # it is one of the other Plex players on the Plex page, and can be a
+  # panel's room (Settings > Plex). Playing in IINA was removed; `iina:` and
+  # `screens:` here are ignored.
   ssh: []
   #  - id: mac_studio
   #    name: Mac Studio
   #    host: 192.168.1.200
   #    username: spencer
-  #    iina: true
-  #    screens:
-  #      - { name: Studio Display, x: 0, y: 0 }
-  #      - { name: LG TV, x: 2560, y: 0 }
   #
   #   - { name: Wake Mac, icon: power, ssh: mac_studio, run: caffeinate -u -t 1 }
 

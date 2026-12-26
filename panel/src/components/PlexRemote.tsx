@@ -6,7 +6,6 @@ import { Progress } from '~/components/Progress.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
 import { plex, plexControl } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
-import { iinaPlayers } from '~/state/controls.ts';
 import {
   plexChapterAt,
   plexHome,
@@ -19,7 +18,6 @@ import {
   plexSessionsHere,
   plexSleepLabel,
   plexStateLabel,
-  plexTargetShown,
 } from '~/state/plex.ts';
 import { markActivity, showToast } from '~/state/ui.ts';
 import {
@@ -271,52 +269,52 @@ export function PlexNow({ player, playing, inline = false }: {
           {can('stop') ? <Key icon="stop" label="Stop" onPress={() => send('stop')} /> : null}
         </div>
 
-        <div class="iina-pickers" style={{ '--n': pickColumns(picks) }}>
+        <div class="remote-pickers" style={{ '--n': pickColumns(picks) }}>
           {can('subtitles') ? (
             <Pressable
-              class={picker === 'subtitles' || picker === 'find' ? 'iina-pick is-open' : 'iina-pick'}
+              class={picker === 'subtitles' || picker === 'find' ? 'remote-pick is-open' : 'remote-pick'}
               onPress={() => toggle('subtitles')}
               ariaLabel="Subtitles"
             >
-              <span class="iina-pick-label">Subtitles</span>
+              <span class="remote-pick-label">Subtitles</span>
               <span class="truncate">{chosen(playing.subtitles) ?? 'None'}</span>
             </Pressable>
           ) : null}
           {can('audio') && playing.audio.length > 1 ? (
-            <Pressable class="iina-pick" onPress={() => toggle('audio')} ariaLabel="Audio track">
-              <span class="iina-pick-label">Audio</span>
+            <Pressable class="remote-pick" onPress={() => toggle('audio')} ariaLabel="Audio track">
+              <span class="remote-pick-label">Audio</span>
               <span class="truncate">{chosen(playing.audio) ?? 'Default'}</span>
             </Pressable>
           ) : null}
           {chapters.length ? (
             <Pressable
-              class={picker === 'chapters' ? 'iina-pick is-open' : 'iina-pick'}
+              class={picker === 'chapters' ? 'remote-pick is-open' : 'remote-pick'}
               onPress={() => toggle('chapters')}
               ariaLabel="Chapters"
             >
-              <span class="iina-pick-label">Chapter</span>
+              <span class="remote-pick-label">Chapter</span>
               <span class="truncate">{plexChapterAt(playing, plexPositionOf(playing))?.title ?? 'Choose…'}</span>
             </Pressable>
           ) : null}
           {can('stop') ? (
             <Pressable
-              class={picker === 'sleep' ? 'iina-pick is-open' : player.sleep ? 'iina-pick is-set' : 'iina-pick'}
+              class={picker === 'sleep' ? 'remote-pick is-open' : player.sleep ? 'remote-pick is-set' : 'remote-pick'}
               onPress={() => toggle('sleep')}
               ariaLabel="Sleep timer"
             >
-              <span class="iina-pick-label">Sleep</span>
+              <span class="remote-pick-label">Sleep</span>
               <span class="truncate">{player.sleep ? plexSleepLabel(player.sleep) : 'Off'}</span>
             </Pressable>
           ) : null}
           {direct.map((place) => (
             <Pressable
               key={place.id}
-              class="iina-pick plex-move"
+              class="remote-pick plex-move"
               onPress={() => move(place)}
               disabled={moving !== null}
               ariaLabel={`Move to ${place.name}`}
             >
-              <span class="iina-pick-label">{moving === place.id ? 'Moving to' : 'Move to'}</span>
+              <span class="remote-pick-label">{moving === place.id ? 'Moving to' : 'Move to'}</span>
               <span class="plex-move-name">
                 {moving === place.id ? <span class="spinner plex-spinner" /> : null}
                 <span class="truncate">{place.name}</span>
@@ -325,12 +323,12 @@ export function PlexNow({ player, playing, inline = false }: {
           ))}
           {more ? (
             <Pressable
-              class="iina-pick plex-move"
+              class="remote-pick plex-move"
               onPress={() => toggle('move')}
               disabled={moving !== null}
               ariaLabel="Move somewhere else"
             >
-              <span class="iina-pick-label">{moving && !direct.some((d) => d.id === moving) ? 'Moving' : 'Move to'}</span>
+              <span class="remote-pick-label">{moving && !direct.some((d) => d.id === moving) ? 'Moving' : 'Move to'}</span>
               <span class="plex-move-name">
                 {moving && !direct.some((d) => d.id === moving) ? <span class="spinner plex-spinner" /> : null}
                 <span>{direct.length ? 'Elsewhere…' : 'Choose…'}</span>
@@ -376,18 +374,18 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
   if (!marker && !playing.next) return null;
 
   return (
-    <div class="iina-skip-row">
+    <div class="remote-skip-row">
       {marker ? (
-        <Pressable class="iina-skip" onPress={onSkip}>
+        <Pressable class="remote-skip" onPress={onSkip}>
           {marker.kind === 'intro' ? 'Skip Intro' : 'Skip Credits'}
           <Icon name="forward" size="1.1rem" />
         </Pressable>
       ) : null}
       {playing.next ? (
-        <Pressable class="iina-next" onPress={onNext} ariaLabel={`Play next: ${playing.next.title}`}>
+        <Pressable class="remote-next" onPress={onNext} ariaLabel={`Play next: ${playing.next.title}`}>
           <Artwork src={playing.next.art} icon="tv" />
-          <span class="iina-next-text">
-            <span class="iina-next-label">Up next</span>
+          <span class="remote-next-text">
+            <span class="remote-next-label">Up next</span>
             <span class="truncate">{playing.next.title}</span>
           </span>
           <Icon name="play" size="1.2rem" />
@@ -587,9 +585,6 @@ function destinationsFrom(id: string): Destination[] {
     ...players
       .filter((player) => player.appleTv !== null)
       .map((player) => ({ id: player.id, name: player.name, appleTv: true })),
-    ...iinaPlayers.value
-      .filter((mac) => plexTargetShown(`mac:${mac.id}`))
-      .map((mac) => ({ id: `mac:${mac.id}`, name: mac.name, appleTv: false })),
     ...players
       .filter((player) => player.appleTv === null && player.ready)
       .map((player) => ({ id: player.id, name: player.name, appleTv: false })),

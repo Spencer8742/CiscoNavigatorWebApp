@@ -474,10 +474,10 @@ whatever Plex is playing in each room.
   with `id: office` — then the only device the panel has, when Settings ›
   Playback devices leaves it one, and otherwise the one last opened.
   Settings › Plex › *This panel's room* sets it by hand, among the devices
-  the panel has.
-- **Which devices a panel has: a panel for each room.** The Apple TVs, and
-  the Macs that play through IINA, share one page in the navigation, with a
-  tab for each. Settings › Playback devices has a switch per device, kept
+  the panel has and the other Plex players that are open, such as Plex
+  HTPC.
+- **Which devices a panel has: a panel for each room.** The Apple TVs share
+  one page in the navigation, with a tab for each. Settings › Playback devices has a switch per device, kept
   per panel, and a device switched off there is gone from that panel
   altogether: it has no tab, Plex does not offer it under *Play on* or
   *Move to*, it is not in the row of rooms along the foot of the Plex page,
@@ -506,70 +506,20 @@ whatever Plex is playing in each room.
   panel is connected and something is playing, and every ten seconds
   otherwise; nothing is asked of an Apple TV that is off. The server's own
   list of sessions fills in for a player that will not say.
-- **Macs with IINA.** A host in `controls.ssh` with `iina: true` is listed
-  after the Apple TVs. Choosing it logs in over SSH and opens the original
-  file in IINA, straight from the server: no transcoding, and no Plex app
-  involved. It needs Remote Login on the Mac, IINA installed, and someone
-  logged in at the Mac. On macOS 15 and later IINA also needs **Local
-  Network** access (System Settings › Privacy & Security › Local Network):
-  without it IINA opens, shows its Open URL window with the Plex address in
-  it, and plays nothing. Launched over SSH it may never get to ask, so open
-  any LAN URL in IINA by hand once (File › Open URL) and allow it. The link
-  carries a short-lived token from your server, not `PLEX_TOKEN`. One file
-  at a time: pick an episode rather than a season. A film can be *moved* to
-  a Mac from an Apple TV like any other room.
-- **Infuse is no longer a place to play.** `infuse: true` under a
-  `controls.ssh` host is ignored, with a line in the log saying so; remove
-  it when convenient.
-- **IINA's mpv socket — for watch state and the controls.** Turn on IINA ›
-  Settings › Advanced › *Enable advanced settings*, and under *Additional
-  mpv options* add `input-ipc-server` with the value
-  `/tmp/iina-navigator.sock`. Restart IINA once. With that set:
-  - **Watch state syncs.** The backend reads IINA's position every few
-    seconds over one SSH connection and reports it to your server as a Plex
-    player would: resume points follow what you watched, the film shows
-    under Now Playing on the Plex dashboard as *IINA* on your Mac, and at
-    90% it is marked watched.
-  - **The Mac gets a tab on the device page**, beside the Apple TVs:
-    the poster and title, a seek bar, back 10 s / play-pause / forward
-    30 s / stop / fullscreen, and two volumes — IINA's own, and the Mac's
-    output (hidden when the output has none, as over HDMI).
-  - **Skip Intro / Skip Credits** appear while Plex's intro and credits
-    markers are on screen (Plex detects them; turn it on under Settings >
-    Library if your server does not).
-  - **Up Next.** For an episode, the next one is offered from the credits
-    (or the last two minutes) and plays on its own when IINA closes the
-    finished file.
-  - **Subtitles, audio and speed** pickers on the card. Subtitles Plex
-    keeps beside the file are added to IINA, which cannot otherwise see
-    them in a stream.
-  - **Continue Watching** posters on the card while nothing plays.
-  - **Display.** IINA ignores mpv's screen options, so to send it to
-    another display the backend moves IINA's window there with System
-    Events and goes fullscreen. List the displays under the Mac in
-    `controls.ssh` with the top-left corner of each in macOS's
-    coordinates:
-
-    ```yaml
-    screens:
-      - { name: Studio Display, x: 0, y: 0 }
-      - { name: LG TV, x: 2560, y: 0 }
-    ```
-
-    To find them, run this on the Mac (in Terminal, not over SSH):
-    `osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.js.map(s => { const f = s.frame; return [s.localizedName.js, f.origin.x, $.NSScreen.screens.js[0].frame.size.height - f.origin.y - f.size.height] })'`
-    — each line is a name, x and y. macOS must allow the SSH login to
-    control the window: add `/usr/libexec/sshd-keygen-wrapper` under
-    Privacy & Security > Accessibility (the panel says so if it is
-    missing).
-
-  Without the setting, playback still works; Plex is simply not told, and
-  the controls say the socket is not set up. Nothing keeps running on the
-  Mac afterwards: the status loop ends on its own a couple of minutes after
-  IINA stops answering.
-- **Other Plex players** that are running on the LAN (a Shield, a smart TV
-  app, Plex HTPC) are listed below the Apple TVs, as found by your server
-  and by plex.tv, and get the same remote when they answer it.
+- **Macs: Plex HTPC, not IINA.** Playing on a Mac in IINA, and the IINA
+  tab on the device page, were removed: run Plex HTPC on the Mac instead,
+  with *Advertise as player* on in its settings, and it is one of the
+  *other Plex players* below. `iina:` and `screens:` under a `controls.ssh`
+  host are ignored, with a line in the log saying so; remove them when
+  convenient. The same goes for `infuse: true`, removed earlier.
+- **Other Plex players** that are running on the LAN (Plex HTPC on a
+  computer, a Shield, a smart TV app) are listed below the Apple TVs, as
+  found by your server and by plex.tv, and get the same remote when they
+  answer it. One of them can be a panel's room — Settings › Plex › *This
+  panel's room* lists them while their app is open — which is how Plex HTPC
+  on the computer beside a panel gets Play without asking, and the idle
+  screen. While that app is closed the panel works its room out as it does
+  by default, and goes back to the player when it opens.
 
 The token never reaches the panel or a player; artwork is proxied like the
 music browser's covers.

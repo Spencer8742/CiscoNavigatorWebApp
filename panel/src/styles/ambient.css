@@ -336,24 +336,13 @@ html[data-look='ambient'] .screen-sub {
   color: var(--text-dim);
 }
 
-/* ── Gravity ──────────────────────────────────────────────────────────────
-   Content sinks. A screen with a few keys on it sits low, on the dark of the
-   hills where white type is at its most legible, and leaves the sky open
-   above; a screen with a long list still fills the height and scrolls,
-   because a body only ever shrinks to its content, never past the room it
-   has.
-
-   Only the flow. A layout arranged in the editor is a picture of the whole
-   page and keeps every box where it was put. */
-html[data-look='ambient'] .screen {
-  justify-content: flex-end;
-}
-
-html[data-look='ambient'] .arrange:not([data-free]),
-html[data-look='ambient'] .arrange:not([data-free]) > .screen-body,
-html[data-look='ambient'] .screen > .screen-body {
-  flex: 0 1 auto;
-}
+/* ── Top down ─────────────────────────────────────────────────────────────
+   Every screen starts at the top, as it does in Classic: the head where the
+   eye looks for it, and the body taking the height that is left. Ambient used
+   to sink a short screen to the bottom, on the dark of the hills, which put
+   each page's title at a different height and left the device page's card
+   floating under a strip of sky; a screen is the same shape from page to
+   page instead. */
 
 /* The head of a page whose only item names itself: nothing but the lock. */
 html[data-look='ambient'] .screen-head.is-bare {

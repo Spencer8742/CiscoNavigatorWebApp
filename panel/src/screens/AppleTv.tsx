@@ -2,16 +2,14 @@ import { useEffect } from 'preact/hooks';
 import { AppleTvRemote, appleTvStatus } from '~/components/AppleTvRemote.tsx';
 import { Empty } from '~/components/Empty.tsx';
 import { Icon } from '~/components/Icon.tsx';
-import { IinaRemote, iinaStatus } from '~/components/IinaRemote.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { appleTvCommand } from '~/net/socket.ts';
-import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
+import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
 import { activeDevice, markActivity, panelDevices, playbackDevices } from '~/state/ui.ts';
 import { Arrange, tagFlow } from '~/layout/Arrange.tsx';
 
 /**
- * The playback devices: each Apple TV, and IINA on each Mac marked
- * `iina: true` — the other place Plex plays.
+ * The playback devices: each Apple TV in `controls.appleTvs`.
  *
  * One page, one item in the navigation, showing one device at a time. Which
  * devices are on it is the panel's own list (Settings › Playback devices),
@@ -25,9 +23,7 @@ import { Arrange, tagFlow } from '~/layout/Arrange.tsx';
 export function AppleTv() {
   const screens = panelDevices.value;
   const device = activeDevice.value;
-  const tv = device?.kind === 'apple-tv' ? appleTvs.value.find((item) => item.id === device.key) ?? null : null;
-  const mac =
-    device?.kind === 'mac' ? iinaPlayers.value.find((item) => `iina:${item.id}` === device.key) ?? null : null;
+  const tv = device ? appleTvs.value.find((item) => item.id === device.key) ?? null : null;
 
   // Arriving here with nothing chosen, or with a device this panel no longer
   // has, is arriving at the first one: say so, so that Plex's "the one last
@@ -37,7 +33,7 @@ export function AppleTv() {
     if (key && key !== selectedAppleTv.value) selectedAppleTv.value = key;
   }, [key]);
 
-  const status = tv ? appleTvStatus(tv) : mac ? iinaStatus(mac) : null;
+  const status = tv ? appleTvStatus(tv) : null;
 
   const switcher =
     screens.length > 1 ? (
@@ -59,14 +55,13 @@ export function AppleTv() {
 
   const remote = (
     <div class="screen-body device-body scroll">
-      {tv ? <AppleTvRemote tv={tv} /> : mac ? <IinaRemote player={mac} /> : playbackDevices.value.length ? (
+      {tv ? <AppleTvRemote tv={tv} /> : playbackDevices.value.length ? (
         <Empty icon="tv" title="No device on this panel">
           Turn one on under <strong>Settings › Playback devices</strong>.
         </Empty>
       ) : (
         <Empty icon="tv" title="No Apple TVs configured">
-          Add devices under <code>controls.appleTvs</code> in <code>dashboard.yaml</code>, or a Mac
-          under <code>controls.ssh</code> with <code>iina: true</code>.
+          Add them under <code>controls.appleTvs</code> in <code>dashboard.yaml</code>.
         </Empty>
       )}
     </div>

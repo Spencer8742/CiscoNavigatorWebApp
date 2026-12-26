@@ -358,7 +358,7 @@ export function Settings() {
               ) : null}
             </div>
             <p class="settings-note">
-              Which Apple TVs and Macs this panel has. They share one page in the navigation
+              Which Apple TVs this panel has. They share one page in the navigation
               {' '}— named after the device when there is only one — and a device switched off
               here is gone from this panel altogether: off that page, and not somewhere Plex
               offers to play, move things to, or show as a room. So a panel in the living room
@@ -366,9 +366,9 @@ export function Settings() {
               Each panel keeps its own choice.
               {h?.plex === true ? (
                 <>
-                  {' '}<strong>Other Plex players</strong> is everything not listed here — a
-                  phone, a tablet, a television's own Plex app; switch it off as well to keep a
-                  room's panel to that room.
+                  {' '}<strong>Other Plex players</strong> is everything not listed here — Plex
+                  HTPC on a computer, a phone, a tablet, a television's own Plex app; switch it off
+                  as well to keep a room's panel to that room.
                 </>
               ) : null}
             </p>

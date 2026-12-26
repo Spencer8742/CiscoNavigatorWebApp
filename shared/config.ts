@@ -992,23 +992,6 @@ export interface SshHostConfig {
   username: string;
   /** What the panel calls it, where it is named. Defaults to the id. */
   name: string;
-  /**
-   * A Mac with IINA on it, offered as a place to play Plex. The backend opens
-   * the file in IINA over this same SSH connection, so nothing about Plex's
-   * own apps has to cooperate.
-   */
-  iina: boolean;
-  /**
-   * Displays on this Mac IINA can be sent to: a name for the panel and the
-   * top-left corner of the display in macOS's global coordinates.
-   */
-  screens: SshScreenConfig[];
-}
-
-export interface SshScreenConfig {
-  name: string;
-  x: number;
-  y: number;
 }
 
 /** One launchable app deliberately exposed as a shortcut on the wall panel. */
