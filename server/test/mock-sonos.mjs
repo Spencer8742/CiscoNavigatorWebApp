@@ -356,6 +356,41 @@ export class MockSonos {
   failing = false;
 
   /**
+   * How real hardware behaves over time, which the plain mock leaves out.
+   *
+   * Off by default, so a test that asserts what was SENT stays instant. Turned
+   * on by the tests about what a person sees: a speaker takes a moment to
+   * answer, a regroup is announced a second after it was accepted, and a
+   * queue holds particular songs in a particular order.
+   *
+   * - `latency`: milliseconds a speaker takes to answer a named action,
+   *   `{ AddURIToQueue: 150 }`. The action takes effect when it answers.
+   * - `regroupMs`: how long after a speaker accepts a join or a leave the
+   *   household announces the new groups. Its own transport event, which says
+   *   only that it stopped being its own source, goes out at once.
+   * - `queue`: keep a real queue per speaker. `Seek`, `Next`, `Previous` and
+   *   `Play` then move through it, and what is playing is whichever song the
+   *   speaker was actually told to play.
+   * - `strictJoin`: refuse a join that names a follower rather than the
+   *   group's coordinator.
+   * - `handover`: when a coordinator leaves its own group, the rooms it led
+   *   carry on with the music under the first of them, and the one that left
+   *   is silent with nothing loaded.
+   * - `refuseJoin`: uuids of speakers that fault when told to join a group.
+   */
+  realism = {
+    latency: {},
+    regroupMs: 0,
+    queue: false,
+    strictJoin: false,
+    handover: false,
+    refuseJoin: [],
+  };
+
+  /** With `realism.queue`: what each speaker's queue holds. uuid → [{ uri, title }]. */
+  queues = new Map();
+
+  /**
    * Accept subscriptions and then never deliver anything.
    *
    * This is what a Docker bridge network looks like from the backend's side:
@@ -438,6 +473,65 @@ export class MockSonos {
     await this.#notifyTopology();
   }
 
+  /**
+   * A regroup a speaker was TOLD to make, as against one that simply happened.
+   *
+   * With `realism.regroupMs` the household takes that long to announce it, and
+   * in the meantime the speaker says what a real one says straight away: that
+   * its own transport stopped. That event describes the old groups, which is
+   * the moment a controller that trusts it draws the speaker back where it was.
+   */
+  #commandedRegroup(uuid, coordinator) {
+    const wait = this.realism.regroupMs;
+    const apply = () => {
+      if (this.#stopped) return;
+      if (uuid === coordinator && this.realism.handover && this.#handOver(uuid)) return;
+      void this.regroup(uuid, coordinator);
+    };
+    if (wait <= 0) {
+      apply();
+      return;
+    }
+    // A speaker that leads others and leaves them does not stop first: the
+    // music carries on in the rooms it led, and it falls silent as it goes.
+    const leading =
+      uuid === coordinator &&
+      this.realism.handover &&
+      [...this.#speakers.values()].some(
+        (s) => s.zone.coordinator === uuid && s.zone.uuid !== uuid && !s.zone.invisible,
+      );
+    if (!leading) void this.set(uuid, { transportState: 'STOPPED' });
+    setTimeout(apply, wait);
+  }
+
+  /**
+   * A coordinator leaves its own group. The rooms it led keep the music, under
+   * the first of them; the one that left ends up alone with nothing loaded.
+   * Returns false when it led nobody, which is an ordinary no-op.
+   */
+  #handOver(uuid) {
+    const leaver = this.zone(uuid);
+    const rest = [...this.#speakers.values()]
+      .map((speaker) => speaker.zone)
+      .filter((zone) => zone.coordinator === uuid && zone.uuid !== uuid && !zone.invisible);
+    const next = rest[0];
+    if (!next) return false;
+
+    for (const zone of rest) zone.coordinator = next.uuid;
+    for (const key of ['transportState', 'track', 'nrTracks', 'trackNo', 'relTime', 'duration', 'playMode']) {
+      next[key] = leaver[key];
+    }
+    if (this.queues.has(uuid)) this.queues.set(next.uuid, this.queues.get(uuid));
+    this.queues.delete(uuid);
+    this.transport.set(next.uuid, `x-rincon-queue:${next.uuid}#0`);
+    Object.assign(leaver, { transportState: 'STOPPED', track: null, nrTracks: 0, trackNo: 0 });
+
+    void this.#notifyTopology();
+    void this.#notifyTransport(next.uuid);
+    void this.#notifyTransport(uuid);
+    return true;
+  }
+
   #handle(zone, req, res) {
     if (req.method === 'SUBSCRIBE' || req.method === 'UNSUBSCRIBE') {
       this.#subscription(zone, req, res);
@@ -484,11 +578,20 @@ export class MockSonos {
     req.on('data', (chunk) => {
       raw += chunk;
     });
-    req.on('end', () => {
+    req.on('end', async () => {
       this.calls.push({ uuid: zone.uuid, service, action, args: soapArgs(raw) });
 
       if (this.failing) {
         this.#fault(res, 500);
+        return;
+      }
+
+      // A real speaker thinks before it answers, longest when it has to ask a
+      // music service about what it was handed.
+      const wait = this.realism.latency[action] ?? 0;
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+      if (this.#stopped) {
+        res.destroy();
         return;
       }
 
@@ -647,6 +750,19 @@ export class MockSonos {
     }
   }
 
+  /** With `realism.queue`: the speaker's source becomes its own queue. */
+  #pointAtQueue(uuid) {
+    const held = this.queues.get(uuid) ?? [];
+    const zone = this.zone(uuid);
+    const trackNo = held.length === 0 ? 0 : Math.min(Math.max(zone.trackNo, 1), held.length);
+    void this.set(uuid, {
+      transportState: 'STOPPED',
+      nrTracks: held.length,
+      trackNo,
+      track: trackNo === 0 ? null : trackOf(held[trackNo - 1]),
+    });
+  }
+
   /** A UPnP fault, in the shape a real speaker sends: HTTP 500 with a code. */
   #fault(res, code) {
     res.writeHead(500, { 'content-type': 'text/xml; charset="utf-8"' });
@@ -745,22 +861,55 @@ export class MockSonos {
 
       case 'Next':
       case 'Previous':
-      case 'Seek':
+      case 'Seek': {
+        if (!this.realism.queue) return ack(action);
+        if (action === 'Seek' && args.Unit !== 'TRACK_NR') return ack(action);
+
+        // Moving through a queue only means something while the speaker's
+        // source IS its queue. Aimed at a radio station it has no tracks.
+        const onQueue = (this.transport.get(zone.uuid) ?? '').startsWith('x-rincon-queue:');
+        if (!onQueue) return { fault: 701 };
+
+        const held = this.queues.get(zone.uuid) ?? [];
+        const target =
+          action === 'Seek'
+            ? Number.parseInt(args.Target ?? '0', 10)
+            : zone.trackNo + (action === 'Next' ? 1 : -1);
+        // 711 is "illegal seek target": a track number the queue does not have.
+        if (!(target >= 1 && target <= held.length)) return { fault: 711 };
+        void this.set(zone.uuid, { trackNo: target, track: trackOf(held[target - 1]) });
         return ack(action);
+      }
 
       case 'SetAVTransportURI': {
         const uri = args.CurrentURI ?? '';
-        this.transport.set(zone.uuid, uri);
 
         // `x-rincon:<uuid>` is how a speaker is told to follow another. It is
         // not an obvious API and it is the only local way to group.
         const leader = /^x-rincon:(.+)$/.exec(uri)?.[1];
-        if (leader) void this.regroup(zone.uuid, leader);
+        if (leader && (this.realism.refuseJoin ?? []).includes(zone.uuid)) return { fault: 800 };
+        if (leader && this.realism.strictJoin && this.zone(leader).coordinator !== leader) {
+          return { fault: 800 };
+        }
+        this.transport.set(zone.uuid, uri);
+
+        if (leader) {
+          /*
+           * `x-rincon:` names the speaker to follow, and following means
+           * following a COORDINATOR. What a real speaker does when pointed at
+           * a follower is not something to depend on, so with `strictJoin`
+           * the mock refuses it: a controller that names whichever speaker
+           * happens to be on screen finds out here.
+           */
+          this.#commandedRegroup(zone.uuid, leader);
+        } else if (this.realism.queue && uri.startsWith('x-rincon-queue:')) {
+          this.#pointAtQueue(zone.uuid);
+        }
         return ack(action);
       }
 
       case 'BecomeCoordinatorOfStandaloneGroup':
-        void this.regroup(zone.uuid, zone.uuid);
+        this.#commandedRegroup(zone.uuid, zone.uuid);
         return ack(action);
 
       case 'DelegateGroupCoordinationTo': {
@@ -791,6 +940,21 @@ export class MockSonos {
           );
         }
 
+        if (this.realism.queue) {
+          const list = this.queues.get(zone.uuid) ?? [];
+          const title = /<dc:title>([^<]*)<\/dc:title>/.exec(args.EnqueuedURIMetaData ?? '')?.[1] ?? uri;
+          list.push({ uri, title });
+          this.queues.set(zone.uuid, list);
+          this.queueLength.set(zone.uuid, list.length);
+          void this.set(zone.uuid, { nrTracks: list.length });
+          return (
+            '<u:AddURIToQueueResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">' +
+            `<FirstTrackNumberEnqueued>${list.length}</FirstTrackNumberEnqueued>` +
+            `<NumTracksAdded>1</NumTracksAdded><NewQueueLength>${list.length}</NewQueueLength>` +
+            '</u:AddURIToQueueResponse>'
+          );
+        }
+
         this.queueLength.set(zone.uuid, held + 1);
         return (
           '<u:AddURIToQueueResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">' +
@@ -802,6 +966,16 @@ export class MockSonos {
 
       case 'RemoveAllTracksFromQueue':
         this.queueLength.set(zone.uuid, 0);
+        if (this.realism.queue) {
+          this.queues.set(zone.uuid, []);
+          // Emptying the queue a speaker is playing from stops it: there is
+          // nothing left to play.
+          const onQueue = (this.transport.get(zone.uuid) ?? '').startsWith('x-rincon-queue:');
+          void this.set(zone.uuid, {
+            nrTracks: 0,
+            ...(onQueue ? { trackNo: 0, track: null, transportState: 'STOPPED' } : {}),
+          });
+        }
         return ack(action);
 
       case 'RemoveTrackFromQueue':
@@ -1024,6 +1198,11 @@ function searchOf(containers, objectId) {
   if (!rows || term.length === 0) return null;
 
   return rows.filter((r) => r.title.toLowerCase().includes(term));
+}
+
+/** What a queued entry looks like once it is the current track. */
+function trackOf(entry) {
+  return { title: entry.title, creator: null, album: null, albumArtURI: null, duration: '0:03:00' };
 }
 
 /** DIDL-Lite for a browse result, before escaping. */

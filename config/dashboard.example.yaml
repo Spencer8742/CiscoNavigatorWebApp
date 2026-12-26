@@ -297,7 +297,8 @@ media:
       name: Kitchen
 
   # Which player to show first. 'active' picks whichever is currently playing,
-  # falling back to the first in the list. Or name an entity_id.
+  # falling back to the first in the list, and stays on it while it changes
+  # songs or while somebody is using the screen. Or name an entity_id.
   default: active
 
   # Volume step for the +/- buttons, as a fraction (0.05 = 5%).

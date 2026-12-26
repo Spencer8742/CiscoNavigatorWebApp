@@ -160,7 +160,10 @@ export interface Player {
   canGroupWith: string[];
   /** The queue driving this player — the id every queue command needs. */
   queueId: string | null;
-  /** Group volume when this is a group leader, else the player's own. */
+  /**
+   * The level of the group this player is in: the mean of its speakers' own
+   * volumes, which for a speaker on its own is simply its own.
+   */
   groupVolume: number | null;
   /** What is on it right now. */
   media: NowPlaying | null;
@@ -206,6 +209,14 @@ export interface PlayerQueue {
   shuffle: boolean;
   /** 'off' | 'one' | 'all'. */
   repeat: string;
+  /**
+   * Changes whenever this backend alters what the queue holds.
+   *
+   * `count` and `index` both survive a reorder, and the rows of a queue are
+   * named by POSITION (`Q:0/5`), so a list drawn before the reorder would go
+   * on offering to play or remove whatever now sits at each old position.
+   */
+  rev: number;
 }
 
 /** One row of a queue. */
@@ -561,9 +572,10 @@ export type MusicCommand =
   /**
    * Volume for the whole group at once, 0-100.
    *
-   * Sonos scales every member proportionally and keeps their relative balance,
-   * which is what makes it different from setting each speaker in turn — that
-   * would flatten a deliberately quiet speaker up to match the others.
+   * Every speaker in the group moves and their balance is kept, which is what
+   * makes it different from setting each one to the same number: that would
+   * flatten a deliberately quiet speaker up to match the others. The
+   * arithmetic is shared/volume.ts, the same the panel draws with.
    */
   | { verb: 'groupVolume'; player: string; level: number }
   /** Tone, −10 to +10. Per speaker, like volume. */

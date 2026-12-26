@@ -371,6 +371,11 @@ async function main(): Promise<void> {
       // equivalent of "the light is probably still on".
       hub.broadcastHealth(getHealth());
     },
+    onExpectationLapsed() {
+      // A regroup was asked for and the household never announced it: draw
+      // the groups as they really are again.
+      sonosStore.regrouped();
+    },
   });
 
   /*

@@ -1,10 +1,11 @@
-import { computed } from '@preact/signals';
+import { computed, effect, signal } from '@preact/signals';
 import { entity } from '~/state/entities.ts';
 import { players } from '~/state/players.ts';
 import { homeConfig, mediaConfig, roomsById } from '~/config/index.ts';
 import { activeRoom, prefs } from '~/state/ui.ts';
 import { countsAsOn, describe, type EntityDescriptor } from '~/domains/registry.ts';
 import type { NowPlaying } from '@shared/protocol.ts';
+import { followPlayers, newShownState } from '~/state/shown-player.ts';
 
 /**
  * Derived views over the entity store.
@@ -202,6 +203,30 @@ export const speakers = computed<SpeakerInfo[]>(() => {
   }));
 });
 
+/* ── Which speaker to show ────────────────────────────────────────────── */
+
+const shown = newShownState();
+const shownPlayer = signal('');
+let lookAgain: ReturnType<typeof setTimeout> | undefined;
+
+/**
+ * Somebody is using the controls for the speaker on screen: do not change it
+ * automatically for the next `ms`. A speaker picked by hand is unaffected.
+ */
+export function keepShownPlayer(ms: number): void {
+  shown.busyUntil = Math.max(shown.busyUntil, Date.now() + ms);
+}
+
+function follow(): void {
+  clearTimeout(lookAgain);
+  lookAgain = undefined;
+  const wait = followPlayers(shown, speakers.value, mediaConfig.value.default, Date.now());
+  shownPlayer.value = shown.id;
+  if (wait !== null) lookAgain = setTimeout(follow, wait + 10);
+}
+
+effect(follow);
+
 /**
  * The player the panel should show when the user has not picked one.
  *
@@ -209,32 +234,11 @@ export const speakers = computed<SpeakerInfo[]>(() => {
  * always what you want on a wall panel: you walked over because music is
  * playing, and it should already be showing rather than making you find which
  * of five speakers it is.
+ *
+ * It is steadier than "whatever is playing this instant", though: see
+ * state/shown-player.ts.
  */
-export const defaultPlayerId = computed<string>(() => {
-  const cfg = mediaConfig.value;
-  const all = speakers.value;
-  const first = all[0]?.id ?? '';
-
-  if (cfg.default !== 'active') {
-    const named = all.find(
-      (s) => s.id === cfg.default || s.name.toLowerCase() === cfg.default.toLowerCase(),
-    );
-    return named?.id ?? first;
-  }
-
-  // A synced follower is playing the same thing as its leader; showing the
-  // leader is what someone means by "what's playing".
-  const playing = all.filter((s) => s.state === 'playing' && !s.syncedTo);
-  if (playing[0]) return playing[0].id;
-
-  for (const s of all) {
-    if (s.state === 'playing') return s.id;
-  }
-  for (const s of all) {
-    if (s.state === 'paused' || s.state === 'buffering') return s.id;
-  }
-  return first;
-});
+export const defaultPlayerId = computed<string>(() => shownPlayer.value);
 
 /** True when a speaker is actively producing sound. */
 export const anythingPlaying = computed<boolean>(() =>

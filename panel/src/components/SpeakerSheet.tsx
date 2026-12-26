@@ -1,8 +1,9 @@
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
+import { useGroupVolume, volumeMembers } from '~/components/GroupVolume.tsx';
 import * as act from '~/state/actions.ts';
-import type { SpeakerInfo } from '~/state/selectors.ts';
+import { speakers, type SpeakerInfo } from '~/state/selectors.ts';
 
 /**
  * The rest of what the Sonos app can do to a speaker.
@@ -20,6 +21,25 @@ import type { SpeakerInfo } from '~/state/selectors.ts';
  * facts about the music rather than about a room. The headings say so rather
  * than leaving somebody to discover it by being surprised.
  */
+
+function AllRooms({ player }: { player: SpeakerInfo }) {
+  const group = useGroupVolume(volumeMembers(player, speakers.value));
+
+  return (
+    <>
+      <h3 class="section-title">All rooms</h3>
+      <div class="tone-row">
+        <Icon name="volume" size="1.2rem" />
+        <Slider
+          value={group.level}
+          ariaLabel="Group volume"
+          readout={`${group.level}%`}
+          onChange={group.onChange}
+        />
+      </div>
+    </>
+  );
+}
 
 /** The offers on the sleep row. Sonos's own app uses roughly these. */
 const SLEEP_MINUTES = [15, 30, 45, 60];
@@ -52,25 +72,11 @@ export function SpeakerSheet({
 
         <div class="sheet-body scroll">
           {/*
-            Group volume, only when there is a group. Sonos scales the members
-            proportionally, so a speaker somebody turned down on purpose stays
-            quieter than the rest — which is exactly what setting each one in
-            turn would destroy.
+            Group volume, only when there is a group. Every speaker moves, and
+            the balance between them is kept: one somebody turned down on
+            purpose stays quieter than the rest.
           */}
-          {grouped && player.groupVolume !== null ? (
-            <>
-              <h3 class="section-title">All rooms</h3>
-              <div class="tone-row">
-                <Icon name="volume" size="1.2rem" />
-                <Slider
-                  value={player.groupVolume}
-                  ariaLabel="Group volume"
-                  readout={`${player.groupVolume}%`}
-                  onChange={(v, final) => act.setGroupVolume(player.id, v, final)}
-                />
-              </div>
-            </>
-          ) : null}
+          {grouped ? <AllRooms player={player} /> : null}
 
           <h3 class="section-title">Sound in this room</h3>
 

@@ -8,6 +8,7 @@ import type { SonosZone } from '~/sonos/topology.ts';
 import type { UriRegistry } from '~/sonos/uris.ts';
 import type { MediaShelf } from '~/sonos/shelf.ts';
 import type { Enqueue, MusicCommand } from '@shared/protocol.ts';
+import { scaleVolumes } from '@shared/volume.ts';
 
 const log = logger('sonos-cmd');
 
@@ -43,6 +44,18 @@ const log = logger('sonos-cmd');
  * `docs/SONOS.md` §15 phase 3 called for refusing such a command instead.
  * Routing is the better answer: the panel legitimately shows a follower, and
  * its transport buttons should work rather than explain themselves.
+ *
+ * ## One thing at a time, per group
+ *
+ * Playing something is five requests to one speaker: empty the queue, add the
+ * item, point the transport at the queue, seek to it, play. Two of those
+ * running at once for the same group interleave, and the result is whichever
+ * song lost the race: pick one track, pick another before the first has
+ * started, and both are queued and the FIRST one plays. So everything that
+ * touches a group's transport or queue waits its turn behind whatever that
+ * group was asked before it (`#inOrder`). Volume and mute do not wait: they
+ * belong to a speaker, they are one request, and a volume slider must not sit
+ * behind a music service taking two seconds to answer.
  */
 
 /** A group cannot sensibly be larger than a household. */
@@ -50,11 +63,32 @@ const MAX_MEMBERS = 32;
 
 const REPEAT_MODES = new Set(['off', 'one', 'all']);
 
+/** Verbs that change who is grouped with whom. They share one queue of their own. */
+const GROUPING = new Set(['group', 'ungroup', 'handoff']);
+
+/** Verbs that alter what a queue HOLDS, as opposed to where in it we are. */
+const QUEUE_EDITS = new Set(['playItem', 'queueMove', 'queueRemove', 'queueClear']);
+
+/** Verbs for one speaker and one request: nothing to wait behind. */
+const IMMEDIATE = new Set([
+  'volume',
+  'mute',
+  'groupVolume',
+  'bass',
+  'treble',
+  'loudness',
+  'power',
+  'pin',
+  'favorite',
+]);
+
 export class SonosCommands {
   readonly #client: SonosClient;
   readonly #store: SonosStore;
   readonly #uris: UriRegistry;
   readonly #shelf: MediaShelf;
+  /** The last thing each group (or the grouping itself) was asked to do. */
+  readonly #lanes = new Map<string, Promise<unknown>>();
 
   constructor(client: SonosClient, store: SonosStore, uris: UriRegistry, shelf: MediaShelf) {
     this.#client = client;
@@ -80,13 +114,56 @@ export class SonosCommands {
       return 'Not permitted';
     }
 
-    try {
-      return await this.#perform(cmd, zone);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      log.warn(`${cmd.verb} on ${zone.name} failed: ${message}`);
-      return 'The speaker did not accept that';
-    }
+    const attempt = async (): Promise<string | null> => {
+      /*
+       * Looked up again when its turn comes. The command ahead of it may have
+       * been the one that regrouped this speaker, and a zone held from before
+       * would send the transport to a coordinator that no longer leads it.
+       */
+      const now = this.#client.household.zones.get(cmd.player);
+      if (!now) return 'Not permitted';
+      try {
+        const problem = await this.#perform(cmd, now);
+        if (!IMMEDIATE.has(cmd.verb) && !GROUPING.has(cmd.verb)) {
+          // Even when refused part-way: a queue may have been emptied before
+          // the speaker turned the new item down, and the screen should say so.
+          this.#store.commanded(now.coordinator, QUEUE_EDITS.has(cmd.verb));
+        }
+        return problem;
+      } catch (err) {
+        if (QUEUE_EDITS.has(cmd.verb)) this.#store.commanded(now.coordinator, true);
+        const message = err instanceof Error ? err.message : String(err);
+        log.warn(`${cmd.verb} on ${now.name} failed: ${message}`);
+        return 'The speaker did not accept that';
+      }
+    };
+
+    if (IMMEDIATE.has(cmd.verb)) return attempt();
+    return this.#inOrder(GROUPING.has(cmd.verb) ? 'groups' : zone.coordinator, attempt);
+  }
+
+  /**
+   * Run `work` after everything already asked of the same lane has finished.
+   *
+   * A lane is one group's coordinator, or the grouping of the household as a
+   * whole. A failure ahead does not stop what is behind it: each command
+   * reports its own outcome, and the next is still what somebody asked for.
+   */
+  #inOrder<T>(lane: string, work: () => Promise<T>): Promise<T> {
+    const ahead = this.#lanes.get(lane) ?? Promise.resolve();
+    const mine = ahead.then(work, work);
+    // What the next arrival waits on: this one finishing, however it ends.
+    const settled = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#lanes.set(lane, settled);
+    void settled.then(() => {
+      // Nobody queued behind it: forget the lane rather than keep one per
+      // speaker that ever led a group.
+      if (this.#lanes.get(lane) === settled) this.#lanes.delete(lane);
+    });
+    return mine;
   }
 
   async #perform(cmd: MusicCommand, zone: SonosZone): Promise<string | null> {
@@ -152,6 +229,7 @@ export class SonosCommands {
           Channel: 'Master',
           DesiredVolume: level,
         });
+        this.#store.noteLevel(zone.uuid, { volume: level });
         return null;
       }
 
@@ -162,6 +240,7 @@ export class SonosCommands {
           // Sonos writes booleans as 1/0, never true/false.
           DesiredMute: cmd.muted ? 1 : 0,
         });
+        this.#store.noteLevel(zone.uuid, { muted: Boolean(cmd.muted) });
         return null;
 
       case 'shuffle':
@@ -179,11 +258,10 @@ export class SonosCommands {
       }
 
       case 'group':
-        return this.#group(zone, cmd.members);
+        return this.#group(zone, lead, cmd.members);
 
       case 'ungroup':
-        await this.#av(zone, 'BecomeCoordinatorOfStandaloneGroup');
-        return null;
+        return this.#leave(zone);
 
       case 'power':
         // Not a refusal, an absence: Sonos speakers have no power concept, and
@@ -205,12 +283,7 @@ export class SonosCommands {
         return this.#handoff(lead, cmd.target);
 
       case 'queueJump':
-        // Sonos counts tracks from 1; the panel counts from 0.
-        await this.#av(lead, 'Seek', {
-          Unit: 'TRACK_NR',
-          Target: String(Math.max(0, Math.floor(cmd.index)) + 1),
-        });
-        return null;
+        return this.#playFromQueue(lead, cmd.index);
 
       case 'queueRemove':
         if (!isQueueId(cmd.item)) return 'Not permitted';
@@ -237,19 +310,7 @@ export class SonosCommands {
       case 'groupVolume': {
         const level = clampVolume(cmd.level);
         if (level === null) return 'Not permitted';
-        /*
-         * The GROUP's own service, not each speaker in turn.
-         *
-         * Sonos scales the members proportionally and keeps their balance, so
-         * a speaker somebody deliberately turned down stays quieter than the
-         * rest. Setting each one to the same number would flatten that, and it
-         * is the difference people notice immediately.
-         */
-        await this.#client.call(lead.host, 'GroupRenderingControl', 'SetGroupVolume', {
-          InstanceID: 0,
-          DesiredVolume: level,
-        });
-        return null;
+        return this.#groupVolume(lead, level);
       }
 
       case 'bass':
@@ -308,6 +369,85 @@ export class SonosCommands {
          */
         return this.#input(zone, cmd.source);
     }
+  }
+
+  /**
+   * Move a whole group to one level, keeping the balance between its speakers.
+   *
+   * Each speaker is told its own new volume, worked out from where they all
+   * are now (`scaleVolumes`): a speaker somebody turned down on purpose stays
+   * quieter than the rest. It is the same arithmetic the panel uses to move
+   * its sliders, so what the screen showed and what the speakers did agree.
+   *
+   * Sonos has a group volume of its own (`GroupRenderingControl`), which
+   * scales from a snapshot the speakers took at some earlier moment. Used
+   * without first refreshing that snapshot it scales from stale levels, and
+   * the panel cannot predict the result either way.
+   */
+  async #groupVolume(lead: SonosZone, level: number): Promise<string | null> {
+    const zones = this.#client.household.zones;
+    const known = new Map(this.#store.snapshot().players.map((p) => [p.id, p.volume]));
+
+    const members: { zone: SonosZone; volume: number }[] = [];
+    for (const id of lead.group.length > 0 ? lead.group : [lead.uuid]) {
+      const zone = zones.get(id);
+      const volume = known.get(id);
+      if (zone && typeof volume === 'number') members.push({ zone, volume });
+    }
+    if (members.length === 0) return 'The speaker did not accept that';
+
+    const targets = scaleVolumes(
+      members.map((m) => m.volume),
+      level,
+    );
+    const results = await Promise.allSettled(
+      members.map(async (m, i) => {
+        const volume = targets[i] ?? level;
+        await this.#client.call(m.zone.host, 'RenderingControl', 'SetVolume', {
+          InstanceID: 0,
+          Channel: 'Master',
+          DesiredVolume: volume,
+        });
+        this.#store.noteLevel(m.zone.uuid, { volume });
+      }),
+    );
+    const failed = results.filter((r) => r.status === 'rejected').length;
+    if (failed > 0) log.warn(`Group volume: ${failed} of ${members.length} speakers did not accept it`);
+    return failed === members.length ? 'The speakers did not accept that' : null;
+  }
+
+  /**
+   * Play one track that is already in the queue.
+   *
+   * Three things, not one. `Seek` alone only moves a pointer: on a speaker
+   * that is paused it selects the track and stays silent, and on one whose
+   * source is a radio station or the TV it is refused outright, because that
+   * source has no tracks to seek among. Tapping a song in a list means "play
+   * this", so the speaker is aimed back at its queue when it has to be, and
+   * told to play.
+   *
+   * The seek is tried first because re-aiming a speaker that is already on its
+   * queue starts it again from the first track for a moment.
+   */
+  async #playFromQueue(lead: SonosZone, index: unknown): Promise<string | null> {
+    if (typeof index !== 'number' || !Number.isFinite(index) || index < 0) return 'Not permitted';
+    // Sonos counts tracks from 1; the panel counts from 0.
+    const seek = { Unit: 'TRACK_NR', Target: String(Math.floor(index) + 1) };
+
+    try {
+      await this.#av(lead, 'Seek', seek);
+    } catch (err) {
+      // 701 is "transition not available": the source is not the queue.
+      // Anything else (a track number the queue no longer has) is the answer.
+      if (!(err instanceof SoapError) || err.code !== 701) throw err;
+      await this.#av(lead, 'SetAVTransportURI', {
+        CurrentURI: `x-rincon-queue:${lead.uuid}#0`,
+        CurrentURIMetaData: '',
+      });
+      await this.#av(lead, 'Seek', seek);
+    }
+    await this.#av(lead, 'Play', { Speed: '1' });
+    return null;
   }
 
   /**
@@ -492,14 +632,19 @@ export class SonosCommands {
   }
 
   /**
-   * Set the group led by `leader` to exactly these members.
+   * Set the group `asked` is playing in to exactly these members.
    *
    * Absolute rather than incremental, matching `players/cmd/set_members` on
    * every other absolute setter — which is what makes removing a speaker the same
    * operation as adding one, and what stops two panels racing into a group
    * neither asked for.
+   *
+   * `asked` is whichever speaker the panel is showing, which need not be the
+   * one that leads. A speaker can only follow a COORDINATOR, so joiners are
+   * pointed at `leader`, never at the speaker that happened to be on screen;
+   * and both of them are members whether or not the list says so.
    */
-  async #group(leader: SonosZone, members: unknown): Promise<string | null> {
+  async #group(asked: SonosZone, leader: SonosZone, members: unknown): Promise<string | null> {
     if (!Array.isArray(members) || members.length > MAX_MEMBERS) {
       log.warn(`Refused group: members is not a usable list`);
       return 'Not permitted';
@@ -516,11 +661,28 @@ export class SonosCommands {
       // what Sonos would reject.
       if (id !== leader.uuid) wanted.add(id);
     }
+    if (asked.uuid !== leader.uuid) wanted.add(asked.uuid);
 
     const current = new Set(leader.group.filter((id) => id !== leader.uuid));
 
     const joining = [...wanted].filter((id) => !current.has(id));
     const leaving = [...current].filter((id) => !wanted.has(id));
+    if (joining.length === 0 && leaving.length === 0) return null;
+
+    /*
+     * Say what the groups are about to be BEFORE telling the speakers.
+     *
+     * A speaker accepts a join at once and the household announces it one to
+     * three seconds later; everything the speakers send in between still
+     * describes the old groups. Without this the panel draws the join, loses
+     * it to the next event, and draws it again when the topology catches up,
+     * which is what "grouping is slow" looks like from the front.
+     */
+    const expected = new Map<string, string | null>();
+    for (const id of joining) expected.set(id, leader.uuid);
+    for (const id of leaving) expected.set(id, null);
+    this.#client.expectGroups(expected);
+    this.#store.regrouped();
 
     /*
      * All of it at once.
@@ -534,28 +696,30 @@ export class SonosCommands {
      * URI: the speaker stops being its own source and starts following. It is
      * not an obvious API and it is the only way to do it locally.
      */
-    const work: Promise<unknown>[] = [];
+    const work: { id: string; call: Promise<unknown> }[] = [];
 
     for (const id of joining) {
       const zone = zones.get(id);
       if (!zone) continue;
-      work.push(
-        this.#client.call(zone.host, 'AVTransport', 'SetAVTransportURI', {
+      work.push({
+        id,
+        call: this.#client.call(zone.host, 'AVTransport', 'SetAVTransportURI', {
           InstanceID: 0,
           CurrentURI: `x-rincon:${leader.uuid}`,
           CurrentURIMetaData: '',
         }),
-      );
+      });
     }
 
     for (const id of leaving) {
       const zone = zones.get(id);
       if (!zone) continue;
-      work.push(
-        this.#client.call(zone.host, 'AVTransport', 'BecomeCoordinatorOfStandaloneGroup', {
+      work.push({
+        id,
+        call: this.#client.call(zone.host, 'AVTransport', 'BecomeCoordinatorOfStandaloneGroup', {
           InstanceID: 0,
         }),
-      );
+      });
     }
 
     /*
@@ -563,12 +727,48 @@ export class SonosCommands {
      * not abandon the rest halfway, leaving a group nobody asked for. The
      * topology event that follows is the authority on what actually happened.
      */
-    const results = await Promise.allSettled(work);
-    const failed = results.filter((r) => r.status === 'rejected').length;
+    const results = await Promise.allSettled(work.map((w) => w.call));
+    const refused = work.filter((_, i) => results[i]?.status === 'rejected').map((w) => w.id);
 
-    if (failed === 0) return null;
-    log.warn(`Grouping: ${failed} of ${work.length} speakers did not accept the change`);
-    return failed === work.length ? 'The speakers did not accept that' : null;
+    if (refused.length === 0) return null;
+
+    // Those speakers are where they were: stop drawing them where they are not.
+    this.#client.forgetGroups(refused);
+    this.#store.regrouped();
+    log.warn(`Grouping: ${refused.length} of ${work.length} speakers did not accept the change`);
+    return refused.length === work.length ? 'The speakers did not accept that' : null;
+  }
+
+  /**
+   * Take one speaker out of whatever group it is in.
+   *
+   * When that speaker is the one LEADING, the others carry on without it, and
+   * the household chooses which of them leads next. Until it says, the first
+   * of them is drawn as leading and shown playing what the group was playing.
+   */
+  async #leave(zone: SonosZone): Promise<string | null> {
+    if (zone.group.length <= 1) {
+      // Alone as far as we know. Harmless to a speaker that is, and right for
+      // one that joined a group a moment ago in somebody's Sonos app.
+      await this.#av(zone, 'BecomeCoordinatorOfStandaloneGroup');
+      return null;
+    }
+
+    const rest = zone.group.filter((id) => id !== zone.uuid);
+    const next = zone.coordinator === zone.uuid ? rest[0] : undefined;
+
+    this.#client.expectGroups(new Map([[zone.uuid, null]]));
+    this.#store.regrouped(next ? { from: zone.uuid, to: next } : undefined);
+
+    try {
+      await this.#av(zone, 'BecomeCoordinatorOfStandaloneGroup');
+      return null;
+    } catch (err) {
+      this.#client.forgetGroups([zone.uuid]);
+      // Put back what was handed to the speaker that was going to lead.
+      this.#store.regrouped(next ? { from: next, to: zone.uuid } : undefined);
+      throw err;
+    }
   }
 
   /** Transfer the playing queue to another room, leaving the old room behind. */
@@ -590,6 +790,8 @@ export class SonosCommands {
       NewCoordinator: target.uuid,
       RejoinGroup: '0',
     });
+    // The groups have moved. Where the household cannot push that to us, ask.
+    this.#store.regrouped();
     return null;
   }
 

@@ -87,6 +87,26 @@ const POSITION_DEBOUNCE_MS = 400;
 const TOPOLOGY_DEBOUNCE_MS = 600;
 
 /**
+ * After asking for a regroup: when to ask the household whether it happened.
+ *
+ * A topology event normally answers within a second or two and these find
+ * nothing left to do. They are for the household that cannot push to us (the
+ * Docker bridge network, mostly), where the alternative was the next full
+ * read, up to a minute away. Each is one request, and they stop as soon as
+ * the household agrees.
+ */
+const REGROUP_CHECKS_MS = [700, 1800, 3500, 6000];
+
+/**
+ * After a command, with no events: when to go and look at what it did.
+ *
+ * The first catches what is immediate (paused, skipped); the later ones catch
+ * a new track, which a speaker takes a second or more to start. With events
+ * the speaker says all of this itself and none of these run.
+ */
+const FOLLOW_UP_MS = [150, 1200, 3000];
+
+/**
  * Concurrent SOAP calls during a full read.
  *
  * A ten-zone household is ~30 requests. Firing them all at once works on a
@@ -169,6 +189,18 @@ export class SonosStore {
   #reconcileTimer: ReturnType<typeof setInterval> | undefined;
   #positionTimer: ReturnType<typeof setTimeout> | undefined;
   #topologyTimer: ReturnType<typeof setTimeout> | undefined;
+  #regroupTimers: ReturnType<typeof setTimeout>[] = [];
+  readonly #followUps = new Map<string, ReturnType<typeof setTimeout>[]>();
+  /** How many times we have altered each queue's contents. See `PlayerQueue.rev`. */
+  readonly #queueRev = new Map<string, number>();
+  /**
+   * How many times each group's track has been replaced by an EVENT.
+   *
+   * A position read is a question asked at one moment and answered at
+   * another. If an event named a newer track in between, the answer is the
+   * older one, and letting it win puts the previous song back on screen.
+   */
+  readonly #trackSeq = new Map<string, number>();
   #positionWanted = new Set<string>();
   #refreshing = false;
   /**
@@ -226,6 +258,59 @@ export class SonosStore {
       ...group,
       sleepAt: minutes > 0 ? Date.now() + minutes * 60_000 : null,
     });
+    this.#touch();
+  }
+
+  /**
+   * A command just changed what a group is doing.
+   *
+   * `queue` says it altered the queue's CONTENTS, which the panel cannot tell
+   * from the count and the position alone (see `PlayerQueue.rev`).
+   *
+   * And where the speakers cannot push to us, go and look at the result
+   * rather than wait for the poll: otherwise a song picked on the panel plays
+   * within a second and the screen names the previous one for five.
+   */
+  commanded(coordinator: string, queue = false): void {
+    if (this.#disposed) return;
+    if (queue) {
+      this.#queueRev.set(coordinator, (this.#queueRev.get(coordinator) ?? 0) + 1);
+      this.#touch();
+    }
+    if (this.#events.healthy) return;
+
+    for (const timer of this.#followUps.get(coordinator) ?? []) clearTimeout(timer);
+    this.#followUps.set(
+      coordinator,
+      FOLLOW_UP_MS.map((ms) => {
+        const timer = setTimeout(() => void this.#look(coordinator), ms);
+        timer.unref();
+        return timer;
+      }),
+    );
+  }
+
+  /** Read one group now. Only ever used where no event will say the same. */
+  async #look(uuid: string): Promise<void> {
+    const zone = this.#client.household.zones.get(uuid);
+    if (this.#disposed || !zone || zone.coordinator !== zone.uuid) return;
+    await this.#readGroup(zone);
+    if (!this.#disposed) this.#touch();
+  }
+
+  /**
+   * Record a volume or mute a speaker just ACCEPTED, without waiting to be told.
+   *
+   * With events the speaker says so itself a moment later and this changes
+   * nothing. Without them (the Docker bridge network) the next anyone hears of
+   * it is the poll, up to five seconds on, and every push in between carries
+   * the old level: the slider somebody just let go of slides back to where it
+   * was, and jumps forward again when the poll lands.
+   */
+  noteLevel(uuid: string, change: { volume?: number; muted?: boolean }): void {
+    const zone = this.#zones.get(uuid);
+    if (!zone) return;
+    this.#zones.set(uuid, { ...zone, ...change });
     this.#touch();
   }
 
@@ -298,6 +383,10 @@ export class SonosStore {
     clearTimeout(this.#publishTimer);
     clearTimeout(this.#positionTimer);
     clearTimeout(this.#topologyTimer);
+    for (const timer of this.#regroupTimers) clearTimeout(timer);
+    this.#regroupTimers = [];
+    for (const timers of this.#followUps.values()) for (const timer of timers) clearTimeout(timer);
+    this.#followUps.clear();
     this.#reconcileTimer = undefined;
     this.#publishTimer = undefined;
     this.#positionTimer = undefined;
@@ -333,19 +422,7 @@ export class SonosStore {
         if (!this.#client.adoptTopology(xml)) return;
 
         log.debug('Topology changed');
-
-        /*
-         * Publish IMMEDIATELY, before doing anything else.
-         *
-         * The event already carries the complete new topology — every zone,
-         * every group, every coordinator — so the panel can draw the new
-         * grouping right now. Everything below is reconciliation, and putting
-         * it first is what made grouping feel slow: a full re-read of a
-         * seven-zone household is ~40 requests, grouping emits several
-         * topology events, and the screen was waiting behind all of it.
-         */
-        this.#publishNow();
-        this.#scheduleTopologyWork();
+        this.#groupsMoved();
         return;
       }
 
@@ -384,9 +461,87 @@ export class SonosStore {
     }
   }
 
+  /**
+   * The groups changed, or are about to: draw them now, tidy up afterwards.
+   *
+   * Called for a topology event, and by the commands the moment they ask for
+   * a regroup (`client.expectGroups`), which is what makes a tap on "Kitchen"
+   * show the Kitchen in the group at once rather than when the household gets
+   * round to announcing it.
+   *
+   * Publishing comes FIRST. The household already describes every zone, group
+   * and coordinator, so the panel can draw it right now. Everything after is
+   * reconciliation, and putting it first is what made grouping feel slow: a
+   * full re-read of a seven-zone household is ~40 requests, grouping emits
+   * several topology events, and the screen was waiting behind all of it.
+   */
+  #groupsMoved(): void {
+    /*
+     * A follower has no transport of its own, so anything remembered about it
+     * from before it joined is dropped. Kept, it comes back the moment the
+     * speaker leaves the group: a room shown playing whatever it last played
+     * on its own, perhaps hours ago, until the next read corrects it.
+     */
+    for (const zone of this.#client.household.zones.values()) {
+      if (zone.coordinator !== zone.uuid) this.#groups.delete(zone.uuid);
+    }
+    this.#publishNow();
+    this.#scheduleTopologyWork();
+  }
+
+  /**
+   * A regroup was just asked for (or taken back): draw it, and keep asking
+   * the household until it agrees.
+   *
+   * `handover` names a coordinator that is leaving its own group and the
+   * member expected to lead what is left. The music stays with the group, so
+   * what was playing is carried across rather than the remaining rooms going
+   * blank until they are read.
+   */
+  regrouped(handover?: { from: string; to: string }): void {
+    if (handover) {
+      const playing = this.#groups.get(handover.from);
+      if (playing) {
+        this.#groups.set(handover.to, playing);
+        this.#groups.delete(handover.from);
+      }
+    }
+    this.#groupsMoved();
+
+    for (const timer of this.#regroupTimers) clearTimeout(timer);
+    this.#regroupTimers = REGROUP_CHECKS_MS.map((ms) => {
+      const timer = setTimeout(() => void this.#checkGroups(), ms);
+      timer.unref();
+      return timer;
+    });
+  }
+
+  /** Ask the household whether a regroup we are still waiting for has happened. */
+  async #checkGroups(): Promise<void> {
+    if (this.#disposed) return;
+    // Announced already, and events are how we would hear of anything more.
+    if (this.#events.healthy && !this.#client.awaitingGroups) return;
+    const before = groupsOf(this.#client.household);
+    try {
+      if (!(await this.#client.rereadTopology())) return;
+    } catch (err) {
+      log.debug('Re-reading the groups failed:', err);
+      return;
+    }
+    if (this.#disposed) return;
+    if (groupsOf(this.#client.household) !== before || !this.#client.awaitingGroups) {
+      this.#groupsMoved();
+    }
+  }
+
   #applyTransport(uuid: string, change: Map<string, string>): void {
     const zone = this.#client.household.zones.get(uuid);
     if (!zone) return;
+    // A follower's own transport says STOPPED while it is audibly playing, and
+    // one that has just been told to join says so for a moment before the
+    // subscription to it is dropped. Only a coordinator speaks for a group,
+    // and only once the speakers agree that it is one (`client.leads`).
+    if (zone.coordinator !== zone.uuid || !this.#client.leads(uuid)) return;
 
     const previous = this.#groups.get(uuid);
     const mode = change.has('CurrentPlayMode')
@@ -398,6 +553,8 @@ export class SonosStore {
       metadata === undefined
         ? (previous?.media ?? null)
         : this.#mediaFromEvent(metadata, change, zone.host, previous?.media ?? null);
+
+    if (metadata !== undefined) this.#trackSeq.set(uuid, (this.#trackSeq.get(uuid) ?? 0) + 1);
 
     const track = integer(change.get('CurrentTrack') ?? null);
 
@@ -573,10 +730,14 @@ export class SonosStore {
       .filter((zone): zone is SonosZone => zone !== undefined)
       .map((zone) => async () => {
         try {
+          const asked = this.#trackSeq.get(zone.uuid) ?? 0;
           const position = await this.#client.call(zone.host, 'AVTransport', 'GetPositionInfo', {
             InstanceID: 0,
           });
-          this.#anchorPosition(zone.uuid, position, zone.host);
+          // An event named a track while this was out, so this answer may
+          // describe the one before it. That event asked for a read of its own.
+          const overtaken = (this.#trackSeq.get(zone.uuid) ?? 0) !== asked;
+          this.#anchorPosition(zone.uuid, position, zone.host, overtaken);
         } catch (err) {
           log.debug(`Position for ${zone.name} failed:`, err);
         }
@@ -587,7 +748,7 @@ export class SonosStore {
     this.#touch();
   }
 
-  #anchorPosition(uuid: string, position: XmlNode, host: string): void {
+  #anchorPosition(uuid: string, position: XmlNode, host: string, overtaken = false): void {
     const group = this.#groups.get(uuid);
     if (!group) return;
 
@@ -609,6 +770,9 @@ export class SonosStore {
      */
     const fresh = this.#mediaFromPosition(position, host);
     if (fresh && fresh.title !== group.media?.title) {
+      // Asked before the event that named the track we hold: this is the
+      // OLDER answer, and the clock in it belongs to the other song too.
+      if (overtaken) return;
       // A different track than the event left us holding, so this response is
       // the newer truth -- and it already carries its own position anchor.
       group.media = fresh;
@@ -734,6 +898,9 @@ export class SonosStore {
   }
 
   async #readGroup(zone: SonosZone): Promise<void> {
+    // Mid-regroup, what it would say is about the group it is leaving or has
+    // not yet taken over. It is read once the household has settled.
+    if (!this.#client.leads(zone.uuid)) return;
     try {
       const [transport, position, media, settings, sleep] = await Promise.all([
         this.#client.call(zone.host, 'AVTransport', 'GetTransportInfo', { InstanceID: 0 }),
@@ -817,6 +984,7 @@ export class SonosStore {
         index: group?.index ?? null,
         shuffle: group?.shuffle ?? false,
         repeat: group?.repeat ?? 'off',
+        rev: this.#queueRev.get(zone.uuid) ?? 0,
       });
     }
 
@@ -859,9 +1027,29 @@ export class SonosStore {
        */
       canGroupWith: all.filter((z) => z.uuid !== zone.uuid).map((z) => z.uuid),
       queueId: zone.coordinator,
-      groupVolume: state?.volume ?? null,
+      groupVolume: this.#groupVolume(zone),
       media: group?.media ?? null,
     };
+  }
+
+  /**
+   * The level of the whole group: the mean of its speakers' own volumes.
+   *
+   * Which is also a lone speaker's own volume, so the panel can draw one
+   * slider from this whether or not anything is grouped. Speakers that have
+   * not reported a volume are left out rather than counted as silent.
+   */
+  #groupVolume(zone: SonosZone): number | null {
+    const members = zone.group.length > 0 ? zone.group : [zone.uuid];
+    let sum = 0;
+    let count = 0;
+    for (const id of members) {
+      const volume = this.#zones.get(id)?.volume;
+      if (volume === null || volume === undefined) continue;
+      sum += volume;
+      count += 1;
+    }
+    return count === 0 ? null : Math.round(sum / count);
   }
 
   /* ── Publishing ────────────────────────────────────────────────────────*/
@@ -969,6 +1157,14 @@ export function toPlayMode(shuffle: boolean, repeat: string): string {
   }
   if (repeat === 'one') return 'REPEAT_ONE';
   return repeat === 'all' ? 'REPEAT_ALL' : 'NORMAL';
+}
+
+/** Who is grouped with whom, as one string, so two households can be compared. */
+function groupsOf(household: { zones: Map<string, SonosZone> }): string {
+  return [...household.zones.values()]
+    .map((zone) => `${zone.uuid}>${zone.coordinator}`)
+    .sort()
+    .join(' ');
 }
 
 /** Run every task, at most `limit` of them at a time. */

@@ -1172,30 +1172,6 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
   color: var(--accent-text);
 }
 
-.member-volume {
-  padding: var(--s-2) var(--s-1) var(--s-3);
-}
-
-.member-volume-name {
-  margin-bottom: var(--s-2);
-  font-size: 0.9375rem;
-  font-weight: 550;
-  color: var(--text-dim);
-}
-
-/* The group slider leads the individual ones, so it reads as the parent
-   control rather than another member. */
-.member-volume.is-group {
-  padding-bottom: var(--s-4);
-  margin-bottom: var(--s-2);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.member-volume.is-group .member-volume-name {
-  color: var(--text);
-  font-weight: 620;
-}
-
 /* ── Player selector ──────────────────────────────────────────────────────
    Replaces a wrapping row of chips. With twenty-odd speakers that row cost
    three rows of screen and grew as you added more — the opposite of what a

@@ -536,6 +536,7 @@ html[data-look='ambient'] .sheet,
 html[data-look='ambient'] .joinprompt-card,
 html[data-look='ambient'] .key-picker,
 html[data-look='ambient'] .layout-bar,
+html[data-look='ambient'] .np-rooms,
 html[data-look='ambient'] .toast {
   background: var(--solid);
 }
