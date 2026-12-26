@@ -4,6 +4,7 @@ import { holdPlayer, players, trackMusic } from '~/state/players.ts';
 import { markActivity, showToast } from '~/state/ui.ts';
 import { domainOf } from '~/lib/format.ts';
 import type { Enqueue, Player, MusicCommand } from '@shared/protocol.ts';
+import { scaleVolumes } from '@shared/volume.ts';
 
 /**
  * Every command the panel can send.
@@ -430,23 +431,32 @@ export function setRepeat(playerId: string, mode: 'off' | 'one' | 'all'): void {
 /**
  * Volume for a whole group at once.
  *
- * Sonos scales the members proportionally, so a speaker somebody turned down
- * on purpose stays quieter than the rest. The optimistic write is deliberately
- * only to `groupVolume` and not to each member's own `volume`: we do not know
- * the ratios Sonos will apply, and guessing them would make every slider in
- * the group jump to a wrong number and then correct itself.
+ * `from` is every speaker in the group with the level it had when the move
+ * BEGAN, and `level` is where the group as a whole should now be. Each
+ * speaker is sent its own new level, worked out so the balance between them
+ * survives (`scaleVolumes`): a speaker somebody turned down on purpose stays
+ * quieter than the rest. Passing the same `from` for every step of a drag is
+ * what lets a group be dragged to silence and back without flattening it.
+ *
+ * Returns the levels it set, in the order of `from`, so the sliders for the
+ * individual speakers can follow the finger.
  */
-export function setGroupVolume(playerId: string, level: number, final: boolean): void {
-  const clamped = Math.max(0, Math.min(100, Math.round(level)));
-  patchPlayer(playerId, { groupVolume: clamped });
+export function setGroupLevels(
+  from: ReadonlyArray<{ id: string; volume: number }>,
+  level: number,
+  final: boolean,
+): number[] {
+  const targets = scaleVolumes(
+    from.map((member) => member.volume),
+    level,
+  );
+  from.forEach((member, i) => setVolume(member.id, targets[i] ?? level, final));
+  return targets;
+}
 
-  const fire = () => music({ verb: 'groupVolume', player: playerId, level: clamped });
-  if (final) {
-    cancelThrottle(playerId + ':gvol');
-    fire();
-  } else {
-    throttle(playerId + ':gvol', DRAG_INTERVAL_MS, fire);
-  }
+/** Mute or unmute every speaker in a group. */
+export function setGroupMuted(ids: readonly string[], muted: boolean): void {
+  for (const id of ids) setMuted(id, muted);
 }
 
 /** Bass or treble, −10 to +10. Per speaker, like volume. */
@@ -509,10 +519,18 @@ export function setInput(playerId: string, source: 'tv' | 'line' | 'queue'): voi
  * the tap registered. The real topology arrives a beat later and overwrites
  * this — normally with the identical answer.
  */
-export function setGroupMembers(leader: string, members: string[]): void {
-  const wanted = members.includes(leader) ? members : [leader, ...members];
+export function setGroupMembers(shown: string, members: string[]): void {
+  /*
+   * The speaker on screen need not be the one that leads its group, and
+   * others can only join the one that does. The backend routes it the same
+   * way; drawing it the same way here is what stops the sheet reshuffling a
+   * moment after the tap.
+   */
+  const leader = player(shown)?.syncedTo ?? shown;
+  const wanted = [leader, ...members.filter((id) => id !== leader)];
+  if (!wanted.includes(shown)) wanted.push(shown);
   regroup(leader, wanted);
-  music({ verb: 'group', player: leader, members: wanted }, wanted);
+  music({ verb: 'group', player: shown, members: wanted }, wanted);
 }
 
 /** Take one speaker out of whatever group it is in. */

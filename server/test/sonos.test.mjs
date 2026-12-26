@@ -31,6 +31,10 @@ import {
   SonosClient,
   SonosStore,
   SonosEvents,
+  groupAgrees,
+  withExpectedGroups,
+  groupLevel,
+  scaleVolumes,
 } from '../dist/testkit.js';
 
 /**
@@ -424,12 +428,21 @@ class TestPanel {
 }
 
 /** A backend with its own mock household. */
-function isolated({ host, zones, swallowEvents = false, services = false, spotify = false } = {}) {
+function isolated({
+  host,
+  zones,
+  swallowEvents = false,
+  services = false,
+  spotify = false,
+  realism,
+} = {}) {
   const ctx = {};
 
   before(async () => {
     ctx.sonos = new MockSonos(zones ?? defaultZones());
     ctx.sonos.swallowEvents = swallowEvents;
+    // How real speakers behave in time; see `MockSonos.realism`.
+    if (realism) Object.assign(ctx.sonos.realism, realism);
     await ctx.sonos.start();
 
     /*
@@ -1215,21 +1228,26 @@ describe('driving the speakers', () => {
 
   /*
    * Tone is per SPEAKER and group volume is per GROUP, and they are not
-   * interchangeable. Sonos scales a group's members proportionally, keeping a
-   * deliberately quiet speaker quiet; setting each member to the same number
-   * would flatten that, and it is the difference people notice at once.
+   * interchangeable. A group's members move together and keep their balance:
+   * a deliberately quiet speaker stays quieter. Setting each member to the
+   * same number would flatten that, and it is the difference people notice
+   * at once.
    */
-  test('tone goes to the speaker, group volume to the group', async () => {
+  test('tone goes to the speaker, group volume to every speaker in the group', async () => {
     const panel = new TestPanel(ctx.port);
     await panel.connect();
     await waitFor(() => panel.players.length > 0, 'players');
 
     /*
-     * Read the coordinator from the panel rather than assuming it. Earlier
-     * tests in this suite regroup the household, and asserting a fixed leader
-     * would test the order these tests happen to run in.
+     * Read the group from the panel rather than assuming it. Earlier tests in
+     * this suite regroup the household, and asserting a fixed membership would
+     * test the order these tests happen to run in.
      */
-    const leader = panel.player('RINCON_KITCHEN')?.syncedTo ?? 'RINCON_KITCHEN';
+    const kitchen = panel.player('RINCON_KITCHEN');
+    const leader = kitchen?.syncedTo ?? 'RINCON_KITCHEN';
+    const members = panel.player(leader)?.members?.length
+      ? panel.player(leader).members
+      : [leader];
 
     const before = ctx.sonos.calls.length;
     panel.music({ verb: 'bass', player: 'RINCON_KITCHEN', level: -4 });
@@ -1242,12 +1260,27 @@ describe('driving the speakers', () => {
     assert.equal(bass.uuid, 'RINCON_KITCHEN', 'tone belongs to the speaker itself');
     assert.equal(bass.args.DesiredBass, '-4');
 
-    const group = await waitFor(
-      () => ctx.sonos.calls.slice(before).find((c) => c.action === 'SetGroupVolume'),
-      'the group volume change',
+    /*
+     * Each speaker is told its OWN new level. Sonos's group volume service
+     * scales from a snapshot the speakers took earlier, which the panel cannot
+     * predict; this way the sliders it moved and the speakers agree.
+     */
+    const sets = await waitFor(() => {
+      const found = ctx.sonos.calls.slice(before).filter((c) => c.action === 'SetVolume');
+      return found.length >= members.length ? found : null;
+    }, 'a volume for every speaker in the group');
+    assert.deepEqual(
+      sets.map((c) => c.uuid).sort(),
+      [...members].sort(),
+      'every member, and nobody else',
     );
-    assert.equal(group.uuid, leader, 'group volume belongs to the coordinator');
-    assert.equal(group.args.DesiredVolume, '40');
+    const mean = sets.reduce((sum, c) => sum + Number(c.args.DesiredVolume), 0) / sets.length;
+    assert.ok(Math.abs(mean - 40) <= 1, `the group as a whole lands on 40, got ${mean}`);
+    assert.equal(
+      ctx.sonos.calls.slice(before).some((c) => c.action === 'SetGroupVolume'),
+      false,
+      'the snapshot-based group service is not used',
+    );
 
     panel.close();
   });
@@ -2904,6 +2937,8 @@ describe('a regroup during a refresh', () => {
         this.household = { zones: new Map([['A', zone('A', 'A')], ['B', zone('B', 'B')]]), hosts: [] };
         return true;
       },
+      // Nothing here is mid-regroup at our own request.
+      leads: () => true,
       // Every read waits until the test lets the refresh finish.
       call: async () => {
         await reads;
@@ -3156,5 +3191,567 @@ describe('Spotify linked again in the Sonos app', () => {
     // What the commands do with a UPnP 800 for it.
     uris.noteRefusal(first);
     assert.match((await songOf()).uri, /[?&]sn=4$/, 'learned again, and not from the stale favourite');
+  });
+});
+
+/* ── Playing what was picked ──────────────────────────────────────────────
+   Everything below runs against speakers that behave in time the way real
+   ones do (`MockSonos.realism`): a queue that holds particular songs, a
+   regroup announced a second after it was accepted. The faults these cover
+   were all invisible to a mock that answered instantly and kept no queue. */
+
+const group = (uuid, coordinator, members) => ({
+  uuid,
+  name: uuid,
+  host: `${uuid}:1400`,
+  kind: 'player',
+  coordinator,
+  group: members,
+});
+
+function household(groups) {
+  const zones = new Map();
+  for (const members of groups) {
+    for (const uuid of members) zones.set(uuid, group(uuid, members[0], members));
+  }
+  return { zones, hosts: [] };
+}
+
+const groupsIn = (h) =>
+  [...h.zones.values()]
+    .filter((z) => z.coordinator === z.uuid)
+    .map((z) => z.group.join('+'))
+    .sort();
+
+describe('the groups we asked for, before the household says so', () => {
+  const until = Date.now() + 60_000;
+
+  test('a join is made at once', () => {
+    const real = household([['A'], ['B'], ['C']]);
+    const view = withExpectedGroups(real, new Map([['B', { with: 'A', until }]]));
+    assert.deepEqual(groupsIn(view), ['A+B', 'C']);
+    assert.equal(view.zones.get('B').coordinator, 'A');
+    assert.deepEqual(view.zones.get('A').group, ['A', 'B']);
+  });
+
+  test('a follower leaving stands alone and the rest are untouched', () => {
+    const real = household([['A', 'B', 'C']]);
+    const view = withExpectedGroups(real, new Map([['B', { with: null, until }]]));
+    assert.deepEqual(groupsIn(view), ['A+C', 'B']);
+  });
+
+  test('a leader leaving hands the group to the next speaker in it', () => {
+    const real = household([['A', 'B', 'C']]);
+    const view = withExpectedGroups(real, new Map([['A', { with: null, until }]]));
+    assert.deepEqual(groupsIn(view), ['A', 'B+C']);
+    assert.equal(view.zones.get('C').coordinator, 'B');
+  });
+
+  test('a leader joining another group leaves its own followers playing', () => {
+    const real = household([['A'], ['X', 'Y']]);
+    const view = withExpectedGroups(real, new Map([['X', { with: 'A', until }]]));
+    assert.deepEqual(groupsIn(view), ['A+X', 'Y']);
+  });
+
+  test('joining names who to be WITH, so a follower will do', () => {
+    const real = household([['A', 'B'], ['C']]);
+    const view = withExpectedGroups(real, new Map([['C', { with: 'B', until }]]));
+    assert.deepEqual(groupsIn(view), ['A+B+C']);
+    assert.equal(view.zones.get('C').coordinator, 'A');
+  });
+
+  test('once the household agrees there is nothing left to apply', () => {
+    const real = household([['A', 'B'], ['C']]);
+    const expected = new Map([
+      ['B', { with: 'A', until }],
+      ['C', { with: null, until }],
+    ]);
+    assert.equal(groupAgrees(real, 'B', expected.get('B')), true);
+    assert.equal(groupAgrees(real, 'C', expected.get('C')), true);
+    assert.equal(withExpectedGroups(real, expected), real, 'the household itself, not a copy');
+
+    assert.equal(groupAgrees(real, 'C', { with: 'A', until }), false);
+    assert.equal(groupAgrees(real, 'B', { with: null, until }), false);
+    // A zone that has gone cannot be waited for.
+    assert.equal(groupAgrees(real, 'GONE', { with: 'A', until }), true);
+    assert.equal(groupAgrees(real, 'C', { with: 'GONE', until }), true);
+  });
+});
+
+describe('playing what was picked', () => {
+  const ctx = isolated({
+    realism: { queue: true, latency: { AddURIToQueue: 120, RemoveAllTracksFromQueue: 40 } },
+  });
+
+  // Two songs to choose between: the shared fixture has a single track.
+  before(() => {
+    ctx.sonos.containers['A:TRACKS'].push({
+      id: 'A:TRACKS/Going%20to%20California',
+      title: 'Going to California',
+      creator: 'Led Zeppelin',
+      album: 'Led Zeppelin IV',
+      upnpClass: 'object.item.audioItem.musicTrack',
+      res: 'x-file-cifs://nas/music/going-to-california.flac',
+      duration: '0:03:31',
+    });
+  });
+
+  const STUDY = 'RINCON_STUDY';
+  const transportCalls = (from) =>
+    ctx.sonos.calls
+      .slice(from)
+      .filter((c) => c.uuid === STUDY && !c.action.startsWith('Get'))
+      .map((c) => c.action);
+
+  /** Play one library track on its own and report the address the speaker was given. */
+  async function playAlone(panel, item) {
+    const from = ctx.sonos.calls.length;
+    panel.music({ verb: 'playItem', player: STUDY, item: item.u, enqueue: 'replace' });
+    await waitFor(() => transportCalls(from).includes('Play'), 'the track to start');
+    return ctx.sonos.calls.slice(from).find((c) => c.action === 'AddURIToQueue').args.EnqueuedURI;
+  }
+
+  /*
+   * The fault somebody actually met: pick a song, change your mind, pick
+   * another. Playing is five requests, and two lots of five running at once
+   * for one speaker interleave: both songs end up queued, and which one plays
+   * is whichever request happened to land last.
+   */
+  test('two songs picked in quick succession: the second plays, alone in the queue', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const tracks = await panel.browse({ kind: 'library', media: 'track' });
+    const [first, second] = tracks.items;
+    assert.ok(first && second, 'the fixture has two tracks');
+    const firstUri = await playAlone(panel, first);
+    const secondUri = await playAlone(panel, second);
+    assert.notEqual(firstUri, secondUri);
+
+    const from = ctx.sonos.calls.length;
+    panel.music({ verb: 'playItem', player: STUDY, item: first.u, enqueue: 'replace' });
+    panel.music({ verb: 'playItem', player: STUDY, item: second.u, enqueue: 'replace' });
+
+    await waitFor(
+      () => transportCalls(from).filter((a) => a === 'Play').length === 2,
+      'both picks to be carried out',
+    );
+
+    const one = ['RemoveAllTracksFromQueue', 'AddURIToQueue', 'SetAVTransportURI', 'Seek', 'Play'];
+    assert.deepEqual(transportCalls(from), [...one, ...one], 'one pick finishes before the next begins');
+    assert.deepEqual(
+      ctx.sonos.queues.get(STUDY).map((entry) => entry.uri),
+      [secondUri],
+      'only the song picked last is queued',
+    );
+    assert.equal(ctx.sonos.zone(STUDY).transportState, 'PLAYING');
+    assert.equal(ctx.sonos.zone(STUDY).trackNo, 1);
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+
+  /*
+   * Tapping a song in the queue means "play this". A bare seek only moves a
+   * pointer: a paused speaker selects the track and stays silent.
+   */
+  test('a song tapped in the queue of a paused speaker starts playing', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const tracks = await panel.browse({ kind: 'library', media: 'track' });
+    await playAlone(panel, tracks.items[0]);
+    panel.music({ verb: 'playItem', player: STUDY, item: tracks.items[1].u, enqueue: 'add' });
+    await waitFor(() => ctx.sonos.queues.get(STUDY).length === 2, 'a second song in the queue');
+
+    panel.music({ verb: 'pause', player: STUDY });
+    await waitFor(() => ctx.sonos.zone(STUDY).transportState === 'PAUSED_PLAYBACK', 'the pause');
+
+    const from = ctx.sonos.calls.length;
+    panel.music({ verb: 'queueJump', player: STUDY, index: 1 });
+    await waitFor(() => transportCalls(from).includes('Play'), 'the tapped song to be played');
+
+    assert.deepEqual(transportCalls(from), ['Seek', 'Play']);
+    assert.equal(ctx.sonos.zone(STUDY).trackNo, 2);
+    assert.equal(ctx.sonos.zone(STUDY).transportState, 'PLAYING');
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+
+  /*
+   * And when the speaker is on a radio station there are no tracks to seek
+   * among, so the seek is refused: it has to be aimed back at its queue first.
+   */
+  test('a song tapped in the queue while the radio is on: back to the queue, then played', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const favourites = await panel.browse({ kind: 'library', media: 'track', favorite: true });
+    const radio = favourites.items.find((i) => i.k === 'radio');
+    let from = ctx.sonos.calls.length;
+    panel.music({ verb: 'playItem', player: STUDY, item: radio.u, enqueue: 'replace' });
+    await waitFor(() => transportCalls(from).includes('Play'), 'the station to start');
+    assert.equal(ctx.sonos.queues.get(STUDY).length, 2, 'a station leaves the queue alone');
+
+    from = ctx.sonos.calls.length;
+    panel.music({ verb: 'queueJump', player: STUDY, index: 0 });
+    await waitFor(() => transportCalls(from).includes('Play'), 'the tapped song to be played');
+
+    assert.deepEqual(transportCalls(from), ['Seek', 'SetAVTransportURI', 'Seek', 'Play']);
+    const aimed = ctx.sonos.calls.slice(from).find((c) => c.action === 'SetAVTransportURI');
+    assert.equal(aimed.args.CurrentURI, `x-rincon-queue:${STUDY}#0`);
+    assert.equal(ctx.sonos.zone(STUDY).trackNo, 1);
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+
+  test('a position the queue does not have is refused, and said', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const from = ctx.sonos.calls.length;
+    panel.music({ verb: 'queueJump', player: STUDY, index: 40 });
+    await waitFor(() => panel.lastToast !== null, 'the refusal');
+    assert.ok(!transportCalls(from).includes('Play'), 'nothing is started');
+
+    panel.close();
+  });
+
+  /*
+   * A queue's rows are named by POSITION. Moving a track changes neither how
+   * many there are nor which one is playing, so without a signal of its own
+   * the list on screen would go on naming the old positions.
+   */
+  test('reordering the queue tells the panel its rows are out of date', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.queue(STUDY), 'the queue');
+
+    const before = panel.queue(STUDY);
+    panel.music({ verb: 'queueMove', player: STUDY, item: 'Q:0/2', by: -1 });
+    await waitFor(() => panel.queue(STUDY).rev !== before.rev, 'a new revision');
+    assert.equal(panel.queue(STUDY).count, before.count, 'the count alone would not have said so');
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+});
+
+describe('grouping, drawn before the household agrees', () => {
+  // The household takes most of a second to announce a regroup it accepted.
+  const SLOW = 900;
+  const ctx = isolated({ realism: { regroupMs: SLOW, strictJoin: true, handover: true } });
+
+  /** Every `players` push since message `from`, as the named speaker in it. */
+  const seen = (panel, from, uuid) =>
+    panel
+      .since(from)
+      .filter((m) => m.t === 'players')
+      .map((m) => m.players.find((p) => p.id === uuid));
+
+  /*
+   * What "grouping is slow" was: the speaker accepts in milliseconds, the
+   * household announces it a second or more later, and everything sent in
+   * between (starting with the joiner's own "I have stopped") still describes
+   * the old groups. The panel drew the join, lost it, and drew it again.
+   */
+  test('a join is on screen at once and never drops out again', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const from = panel.messageCount;
+    const asked = Date.now();
+    panel.music({
+      verb: 'group',
+      player: 'RINCON_STUDY',
+      members: ['RINCON_STUDY', 'RINCON_BEDROOM'],
+    });
+
+    await waitFor(
+      () => panel.player('RINCON_BEDROOM')?.syncedTo === 'RINCON_STUDY',
+      'the join to be drawn',
+      SLOW - 200,
+    );
+    assert.ok(Date.now() - asked < SLOW, 'drawn before the household could have announced it');
+    assert.equal(
+      ctx.sonos.zone('RINCON_BEDROOM').coordinator,
+      'RINCON_BEDROOM',
+      'and indeed it has not yet',
+    );
+    assert.deepEqual(panel.player('RINCON_STUDY').members, ['RINCON_STUDY', 'RINCON_BEDROOM']);
+    // Following means showing what the leader plays, not what it last played alone.
+    assert.equal(panel.player('RINCON_BEDROOM').state, panel.player('RINCON_STUDY').state);
+
+    await waitFor(
+      () => ctx.sonos.zone('RINCON_BEDROOM').coordinator === 'RINCON_STUDY',
+      'the household to announce it',
+    );
+    await sleep(600);
+
+    const first = seen(panel, from, 'RINCON_BEDROOM').findIndex((p) => p.syncedTo === 'RINCON_STUDY');
+    for (const bedroom of seen(panel, from, 'RINCON_BEDROOM').slice(first)) {
+      assert.equal(bedroom.syncedTo, 'RINCON_STUDY', 'once joined, it stays joined');
+    }
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+
+  /*
+   * The speaker on screen need not be the one that leads its group, and a
+   * speaker can only follow one that does.
+   */
+  test('a join asked for from a follower goes to the speaker that leads', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_KITCHEN')?.syncedTo === 'RINCON_LIVING', 'the fixture');
+
+    // Out of the group the test above put it in, and wait for that to settle.
+    panel.music({ verb: 'ungroup', player: 'RINCON_BEDROOM' });
+    await waitFor(
+      () => ctx.sonos.zone('RINCON_BEDROOM').coordinator === 'RINCON_BEDROOM',
+      'the bedroom to stand alone',
+    );
+
+    const from = ctx.sonos.calls.length;
+    panel.music({
+      verb: 'group',
+      player: 'RINCON_KITCHEN',
+      members: ['RINCON_KITCHEN', 'RINCON_BEDROOM'],
+    });
+
+    const join = await waitFor(
+      () => ctx.sonos.calls.slice(from).find((c) => c.action === 'SetAVTransportURI'),
+      'the join',
+    );
+    assert.equal(join.uuid, 'RINCON_BEDROOM');
+    assert.equal(join.args.CurrentURI, 'x-rincon:RINCON_LIVING');
+
+    await waitFor(
+      () => ctx.sonos.zone('RINCON_BEDROOM').coordinator === 'RINCON_LIVING',
+      'the household to announce it',
+    );
+    assert.equal(
+      ctx.sonos.calls.slice(from).some((c) => c.action === 'BecomeCoordinatorOfStandaloneGroup'),
+      false,
+      'the leader was not named, and must not be thrown out for it',
+    );
+    assert.deepEqual(panel.player('RINCON_LIVING').members, [
+      'RINCON_LIVING',
+      'RINCON_KITCHEN',
+      'RINCON_BEDROOM',
+    ]);
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+
+  test('a join the speaker refuses is taken back, and said', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    ctx.sonos.realism.refuseJoin = ['RINCON_STUDY'];
+    try {
+      const from = panel.messageCount;
+      panel.music({
+        verb: 'group',
+        player: 'RINCON_LIVING',
+        members: [...panel.player('RINCON_LIVING').members, 'RINCON_STUDY'],
+      });
+
+      await waitFor(() => panel.lastToast !== null, 'the refusal to be reported');
+      await waitFor(
+        () => panel.player('RINCON_STUDY').syncedTo === null,
+        'the study to be drawn alone again',
+        1000,
+      );
+      assert.ok(
+        seen(panel, from, 'RINCON_STUDY').some((p) => p.syncedTo === 'RINCON_LIVING'),
+        'it had been drawn as joining',
+      );
+      assert.ok(!panel.player('RINCON_LIVING').members.includes('RINCON_STUDY'));
+    } finally {
+      ctx.sonos.realism.refuseJoin = [];
+    }
+
+    panel.close();
+  });
+
+  /*
+   * When the speaker that LEADS leaves, the others carry on, and the household
+   * chooses which of them leads next. Until it says, they are drawn still
+   * playing what the group was playing rather than going blank.
+   */
+  test('when the leader leaves, the rest keep the music on screen', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_KITCHEN')?.syncedTo === 'RINCON_LIVING', 'the fixture');
+
+    const playing = panel.player('RINCON_LIVING').media.title;
+    assert.ok(playing, 'the living room is playing something');
+
+    const from = panel.messageCount;
+    panel.music({ verb: 'ungroup', player: 'RINCON_LIVING' });
+
+    await waitFor(
+      () => panel.player('RINCON_LIVING').members.length === 0,
+      'the living room to be drawn alone',
+      SLOW - 200,
+    );
+    const kitchen = panel.player('RINCON_KITCHEN');
+    assert.equal(kitchen.syncedTo, null, 'the kitchen leads what is left');
+    assert.equal(kitchen.media?.title, playing, 'and is shown playing what the group was');
+    assert.equal(kitchen.state, 'playing');
+    assert.notEqual(panel.player('RINCON_LIVING').state, 'playing', 'the one that left is not');
+
+    await waitFor(
+      () => ctx.sonos.zone('RINCON_KITCHEN').coordinator === 'RINCON_KITCHEN',
+      'the household to announce it',
+    );
+    await sleep(600);
+    for (const k of seen(panel, from, 'RINCON_KITCHEN').slice(1)) {
+      assert.equal(k.media?.title, playing, 'the kitchen never went blank');
+    }
+    assert.equal(panel.player('RINCON_KITCHEN').media?.title, playing);
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+});
+
+describe('when the speakers cannot push, a command is followed up', () => {
+  const ctx = isolated({ swallowEvents: true, realism: { regroupMs: 500, queue: true } });
+
+  /*
+   * Without events the next anyone hears of a volume is the poll, five
+   * seconds on, and every push in between carries the old level: the slider
+   * somebody just let go of slides back.
+   */
+  test('a volume the speaker accepted is on screen without waiting for the poll', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_STUDY')?.volume === 55, 'the first read');
+
+    panel.music({ verb: 'volume', player: 'RINCON_STUDY', level: 41 });
+    await waitFor(() => panel.player('RINCON_STUDY').volume === 41, 'the new level', 1500);
+
+    panel.music({ verb: 'mute', player: 'RINCON_STUDY', muted: true });
+    await waitFor(() => panel.player('RINCON_STUDY').muted === true, 'the mute', 1500);
+    panel.music({ verb: 'mute', player: 'RINCON_STUDY', muted: false });
+    await waitFor(() => panel.player('RINCON_STUDY').muted === false, 'the unmute', 1500);
+
+    panel.close();
+  });
+
+  test('a song that was picked is on screen within a moment, not at the next poll', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_STUDY')?.media, 'the first read');
+
+    const was = panel.player('RINCON_STUDY').media.title;
+    const tracks = await panel.browse({ kind: 'library', media: 'track' });
+    panel.music({ verb: 'playItem', player: 'RINCON_STUDY', item: tracks.items[0].u, enqueue: 'replace' });
+
+    await waitFor(
+      () => {
+        const now = panel.player('RINCON_STUDY');
+        return now.state === 'playing' && now.media && now.media.title !== was;
+      },
+      'the new song',
+      3000,
+    );
+    assert.equal(panel.queue('RINCON_STUDY').count, 1);
+
+    panel.close();
+  });
+
+  /*
+   * A regroup is believed for a few seconds and then has to be true. With no
+   * topology event coming, the household is asked; the alternative was the
+   * next full read, up to a minute away.
+   */
+  test('a regroup is confirmed by asking, and is still there afterwards', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const from = ctx.sonos.calls.length;
+    panel.music({
+      verb: 'group',
+      player: 'RINCON_STUDY',
+      members: ['RINCON_STUDY', 'RINCON_BEDROOM'],
+    });
+    await waitFor(
+      () => panel.player('RINCON_BEDROOM')?.syncedTo === 'RINCON_STUDY',
+      'the join to be drawn',
+      400,
+    );
+
+    await waitFor(
+      () =>
+        ctx.sonos.zone('RINCON_BEDROOM').coordinator === 'RINCON_STUDY' &&
+        ctx.sonos.calls
+          .slice(from)
+          .filter((c) => c.action === 'GetZoneGroupState').length >= 2,
+      'the household to be asked again after it changed',
+      4000,
+    );
+
+    // Past the point where an unconfirmed regroup is given up on.
+    await sleep(8500);
+    assert.equal(panel.player('RINCON_BEDROOM').syncedTo, 'RINCON_STUDY', 'still grouped');
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+});
+
+describe('one volume for a group', () => {
+  const ctx = isolated();
+
+  test('a panel is given the level of the whole group', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_KITCHEN')?.volume === 18, 'the volumes');
+
+    // Living Room 35 and Kitchen 18. The bonded sub is not a speaker.
+    assert.equal(panel.player('RINCON_LIVING').groupVolume, groupLevel([35, 18]));
+    assert.equal(panel.player('RINCON_KITCHEN').groupVolume, groupLevel([35, 18]));
+    // Alone, it is simply the speaker's own.
+    assert.equal(panel.player('RINCON_BEDROOM').groupVolume, 8);
+
+    panel.close();
+  });
+
+  test('moving the group keeps the balance between its speakers', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.player('RINCON_KITCHEN')?.volume === 18, 'the volumes');
+
+    const [living, kitchen] = scaleVolumes([35, 18], 60);
+    assert.ok(living > kitchen, 'the quieter speaker stays quieter');
+
+    panel.music({ verb: 'groupVolume', player: 'RINCON_KITCHEN', level: 60 });
+    await waitFor(
+      () =>
+        panel.player('RINCON_LIVING').volume === living &&
+        panel.player('RINCON_KITCHEN').volume === kitchen,
+      'both speakers to move',
+    );
+    assert.equal(ctx.sonos.zone('RINCON_LIVING').volume, living);
+    assert.equal(ctx.sonos.zone('RINCON_KITCHEN').volume, kitchen);
+    assert.equal(panel.player('RINCON_LIVING').groupVolume, groupLevel([living, kitchen]));
+    assert.equal(panel.player('RINCON_BEDROOM').volume, 8, 'nobody outside the group moved');
+    assert.equal(panel.lastToast, null);
+
+    panel.close();
   });
 });

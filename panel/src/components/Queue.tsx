@@ -50,7 +50,24 @@ export function Queue({
    * anywhere refreshes these rows, with no polling.
    */
   const live = queues.value.find((q) => q.id === queueId);
-  const version = `${live?.count ?? 0}:${live?.index ?? -1}`;
+  // `rev` as well: a reorder changes neither the count nor the position.
+  const version = `${live?.count ?? 0}:${live?.index ?? -1}:${live?.rev ?? 0}`;
+
+  /*
+   * After an edit, the rows are wrong until they are read again.
+   *
+   * A row is named by its POSITION (`Q:0/5`), so once anything has moved, the
+   * rows still on screen name different songs than they show. A second tap in
+   * that moment would move or remove the wrong one, so edits wait for the
+   * list to come back. The timeout is for an edit the speaker refused, after
+   * which nothing changes and nothing would otherwise clear this.
+   */
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) return;
+    const timer = setTimeout(() => setEditing(false), 4000);
+    return () => clearTimeout(timer);
+  }, [editing]);
 
   const load = useCallback(
     (at: number, stale?: () => boolean) => {
@@ -61,6 +78,7 @@ export function Queue({
           if (r.kind === 'queuePage') setPage(r);
           setError(null);
           setLoading(false);
+          setEditing(false);
         })
         .catch((err: unknown) => {
           if (stale?.()) return;
@@ -132,6 +150,8 @@ export function Queue({
                 entry={entry}
                 playing={entry.index === current}
                 playerId={playerId}
+                busy={editing}
+                onEdit={() => setEditing(true)}
               />
             ))
           )}
@@ -210,19 +230,33 @@ function QueueRow({
   entry,
   playing,
   playerId,
+  busy,
+  onEdit,
 }: {
   entry: QueueEntry;
   playing: boolean;
   playerId: string;
+  /** An edit is in flight: this row's position may no longer be its own. */
+  busy: boolean;
+  onEdit: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  // Ignored rather than drawn as disabled: the wait is a fraction of a second,
+  // and a list that dims and brightens on every tap reads as a fault.
+  const edit = (run: () => void) => () => {
+    if (busy) return;
+    onEdit();
+    run();
+  };
 
   return (
     <div class={playing ? 'queue-row is-playing' : 'queue-row'}>
       <Pressable
         as="div"
         class="queue-main"
-        onPress={() => act.playQueueIndex(playerId, entry.index)}
+        onPress={() => {
+          if (!busy) act.playQueueIndex(playerId, entry.index);
+        }}
         ariaLabel={`Play ${entry.name}`}
       >
         <Artwork src={entry.art} icon={playing ? 'play' : 'media'} />
@@ -250,7 +284,7 @@ function QueueRow({
         <div class="queue-actions">
           <Pressable
             class="move-chip"
-            onPress={() => act.moveQueueItem(playerId, entry.id, -1)}
+            onPress={edit(() => act.moveQueueItem(playerId, entry.id, -1))}
             ariaLabel="Move up"
           >
             <Icon name="chevronUp" size="1rem" weight={2.2} />
@@ -258,7 +292,7 @@ function QueueRow({
           </Pressable>
           <Pressable
             class="move-chip"
-            onPress={() => act.moveQueueItem(playerId, entry.id, 1)}
+            onPress={edit(() => act.moveQueueItem(playerId, entry.id, 1))}
             ariaLabel="Move down"
           >
             <Icon name="chevronDown" size="1rem" weight={2.2} />
@@ -266,7 +300,7 @@ function QueueRow({
           </Pressable>
           <Pressable
             class="move-chip"
-            onPress={() => act.moveQueueItemNext(playerId, entry.id)}
+            onPress={edit(() => act.moveQueueItemNext(playerId, entry.id))}
             ariaLabel="Play next"
           >
             <Icon name="next" size="1rem" weight={2} />
@@ -274,7 +308,7 @@ function QueueRow({
           </Pressable>
           <Pressable
             class="move-chip is-danger"
-            onPress={() => act.removeQueueItem(playerId, entry.id)}
+            onPress={edit(() => act.removeQueueItem(playerId, entry.id))}
             ariaLabel={`Remove ${entry.name}`}
           >
             <Icon name="close" size="1rem" weight={2.2} />

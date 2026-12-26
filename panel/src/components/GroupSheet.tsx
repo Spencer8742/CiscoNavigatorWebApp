@@ -1,6 +1,7 @@
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
+import { MemberVolume, ROW, useGroupVolume } from '~/components/GroupVolume.tsx';
 import { speakers, speakerGroups, type SpeakerInfo } from '~/state/selectors.ts';
 import * as act from '~/state/actions.ts';
 
@@ -117,11 +118,11 @@ export function GroupSheet({
           {active.length > 1 ? (
             <>
               <div class="group-section">Volume</div>
-              <GroupVolume members={active.map(byId).filter((s): s is SpeakerInfo => !!s)} />
-              {active.map((id) => {
-                const s = byId(id);
-                return s ? <MemberVolume key={id} speaker={s} /> : null;
-              })}
+              <GroupVolumes
+                members={active
+                  .map(byId)
+                  .filter((s): s is SpeakerInfo => !!s && s.volume !== null)}
+              />
             </>
           ) : null}
 
@@ -220,50 +221,38 @@ function SpeakerRow({
 }
 
 /**
- * One slider for the whole group.
+ * One slider for the whole group, then one for each speaker in it.
  *
- * Moves every member by the same OFFSET rather than setting them all to one
- * level, which is what Sonos does and the only version that is any use:
- * setting them all to the same number would flatten a balance the user just
- * spent time getting right.
- *
- * The readout is the average, so the handle sits where the group "is".
+ * The group's slider moves everybody and keeps the balance between them: a
+ * speaker somebody turned down on purpose stays quieter than the rest. The
+ * arithmetic is shared with the Media screen (components/GroupVolume.tsx).
  */
-function GroupVolume({ members }: { members: SpeakerInfo[] }) {
-  const levels = members.map((s) => s.volume ?? 0);
-  const average = levels.reduce((a, b) => a + b, 0) / (levels.length || 1);
+function GroupVolumes({ members }: { members: SpeakerInfo[] }) {
+  const group = useGroupVolume(members);
+  const level = group.muted ? 0 : group.level;
 
   return (
-    <div class="member-volume is-group">
-      <div class="member-volume-name truncate">All speakers</div>
-      <Slider
-        value={Math.round(average)}
-        ariaLabel="Group volume"
-        readout={`${Math.round(average)}%`}
-        onChange={(v, final) => {
-          const delta = v - average;
-          members.forEach((s, i) => {
-            act.setVolume(s.id, Math.min(100, Math.max(0, (levels[i] ?? 0) + delta)), final);
-          });
-        }}
-      />
-    </div>
-  );
-}
-
-/** Per-speaker volume, so a group can be balanced without breaking it. */
-function MemberVolume({ speaker }: { speaker: SpeakerInfo }) {
-  const level = speaker.volume ?? 0;
-
-  return (
-    <div class="member-volume">
-      <div class="member-volume-name truncate">{speaker.name}</div>
-      <Slider
-        value={level}
-        ariaLabel={`${speaker.name} volume`}
-        readout={`${level}%`}
-        onChange={(v, final) => act.setVolume(speaker.id, v, final)}
-      />
-    </div>
+    <>
+      <div class="tone-row" style={ROW}>
+        <Pressable
+          class="queue-more p-sm"
+          onPress={group.toggleMute}
+          ariaPressed={group.muted}
+          ariaLabel={group.muted ? 'Unmute all speakers' : 'Mute all speakers'}
+        >
+          <Icon name={group.muted ? 'mute' : 'volume'} size="1.3rem" />
+        </Pressable>
+        <Slider
+          value={level}
+          ariaLabel="Group volume"
+          icon={<span>All speakers</span>}
+          readout={`${level}%`}
+          onChange={group.onChange}
+        />
+      </div>
+      {members.map((s) => (
+        <MemberVolume key={s.id} speaker={s} level={group.live?.[s.id]} />
+      ))}
+    </>
   );
 }

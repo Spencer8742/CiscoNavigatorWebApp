@@ -147,3 +147,108 @@ function hostOf(location: string | undefined): string | null {
     return null;
   }
 }
+
+/* ── What we asked for, before the household says so ─────────────────────*/
+
+/**
+ * A regroup this backend asked a speaker to make.
+ *
+ * `with` names a zone it should end up playing in sync with; null means it
+ * should end up alone. Stated as who is TOGETHER rather than who leads,
+ * because that is the half we know: when a coordinator leaves its own group
+ * the household picks the next one, and guessing it would leave a wrong guess
+ * standing where an agreed answer should be.
+ */
+export interface ExpectedGroup {
+  with: string | null;
+  /** Epoch ms after which this stops being believed. */
+  until: number;
+}
+
+/** Whether the household, as it really is, already matches one expectation. */
+export function groupAgrees(real: Household, uuid: string, expected: ExpectedGroup): boolean {
+  const zone = real.zones.get(uuid);
+  // A zone that has gone cannot be waited for.
+  if (!zone) return true;
+  if (expected.with === null) return zone.group.length <= 1;
+  const other = real.zones.get(expected.with);
+  return !other || other.coordinator === zone.coordinator;
+}
+
+/**
+ * The household as it will be once every regroup we asked for has landed.
+ *
+ * A speaker accepts a join in a few milliseconds and the household announces
+ * it one to three seconds later. In between, every other event the speakers
+ * send still describes the OLD groups, so a controller that draws what it is
+ * told shows the speaker joining, dropping out, and joining again. This is
+ * what is drawn instead: the real household with the changes we asked for
+ * already made, until the household agrees or the expectation lapses.
+ */
+export function withExpectedGroups(
+  real: Household,
+  expected: ReadonlyMap<string, ExpectedGroup>,
+): Household {
+  if (expected.size === 0) return real;
+
+  // coordinator → members, coordinator first, exactly as the household has it.
+  const groups = new Map<string, string[]>();
+  const leaderOf = new Map<string, string>();
+  for (const zone of real.zones.values()) {
+    leaderOf.set(zone.uuid, zone.coordinator);
+    if (zone.coordinator === zone.uuid) groups.set(zone.uuid, [...zone.group]);
+  }
+  // A group whose coordinator is not a visible zone still needs a list.
+  for (const zone of real.zones.values()) {
+    if (!groups.has(zone.coordinator)) groups.set(zone.coordinator, [...zone.group]);
+  }
+
+  /** Take a zone out of whatever group it is in. */
+  const leave = (uuid: string): void => {
+    const leader = leaderOf.get(uuid);
+    if (leader === undefined) return;
+    const rest = (groups.get(leader) ?? []).filter((id) => id !== uuid);
+    if (leader !== uuid) {
+      groups.set(leader, rest);
+      return;
+    }
+    // It led the group: the others carry on, under the next of them until the
+    // household says which one it actually chose.
+    groups.delete(uuid);
+    const next = rest[0];
+    if (next === undefined) return;
+    groups.set(next, rest);
+    for (const id of rest) leaderOf.set(id, next);
+  };
+
+  let changed = false;
+  for (const [uuid, want] of expected) {
+    if (!real.zones.has(uuid) || groupAgrees(real, uuid, want)) continue;
+
+    if (want.with === null) {
+      leave(uuid);
+      groups.set(uuid, [uuid]);
+      leaderOf.set(uuid, uuid);
+      changed = true;
+      continue;
+    }
+
+    const target = leaderOf.get(want.with);
+    if (target === undefined || target === leaderOf.get(uuid)) continue;
+    leave(uuid);
+    // `leave` may just have promoted somebody, so look the target up again.
+    const leader = leaderOf.get(want.with) ?? target;
+    groups.set(leader, [...(groups.get(leader) ?? [leader]), uuid]);
+    leaderOf.set(uuid, leader);
+    changed = true;
+  }
+
+  if (!changed) return real;
+
+  const zones = new Map<string, SonosZone>();
+  for (const zone of real.zones.values()) {
+    const coordinator = leaderOf.get(zone.uuid) ?? zone.coordinator;
+    zones.set(zone.uuid, { ...zone, coordinator, group: groups.get(coordinator) ?? [zone.uuid] });
+  }
+  return { zones, hosts: real.hosts };
+}

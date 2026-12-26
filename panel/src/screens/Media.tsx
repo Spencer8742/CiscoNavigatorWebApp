@@ -1,15 +1,17 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Empty } from '~/components/Empty.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
 import {
   defaultPlayerId,
+  keepShownPlayer,
   speakers,
   type SpeakerInfo,
 } from '~/state/selectors.ts';
 import { queues } from '~/state/players.ts';
 import { GroupSheet } from '~/components/GroupSheet.tsx';
+import { MemberVolume, useGroupVolume, volumeMembers } from '~/components/GroupVolume.tsx';
 import { SpeakerSheet } from '~/components/SpeakerSheet.tsx';
 import { PlayerPicker } from '~/components/PlayerPicker.tsx';
 import { Browse } from '~/components/Browse.tsx';
@@ -20,6 +22,12 @@ import { health, startScreensaver } from '~/state/ui.ts';
 import * as act from '~/state/actions.ts';
 import type { PlayerQueue } from '@shared/protocol.ts';
 import { Arrange, tagFlow, type LayoutElement } from '~/layout/Arrange.tsx';
+
+/** How long a touch on this screen keeps it on the speaker it is showing. */
+const IN_USE_MS = 20_000;
+
+/** How long each speaker's own slider stays up after the last touch. */
+const ROOMS_OPEN_MS = 6000;
 
 /**
  * Now Playing.
@@ -50,6 +58,21 @@ export function Media() {
   useEffect(() => {
     if (chosen && !all.some((s) => s.id === chosen)) setChosen(null);
   }, [known, chosen]);
+
+  /*
+   * While a sheet is open, the speaker it was opened for stays the speaker.
+   *
+   * With `media.default: active` the screen follows whatever is playing, and
+   * a search can be open for a minute. Another room starting in that minute
+   * must not turn "play this" into "play this in the other room".
+   */
+  const sheetOpen = picking || grouping || browseView !== null || queueOpen || tuning || handoffOpen;
+  useEffect(() => {
+    if (!sheetOpen) return;
+    keepShownPlayer(IN_USE_MS);
+    const timer = setInterval(() => keepShownPlayer(IN_USE_MS), IN_USE_MS / 2);
+    return () => clearInterval(timer);
+  }, [sheetOpen]);
 
   if (all.length === 0) return <NoPlayers />;
 
@@ -163,7 +186,7 @@ export function Media() {
   ];
 
   return (
-    <div class="screen screen-enter">
+    <div class="screen screen-enter" onPointerDownCapture={() => keepShownPlayer(IN_USE_MS)}>
       <Arrange
         layoutKey="media"
         label="Media"
@@ -385,27 +408,121 @@ function NowPlaying({ player, queue }: { player: SpeakerInfo; queue: PlayerQueue
           </div>
         ) : null}
 
-        {player.volume !== null ? (
-          <div class="np-volume">
-            <Pressable
-              class="np-mute p-sm"
-              onPress={() => act.setMuted(player.id, !player.muted)}
-              ariaPressed={player.muted}
-              ariaLabel={player.muted ? 'Unmute' : 'Mute'}
-            >
-              <Icon name={player.muted ? 'mute' : 'volume'} size="1.7rem" />
-            </Pressable>
-
-            <Slider
-              value={player.muted ? 0 : player.volume}
-              ariaLabel="Volume"
-              readout={`${player.muted ? 0 : player.volume}%`}
-              size="lg"
-              onChange={(v, final) => act.setVolume(player.id, v, final)}
-            />
-          </div>
-        ) : null}
+        {player.volume !== null ? <Volume player={player} /> : null}
       </div>
+    </div>
+  );
+}
+
+/**
+ * The volume, which for a group is several.
+ *
+ * One speaker: its own slider, as ever. A group: the slider moves everybody,
+ * keeping the balance between them, and **touching it opens each speaker's
+ * own slider above it**. That is where "the kitchen is too loud" gets fixed,
+ * and it has to be where the hand already is rather than two sheets away.
+ *
+ * The card floats over the transport rather than pushing the layout about:
+ * the slider being dragged must not move under the finger that opened it.
+ */
+function Volume({ player }: { player: SpeakerInfo }) {
+  const members = volumeMembers(player, speakers.value);
+  const grouped = members.length > 1;
+  const group = useGroupVolume(members);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  /** Keep the card up while it is being used, and put it away afterwards. */
+  const stay = () => {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => setOpen(false), ROOMS_OPEN_MS);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    stay();
+    // A touch anywhere else is somebody moving on.
+    const away = (e: PointerEvent) => {
+      if (e.target instanceof Node && root.current?.contains(e.target)) return;
+      setOpen(false);
+    };
+    document.addEventListener('pointerdown', away, true);
+    return () => {
+      clearTimeout(closeTimer.current);
+      document.removeEventListener('pointerdown', away, true);
+    };
+  }, [open]);
+
+  // The group dissolved while its sliders were up.
+  useEffect(() => {
+    if (!grouped) setOpen(false);
+  }, [grouped]);
+
+  if (!grouped) {
+    return (
+      <div class="np-volume">
+        <Pressable
+          class="np-mute p-sm"
+          onPress={() => act.setMuted(player.id, !player.muted)}
+          ariaPressed={player.muted}
+          ariaLabel={player.muted ? 'Unmute' : 'Mute'}
+        >
+          <Icon name={player.muted ? 'mute' : 'volume'} size="1.7rem" />
+        </Pressable>
+
+        <Slider
+          value={player.muted ? 0 : (player.volume ?? 0)}
+          ariaLabel="Volume"
+          readout={`${player.muted ? 0 : (player.volume ?? 0)}%`}
+          size="lg"
+          onChange={(v, final) => act.setVolume(player.id, v, final)}
+        />
+      </div>
+    );
+  }
+
+  const level = group.muted ? 0 : group.level;
+
+  return (
+    <div class="np-volume" ref={root} onPointerDownCapture={open ? stay : undefined}>
+      <Pressable
+        class="np-mute p-sm"
+        onPress={group.toggleMute}
+        ariaPressed={group.muted}
+        ariaLabel={group.muted ? 'Unmute all speakers' : 'Mute all speakers'}
+      >
+        <Icon name={group.muted ? 'mute' : 'volume'} size="1.7rem" />
+      </Pressable>
+
+      <Slider
+        value={level}
+        ariaLabel="Group volume"
+        icon={<span>{members.length} speakers</span>}
+        readout={`${level}%`}
+        size="lg"
+        onChange={(v, final) => {
+          setOpen(true);
+          stay();
+          group.onChange(v, final);
+        }}
+      />
+
+      <Pressable
+        class="np-mute p-sm"
+        onPress={() => setOpen(!open)}
+        ariaLabel={open ? 'Hide each speaker’s volume' : 'Show each speaker’s volume'}
+      >
+        <Icon name={open ? 'chevronDown' : 'chevronUp'} size="1.4rem" weight={2.2} />
+      </Pressable>
+
+      {open ? (
+        <div class="np-rooms scroll" role="group" aria-label="Volume for each speaker">
+          {members.map((speaker) => (
+            <MemberVolume key={speaker.id} speaker={speaker} level={group.live?.[speaker.id]} />
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

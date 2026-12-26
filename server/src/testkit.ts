@@ -52,7 +52,8 @@ export { mdnsBrowse, mdnsInstances, mdnsQuery, neighbourMac, ssdpBrowse } from '
  */
 export { decodeEntities, escapeXml, find, findAll, parseXml, textOf } from '~/sonos/xml.ts';
 export type { XmlNode } from '~/sonos/xml.ts';
-export { parseZoneGroupState } from '~/sonos/topology.ts';
+export { groupAgrees, parseZoneGroupState, withExpectedGroups } from '~/sonos/topology.ts';
+export { groupLevel, scaleVolumes } from '@shared/volume.ts';
 export type { Household, SonosZone } from '~/sonos/topology.ts';
 export { parseTrackMetadata, artUrl } from '~/sonos/didl.ts';
 export { seconds, flag, integer } from '~/sonos/soap.ts';

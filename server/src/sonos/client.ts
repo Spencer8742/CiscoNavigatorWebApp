@@ -1,7 +1,14 @@
 import { logger } from '~/lib/log.ts';
 import { discoverHost } from '~/sonos/discovery.ts';
 import { soapCall, type SoapArgs, type SonosService } from '~/sonos/soap.ts';
-import { EMPTY_HOUSEHOLD, parseZoneGroupState, type Household } from '~/sonos/topology.ts';
+import {
+  EMPTY_HOUSEHOLD,
+  groupAgrees,
+  parseZoneGroupState,
+  withExpectedGroups,
+  type ExpectedGroup,
+  type Household,
+} from '~/sonos/topology.ts';
 import { textOf } from '~/sonos/xml.ts';
 import type { Env } from '~/env.ts';
 import type { LinkState } from '@shared/protocol.ts';
@@ -34,10 +41,24 @@ const log = logger('sonos');
 
 export interface SonosClientEvents {
   onStateChange(state: LinkState): void;
+  /**
+   * A regroup we asked for was given up on: the household never agreed, so
+   * what `household` answers has gone back to what the speakers say.
+   */
+  onExpectationLapsed?(): void;
 }
 
 /** How long a discovery sweep may take before we give up and report it. */
 const DISCOVERY_TIMEOUT_MS = 3000;
+
+/**
+ * How long a regroup we asked for is believed before the household confirms.
+ *
+ * A join normally shows up in the topology within three seconds. Past this the
+ * speaker is taken not to have done it, and the screen goes back to the truth
+ * rather than keep drawing a group that does not exist.
+ */
+const EXPECT_GROUP_MS = 8000;
 
 export class SonosClient {
   readonly #env: Env['sonos'];
@@ -47,7 +68,13 @@ export class SonosClient {
   #closed = false;
   #lastError: string | null = null;
 
+  /** The household as the speakers last described it. */
   #household: Household = EMPTY_HOUSEHOLD;
+  /** Regroups asked for and not yet announced, by zone. See `expectGroups`. */
+  readonly #expected = new Map<string, ExpectedGroup>();
+  /** `#household` with `#expected` applied. What everything else reads. */
+  #view: Household = EMPTY_HOUSEHOLD;
+  #expectTimer: ReturnType<typeof setTimeout> | undefined;
   /** Addresses worth trying, best first. Seeded from env, grown by topology. */
   #candidates: string[] = [];
 
@@ -72,8 +99,88 @@ export class SonosClient {
     return this.#env.enabled;
   }
 
+  /**
+   * The household, with any regroup we have just asked for already made.
+   *
+   * Everything reads this one view: the store draws it, the commands route
+   * transport by it and the subscriptions follow it. See `expectGroups`.
+   */
   get household(): Household {
-    return this.#household;
+    return this.#view;
+  }
+
+  /**
+   * Whether what this zone says about its own transport can be believed.
+   *
+   * Not while it is changing groups at our request, and not until the
+   * speakers themselves say it leads one. In the second or so between a
+   * regroup being accepted and being announced, a speaker the view already
+   * shows leading is still a follower in fact, and a follower describes its
+   * own transport as stopped with nothing loaded. Believing that blanks a
+   * room that is audibly playing.
+   */
+  leads(uuid: string): boolean {
+    if (this.#expected.has(uuid)) return false;
+    const zone = this.#household.zones.get(uuid);
+    return !zone || zone.coordinator === uuid;
+  }
+
+  /** True while a regroup we asked for has not yet been announced. */
+  get awaitingGroups(): boolean {
+    return this.#expected.size > 0;
+  }
+
+  /**
+   * Believe these regroups until the household announces them.
+   *
+   * `with` is a zone to end up grouped with, or null to end up alone. Call it
+   * BEFORE telling the speakers, so nothing sent to a panel in between can
+   * draw the old groups; `forgetGroups` takes it back if a speaker refuses.
+   */
+  expectGroups(changes: ReadonlyMap<string, string | null>): void {
+    const until = Date.now() + EXPECT_GROUP_MS;
+    for (const [uuid, other] of changes) {
+      // Re-inserted so the newest instruction about a zone is applied last.
+      this.#expected.delete(uuid);
+      this.#expected.set(uuid, { with: other, until });
+    }
+    this.#review();
+  }
+
+  /** A speaker refused: stop believing what was asked of these zones. */
+  forgetGroups(uuids: Iterable<string>): void {
+    for (const uuid of uuids) this.#expected.delete(uuid);
+    this.#review();
+  }
+
+  /**
+   * Drop what the household now agrees with or has outlived its welcome, and
+   * rebuild the view. Returns whether anything lapsed unconfirmed.
+   */
+  #review(): boolean {
+    const now = Date.now();
+    let lapsed = false;
+    for (const [uuid, want] of [...this.#expected]) {
+      if (groupAgrees(this.#household, uuid, want)) this.#expected.delete(uuid);
+      else if (want.until <= now) {
+        this.#expected.delete(uuid);
+        lapsed = true;
+      }
+    }
+    this.#view = withExpectedGroups(this.#household, this.#expected);
+
+    clearTimeout(this.#expectTimer);
+    this.#expectTimer = undefined;
+    if (this.#expected.size > 0 && !this.#closed) {
+      let soonest = Infinity;
+      for (const want of this.#expected.values()) soonest = Math.min(soonest, want.until);
+      this.#expectTimer = setTimeout(() => {
+        this.#expectTimer = undefined;
+        if (this.#review()) this.#events.onExpectationLapsed?.();
+      }, Math.max(0, soonest - now) + 5);
+      this.#expectTimer.unref();
+    }
+    return lapsed;
   }
 
   /**
@@ -96,6 +203,8 @@ export class SonosClient {
   stop(): void {
     this.#closed = true;
     this.#household = EMPTY_HOUSEHOLD;
+    this.#expected.clear();
+    this.#review();
     this.#setState('disconnected');
   }
 
@@ -136,6 +245,19 @@ export class SonosClient {
       this.#refreshing = null;
     });
     return this.#refreshing;
+  }
+
+  /**
+   * Ask the household for its groups again, and nothing else.
+   *
+   * For the moments after a regroup, when the answer is expected to have
+   * changed and no event may be coming to say so. Unlike `refresh()` this is
+   * not a liveness check: a speaker that does not answer leaves everything as
+   * it was, rather than declaring the household gone over one missed question.
+   */
+  async rereadTopology(): Promise<boolean> {
+    if (!this.#env.enabled || this.#closed || this.#candidates.length === 0) return false;
+    return (await this.#readFrom(this.#candidates, new Set())) === null;
   }
 
   async #refresh(): Promise<boolean> {
@@ -254,6 +376,7 @@ export class SonosClient {
   #adopt(household: Household, via: string): void {
     const first = this.#household.zones.size === 0;
     this.#household = household;
+    this.#review();
 
     /*
      * Reorder the candidate list so the speaker that just answered is tried
@@ -288,6 +411,8 @@ export class SonosClient {
     const changed = this.#lastError !== message;
     this.#lastError = message;
     this.#household = EMPTY_HOUSEHOLD;
+    this.#expected.clear();
+    this.#review();
 
     if (changed) log.warn(message);
     this.#setState('disconnected');

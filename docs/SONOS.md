@@ -297,7 +297,8 @@ This is the single most common Sonos integration error and it deserves to be a
 rule rather than a comment:
 
 > **Transport commands go to the group's coordinator. Volume and mute go to the
-> individual player. Group volume goes to the coordinator.**
+> individual player. A group's volume is its speakers' own volumes, moved
+> together.**
 
 `Play` sent to a grouped follower does nothing, silently. `SetVolume` sent to
 the coordinator changes one speaker, not the group. `store.ts` therefore
@@ -434,7 +435,9 @@ as `controls.pages`, where the panel sends `deskpro.hangup` rather than a URL
 
 Every `player` is checked against the topology, as `MassCommands` checks
 `store.hasPlayer`. Grouping is `SetAVTransportURI` with `x-rincon:<coordinator
-UUID>` on each joiner; ungrouping is `BecomeCoordinatorOfStandaloneGroup`.
+UUID>` on each joiner; ungrouping is `BecomeCoordinatorOfStandaloneGroup`. The
+coordinator is the group's real one, whichever speaker the panel happened to be
+showing when it asked.
 
 ---
 
@@ -897,10 +900,11 @@ because each is real but occasional.
 
 Two distinctions are load-bearing. Tone is **per speaker** — it describes the
 room the speaker stands in, and two grouped speakers in different rooms want
-different bass and the same music. Group volume is **per group**, and goes to
-`GroupRenderingControl` rather than to each member in turn: Sonos scales the
-members proportionally, so a speaker somebody deliberately turned down stays
-quieter, which setting each one to the same number would destroy.
+different bass and the same music. Group volume moves **every speaker in the
+group** and keeps the balance between them, so a speaker somebody deliberately
+turned down stays quieter, which setting each one to the same number would
+destroy. (It first went to `GroupRenderingControl`; see "Playing, grouping and
+one volume for a group" below for why it no longer does.)
 
 The `input` verb is the one command routed to the speaker the panel *named*
 rather than to its coordinator: a TV socket is on one box, and routing it to
@@ -947,6 +951,90 @@ because "could not answer" is the right thing to say when nothing did.
 
 Search defaults to a connected service rather than the library, for the same
 reason: searching an empty shelf reads as a broken search.
+
+### Playing, grouping and one volume for a group
+
+Reported after more living with it: the wrong song after picking a new one,
+grouping that felt slow, and no way to set each speaker's volume in a group.
+None of it showed against a mock that answered instantly and kept no queue, so
+the mock grew `realism` (`server/test/mock-sonos.mjs`): a queue that holds
+particular songs, answers that take time, and a regroup announced a second
+after it was accepted. Every fault below was reproduced against that first.
+
+**The screen left the room.** With `media.default: active` the Media screen
+follows whatever is playing. Picking a new song stops the speaker for a moment
+(the queue is emptied, then the track is fetched), and in that moment the
+screen went to another room: one paused on something else. The title on screen
+was then a different song, and the next tap went to a different speaker. The
+automatic choice is now steady (`panel/src/state/shown-player.ts`): the speaker
+shown keeps the screen while it is as good as any other, a speaker that has
+just stopped gets eight seconds to start again, and nothing changes under
+somebody who is touching the screen or has a sheet open.
+
+**One thing at a time, per group.** Playing is five requests: empty the queue,
+add the item, aim the transport at the queue, seek, play. Two of those
+sequences running at once for one group interleave: pick a song, pick another
+before the first has started, and both are queued. `SonosCommands` now runs
+whatever touches a group's transport or queue in the order it was asked
+(`#inOrder`). Volume and mute stay outside that, so a slider never waits behind
+a music service.
+
+**A tap on a queued song plays it.** `queueJump` was a bare `Seek`, which only
+moves a pointer: a paused speaker selected the track and stayed silent, and one
+playing a radio station refused, because a station has no tracks. It now seeks,
+re-aims the speaker at its queue only when the seek is refused for that reason
+(UPnP 701), and plays.
+
+**The queue says when it was reordered.** Its rows are named by position
+(`Q:0/5`), and a reorder changes neither the count nor the current index, which
+were all the panel was keyed on: the list went on offering the old positions,
+so "remove" took out a different song. `PlayerQueue.rev` changes whenever this
+backend alters a queue, and the sheet ignores a second edit until it has read
+the list again.
+
+**Grouping is drawn when it is asked for.** A speaker accepts a join in
+milliseconds and the household announces it one to three seconds later.
+Everything sent in between, starting with the joiner's own "I have stopped",
+still describes the old groups, so the panel drew the join, lost it to the next
+push, and drew it again. `SonosClient.expectGroups` now holds what was asked
+for as *who is with whom* and `household` answers with it applied
+(`withExpectedGroups`), until the household agrees, a speaker refuses, or eight
+seconds pass. The store, the command routing and the subscriptions all read
+that one view. While a zone is mid-regroup its own transport is not believed
+(`client.leads`): a speaker the view already shows leading is still a follower
+in fact, and a follower reports itself stopped with nothing loaded. When the
+speaker that *leads* leaves, what was playing is carried to the first of the
+rest rather than those rooms going blank.
+
+What is left is the speakers themselves: a second or so before the new room is
+audibly in sync. The screen no longer waits for it.
+
+**Without events, a command is followed up.** Where the speakers cannot push
+(Docker bridge networking), the next anyone heard of a change was the poll,
+five seconds on, and a regroup was not re-read for up to a minute. Now a volume
+or mute the speaker accepted is recorded at once (`noteLevel`), a transport or
+queue command is followed by a read of that group (`commanded`), and a regroup
+by asking the household for its groups until it agrees (`regrouped`). With
+events none of these run.
+
+**One volume for a group, and each speaker's beside it.** When the speaker on
+screen is in a group, the main slider on the Media screen is the group's, and
+touching it opens each speaker's own slider and mute above it. The group's
+level is the mean of its speakers; moving it keeps their balance and can reach
+both ends (`shared/volume.ts`): going down, each keeps its proportion; going
+up, each closes the same share of its headroom. A drag works from where the
+speakers stood when it began, so dragging to silence and back restores them.
+
+The panel and the backend share that arithmetic, which is why the `groupVolume`
+verb now sets each speaker itself rather than calling `SetGroupVolume`. Sonos's
+group volume scales from a snapshot the speakers took at some earlier moment
+(`SnapshotGroupVolume`); the panel could not predict the result, so every
+slider would have moved to one place under the finger and another a moment
+later.
+
+Not verified against hardware: how a real speaker answers a join that names a
+follower (the backend no longer sends one), and how long a particular
+household takes to announce a regroup (eight seconds is the allowance).
 
 ### Discovery, and the three things it could not see
 

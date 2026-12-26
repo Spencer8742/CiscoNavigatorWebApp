@@ -1048,6 +1048,23 @@
 
 .np-volume .slider { flex: 1 1 auto; min-width: 0; }
 
+/* Each speaker's own slider, over the transport: the slider that opened it
+   must not move under the finger. */
+.np-volume { position: relative; }
+.np-rooms {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  bottom: 100%;
+  left: 0;
+  max-height: 22rem;
+  margin-bottom: var(--s-2);
+  padding: var(--s-3) var(--s-4) var(--s-1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+}
+
 .np-mute {
   flex: 0 0 auto;
   display: flex;
