@@ -21,9 +21,11 @@ import { build } from 'esbuild';
 const bundle = await build({
   stdin: {
     contents: `export {
-        plexChapterAt, plexHome, plexIdle, plexIntroDue, plexLine, plexLive, plexMarkerOf, plexPlayersHere,
-        plexPositionOf, plexPreviewAt, plexRoomChoices, plexSessionsHere, plexSleepLabel, plexTargetName, plexTargetShown,
-        startPlexAutoSkip,
+        PLEX_PAUSE_HOLD_MS, openPlexRemote,
+        plexChapterAt, plexEndsAt, plexHome, plexIdle, plexIntroDue, plexLeftLabel, plexLeftOf, plexLine, plexLive,
+        plexMarkerOf, plexNextDueIn, plexPauseHeld, plexPlayersHere,
+        plexPositionOf, plexPreviewAt, plexRemote, plexRoomChoices, plexSessionsHere, plexSleepLabel, plexTargetName,
+        plexTargetShown, startPlexAutoSkip, startPlexPauseHold,
       } from './state/plex.ts';
       export { appleTvs, selectedAppleTv } from './state/controls.ts';
       export { prefs } from './state/ui.ts';`,
@@ -447,4 +449,131 @@ test('with the switch off, or while paused, nothing is skipped', async () => {
     mod.prefs.value = { ...mod.prefs.value, plexAutoSkip: false };
     mod.plexLive.value = { players: [], sessions: [] };
   }
+});
+
+/* ── How much is left, the next episode, and a pause on the idle screen ─── */
+
+test('what is left counts down with the clock, and "ends at" is that much from now', () => {
+  const at = 1_000_000 + 30_000;
+  // 1200 long, 130 in.
+  assert.equal(mod.plexLeftOf(playing(), at), 1070);
+  assert.equal(mod.plexEndsAt(playing(), at), at + 1_070_000);
+  // Buffering is the film: it ends when it would have, give or take the buffer.
+  assert.equal(mod.plexEndsAt(playing({ state: 'buffering' }), at), at + 1_100_000);
+  // Paused, it ends later by the second: there is something left and no time to name.
+  assert.equal(mod.plexLeftOf(playing({ state: 'paused' }), at), 1100);
+  assert.equal(mod.plexEndsAt(playing({ state: 'paused' }), at), null);
+  // A stream with no length has neither.
+  assert.equal(mod.plexLeftOf(playing({ duration: null }), at), null);
+  assert.equal(mod.plexEndsAt(playing({ duration: null }), at), null);
+  assert.equal(mod.plexLeftOf(playing({ duration: 0 }), at), null);
+  // Never negative, whatever the clock says.
+  assert.equal(mod.plexLeftOf(playing({ position: 1195 }), at), 0);
+});
+
+test('what is left is said to the minute, rounded up', () => {
+  assert.equal(mod.plexLeftLabel(0), 'Under a minute left');
+  assert.equal(mod.plexLeftLabel(45), 'Under a minute left');
+  assert.equal(mod.plexLeftLabel(61), '2 min left');
+  assert.equal(mod.plexLeftLabel(42 * 60), '42 min left');
+  assert.equal(mod.plexLeftLabel(42 * 60 + 1), '43 min left');
+  assert.equal(mod.plexLeftLabel(3600), '1 h left');
+  assert.equal(mod.plexLeftLabel(3900), '1 h 5 min left');
+  assert.equal(mod.plexLeftLabel(2 * 3600 + 18 * 60), '2 h 18 min left');
+});
+
+test('the next episode is offered from the credits, or for the last minute without them', () => {
+  const next = { id: '2', title: 'S1 E2 · Half Loop', art: null };
+  // Credits marked at 1100; 100 in.
+  assert.equal(mod.plexNextDueIn(playing({ next }), 1_000_000), 1_000_000);
+  // The clock moves it closer.
+  assert.equal(mod.plexNextDueIn(playing({ next }), 1_000_000 + 400_000), 600_000);
+  // In the credits it is due now, and stays due to the end.
+  assert.equal(mod.plexNextDueIn(playing({ next, position: 1100 }), 1_000_000), 0);
+  assert.equal(mod.plexNextDueIn(playing({ next, position: 1199 }), 1_000_000), 0);
+  // No credits found: the last minute.
+  const bare = { next, markers: [{ kind: 'intro', from: 90, to: 150 }] };
+  assert.equal(mod.plexNextDueIn(playing(bare), 1_000_000), (1140 - 100) * 1000);
+  assert.equal(mod.plexNextDueIn(playing({ ...bare, position: 1150 }), 1_000_000), 0);
+  // Paused, it does not creep up on its own.
+  assert.equal(mod.plexNextDueIn(playing({ next, state: 'paused' }), 1_000_000 + 400_000), 1_000_000);
+  // Nothing to go on to — a film, the last episode — and nothing with no end to be near.
+  assert.equal(mod.plexNextDueIn(playing(), 1_000_000), null);
+  assert.equal(mod.plexNextDueIn(playing({ next, duration: null }), 1_000_000), null);
+});
+
+test('a film paused in this panel\'s room keeps the idle screen for a few minutes, and only then', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const live = (state, id = '1') => ({
+    players: [atv('living-room', 'Living Room', state ? playing({ state, item: { id, title: 'Pilot' } }) : null)],
+    sessions: [],
+  });
+
+  // Found already paused: nobody knows for how long. It is not held.
+  reset({ panel: 'living-room' });
+  mod.plexLive.value = live('paused');
+  const stop = mod.startPlexPauseHold();
+  assert.equal(mod.plexPauseHeld.value, null);
+  assert.equal(mod.plexIdle.value, null);
+
+  // Playing, then paused: that is a pause somebody just made.
+  mod.plexLive.value = live('playing');
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room');
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexPauseHeld.value, 'atv:living-room');
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room', 'the Play key is where the Pause key was');
+
+  // The same pause, said again by the next poll, does not start the clock over.
+  t.mock.timers.tick(mod.PLEX_PAUSE_HOLD_MS - 1000);
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room');
+  t.mock.timers.tick(1000);
+  assert.equal(mod.plexPauseHeld.value, null);
+  assert.equal(mod.plexIdle.value, null, 'a film left paused gives the wall back');
+
+  // Carried on with, the hold is let go: the next pause is a new one.
+  mod.plexLive.value = live('playing');
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexPauseHeld.value, 'atv:living-room');
+  mod.plexLive.value = live('playing');
+  assert.equal(mod.plexPauseHeld.value, null);
+  assert.equal(mod.plexIdle.value?.id, 'atv:living-room');
+
+  // Another title turning up paused is not this one being paused.
+  mod.plexLive.value = live('paused', '2');
+  assert.equal(mod.plexPauseHeld.value, null);
+  assert.equal(mod.plexIdle.value, null);
+
+  // Stopped, there is nothing to hold.
+  mod.plexLive.value = live('playing', '2');
+  mod.plexLive.value = live('paused', '2');
+  assert.equal(mod.plexPauseHeld.value, 'atv:living-room');
+  mod.plexLive.value = live(null);
+  assert.equal(mod.plexPauseHeld.value, null);
+
+  // Switched off for this panel, a fresh pause still shows nothing.
+  reset({ panel: 'living-room', idle: false });
+  mod.plexLive.value = live('playing');
+  mod.plexLive.value = live('paused');
+  assert.equal(mod.plexIdle.value, null);
+
+  stop();
+  assert.equal(mod.plexPauseHeld.value, null);
+  mod.plexLive.value = { players: [], sessions: [] };
+});
+
+test('pressing Play opens the remote for a player this panel shows, and for no other', () => {
+  reset({ panel: 'living-room', shown: ['living-room'] });
+  mod.plexLive.value = { players: [atv('living-room', 'Living Room'), atv('office', 'Office')], sessions: [] };
+  mod.plexRemote.value = null;
+
+  assert.equal(mod.openPlexRemote('atv:living-room'), true);
+  assert.equal(mod.plexRemote.value, 'atv:living-room');
+  // One it does not show is started and said in a toast: there is no remote
+  // for it on this panel to open, and the one that is open stays.
+  assert.equal(mod.openPlexRemote('atv:office'), false);
+  assert.equal(mod.plexRemote.value, 'atv:living-room');
+
+  mod.plexRemote.value = null;
+  mod.plexLive.value = { players: [], sessions: [] };
 });

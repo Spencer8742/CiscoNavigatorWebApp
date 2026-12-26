@@ -922,13 +922,23 @@ describe('panel preferences', () => {
 
     assert.equal(office.prefs.plexRoom, null, 'a panel starts by working its room out for itself');
     assert.equal(office.prefs.plexShowOnTv, true, 'and shows what is being browsed on the television');
+    assert.equal(office.prefs.plexServerDetails, true, 'with the server\'s name and its activity on the page');
+    assert.equal(office.prefs.plexSound, null, 'and with no speaker standing in for its player\'s volume');
 
     office.send({ t: 'pref', id: 1, key: 'plexRoom', value: 'office_apple_tv' });
     den.send({ t: 'pref', id: 1, key: 'plexShowOnTv', value: false });
+    // The den is for watching things: no hostname, no activity list, and the
+    // soundbar is what its remote turns up and down.
+    den.send({ t: 'pref', id: 2, key: 'plexServerDetails', value: false });
+    den.send({ t: 'pref', id: 3, key: 'plexSound', value: 'RINCON_48A6B8C1D2E301400' });
     await sleep(300);
 
     assert.equal(office.prefs.plexRoom, 'office_apple_tv', 'the panel that chose is told it took');
     assert.equal(den.prefs.plexRoom, null, 'and the other panel is not moved into its room');
+    assert.equal(den.prefs.plexServerDetails, false);
+    assert.equal(den.prefs.plexSound, 'RINCON_48A6B8C1D2E301400');
+    assert.equal(office.prefs.plexServerDetails, true, 'the office still sees what its server is doing');
+    assert.equal(office.prefs.plexSound, null, 'and is not given the den\'s soundbar');
 
     office.close();
     den.close();
@@ -944,11 +954,17 @@ describe('panel preferences', () => {
     assert.equal(officeAgain.prefs.plexShowOnTv, true);
     assert.equal(denAgain.prefs.plexRoom, null);
     assert.equal(denAgain.prefs.plexShowOnTv, false, 'and the den still keeps its browsing to itself');
+    assert.equal(denAgain.prefs.plexServerDetails, false, 'and its page to what there is to watch');
+    assert.equal(denAgain.prefs.plexSound, 'RINCON_48A6B8C1D2E301400', 'and its soundbar');
+    assert.equal(officeAgain.prefs.plexServerDetails, true);
+    assert.equal(officeAgain.prefs.plexSound, null);
 
     // Back to working it out: null is a value, not an absence.
     officeAgain.send({ t: 'pref', id: 2, key: 'plexRoom', value: null });
+    denAgain.send({ t: 'pref', id: 4, key: 'plexSound', value: null });
     await sleep(300);
     assert.equal(officeAgain.prefs.plexRoom, null);
+    assert.equal(denAgain.prefs.plexSound, null, 'back to the player\'s own volume');
 
     officeAgain.close();
     denAgain.close();
@@ -1360,6 +1376,13 @@ media:
       ['plexScreensaver', 'false'],
       ['plexOtherPlayers', 'false'],
       ['plexOtherPlayers', 0],
+      ['plexServerDetails', 'false'],
+      ['plexServerDetails', 0],
+      // A speaker's id, from Sonos: held to the shape of an id like the rest.
+      ['plexSound', 42],
+      ['plexSound', ''],
+      ['plexSound', 's'.repeat(65)],
+      ['plexSound', ['soundbar']],
       // Which device was open: an id out of the YAML, like a room's.
       ['lastDevice', 42],
       ['lastDevice', ''],
@@ -1416,7 +1439,9 @@ media:
         'plexOtherPlayers',
         'plexRoom',
         'plexScreensaver',
+        'plexServerDetails',
         'plexShowOnTv',
+        'plexSound',
         'rememberPage',
         'screensaverMode',
         'showSettings',
@@ -1434,6 +1459,8 @@ media:
     assert.equal(t.panel.prefs.plexAutoSkip, false, 'nor did anything but a real true start skipping intros');
     assert.equal(t.panel.prefs.plexScreensaver, true, 'nor did a string take Plex off the idle screen');
     assert.equal(t.panel.prefs.plexOtherPlayers, true, 'or hide the players that are not in the config');
+    assert.equal(t.panel.prefs.plexServerDetails, true, 'or take the server\'s details off the page');
+    assert.equal(t.panel.prefs.plexSound, null, 'and nothing that is not an id became the room\'s speaker');
     assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');
     assert.equal(t.panel.prefs.shownDevices, null, 'and the panel still has every device');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');

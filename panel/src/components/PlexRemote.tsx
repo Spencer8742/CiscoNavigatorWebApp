@@ -4,22 +4,33 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
-import { plex, plexControl } from '~/net/socket.ts';
-import { formatDuration } from '~/lib/format.ts';
+import { Slider } from '~/components/Slider.tsx';
+import { timeOpts } from '~/config/index.ts';
+import { appleTvCommand, plex, plexControl } from '~/net/socket.ts';
+import { formatClock, formatDuration } from '~/lib/format.ts';
+import * as act from '~/state/actions.ts';
+import { now } from '~/state/clock.ts';
 import {
+  PLEX_REMOTE_WAIT_MS,
   plexChapterAt,
+  plexEndsAt,
   plexHome,
+  plexLeftLabel,
+  plexLeftOf,
   plexLive,
   plexMarkerOf,
   plexPlayersById,
   plexPlayersHere,
   plexPositionOf,
   plexPreviewAt,
+  plexRemote,
   plexSessionsHere,
   plexSleepLabel,
   plexStateLabel,
+  plexTargetName,
 } from '~/state/plex.ts';
-import { markActivity, showToast } from '~/state/ui.ts';
+import { speakers } from '~/state/selectors.ts';
+import { markActivity, prefs, showToast } from '~/state/ui.ts';
 import {
   PLEX_SLEEP_MINUTES,
   PLEX_STEP_BACK,
@@ -228,10 +239,15 @@ export function PlexNow({ player, playing, inline = false }: {
       <div class="plex-now-head">
         <span class="apple-tv-app">
           Plex{playing.state === 'buffering' ? ' · Buffering' : ''}
-          {playing.delivery ? ` · ${playing.delivery}` : ''}
+          {/* How it is getting here is the server's business: for the panel
+              of whoever runs it, and left off one that is only for watching. */}
+          {playing.delivery && prefs.value.plexServerDetails ? ` · ${playing.delivery}` : ''}
         </span>
         <strong class="plex-now-title">{playing.item.title}</strong>
-        {playing.item.subtitle ? <span class="plex-now-sub truncate">{playing.item.subtitle}</span> : null}
+        <span class="plex-now-line">
+          {playing.item.subtitle ? <span class="plex-now-sub truncate">{playing.item.subtitle}</span> : null}
+          <PlexEnds playing={playing} />
+        </span>
       </div>
 
       {/* Its own block rather than more of the head: beside an open swipe pad
@@ -268,6 +284,8 @@ export function PlexNow({ player, playing, inline = false }: {
           {can('next') ? <Key icon="next" label="Next" onPress={() => send('next')} /> : null}
           {can('stop') ? <Key icon="stop" label="Stop" onPress={() => send('stop')} /> : null}
         </div>
+
+        <PlexVolume player={player} playing={playing} keys={inline} />
 
         <div class="remote-pickers" style={{ '--n': pickColumns(picks) }}>
           {can('subtitles') ? (
@@ -603,16 +621,190 @@ function destinationsFrom(id: string): Destination[] {
 export function PlexRemoteSheet({ id, onClose }: { id: string; onClose: () => void }) {
   const player = plexPlayersById.value.get(id) ?? null;
   const playing = player?.playing ?? null;
+  /*
+   * Whether it has been seen playing since this was opened. Pressing Play
+   * opens the remote the moment the player takes the command, which is a
+   * second or two before it says what it is doing — so "nothing playing"
+   * means two different things: not yet, and not any more.
+   */
+  const [started, setStarted] = useState(playing !== null);
 
   useEffect(() => {
-    if (!playing) onClose();
-  }, [playing === null]);
+    if (playing) {
+      setStarted(true);
+      return;
+    }
+    // It was playing and has stopped: a remote for nothing is only
+    // something to dismiss.
+    if (started) {
+      onClose();
+      return;
+    }
+    // Still to start. Given long enough, it is not going to.
+    const timer = setTimeout(onClose, PLEX_REMOTE_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [playing === null, started]);
 
-  if (!player || !playing) return null;
+  if (!player || !playing) {
+    if (started) return null;
+    const name = player?.name ?? plexTargetName(id) ?? 'Plex';
+    return (
+      <Sheet title={name} subtitle="Starting in Plex" onClose={onClose}>
+        <div class="plex-starting" role="status">
+          <span class="spinner" />
+          <span>Starting on {name}…</span>
+        </div>
+      </Sheet>
+    );
+  }
   return (
     <Sheet title={player.name} subtitle={`${plexStateLabel(playing.state)} in Plex`} onClose={onClose}>
       <PlexNow player={player} playing={playing} inline />
     </Sheet>
+  );
+}
+
+/**
+ * How much is left and when that is: "22 min left · Ends at 9:42 PM".
+ *
+ * The question on the sofa is rarely how far in it is — it is whether there
+ * is time for another one. Redrawn by the minute, on the clock the rest of
+ * the panel already keeps; a time that ends "at 9:42" is not wrong for the
+ * fifty seconds until it says 9:43's worth less is left.
+ */
+export function PlexEnds({ playing, class: cls = 'plex-now-ends' }: { playing: PlexPlaying; class?: string }) {
+  // Read for the redraw it brings, not for its value: the sum below is made
+  // from the position as of this instant.
+  void now.value;
+  const at = Date.now();
+  const left = plexLeftOf(playing, at);
+  if (left === null) return null;
+  const ends = plexEndsAt(playing, at);
+  return (
+    <span class={`${cls} tnum`}>
+      {plexLeftLabel(left)}
+      {ends !== null ? ` · Ends at ${formatClock(new Date(ends), timeOpts.value)}` : ''}
+    </span>
+  );
+}
+
+/** How often a volume being dragged is sent to a Plex player. */
+const VOLUME_EVERY_MS = 200;
+/** What an unmute goes back to when nothing was heard before the mute. */
+const VOLUME_UNMUTED = 30;
+
+/**
+ * Volume, on the remote, for whatever makes the sound in the room.
+ *
+ * Three things can, and the row is whichever applies:
+ *
+ *  - The speaker chosen for this panel in Settings (`plexSound`): a
+ *    television playing through a Sonos soundbar is turned up and down at the
+ *    soundbar. A slider with the level on it, and a mute key.
+ *  - A Plex player that reports a volume of its own and takes a new one —
+ *    Plex HTPC on a computer. The same slider and mute key.
+ *  - An Apple TV, whose sound is the television's: its two volume keys, the
+ *    ones on its own remote. It has no mute and reports no level, so neither
+ *    is drawn.
+ *
+ * Anything else has no row: nothing here is a key that does nothing.
+ *
+ * `keys` is whether an Apple TV's two keys are drawn here. They are in the
+ * sheet over the Plex page, and not on the Apple TV's own page, where the
+ * same two keys are on the remote beside this.
+ */
+function PlexVolume({ player, playing, keys }: { player: PlexPlayerState; playing: PlexPlaying; keys: boolean }) {
+  // The speaker is this panel's room's: another room's remote, opened from
+  // here, is not turned up and down on the soundbar in this one.
+  const chosen = player.id === plexHome.value ? prefs.value.plexSound : null;
+  const speaker = chosen ? (speakers.value.find((candidate) => candidate.id === chosen) ?? null) : null;
+  const own = playing.can.includes('volume') && playing.volume !== null ? playing.volume : null;
+  /** The level shown while this panel's own change is on its way to the player and back. */
+  const [pending, setPending] = useState<number | null>(null);
+  const before = useRef(VOLUME_UNMUTED);
+  const sentAt = useRef(0);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(settle.current), []);
+
+  if (speaker && speaker.volume !== null) {
+    const level = speaker.muted ? 0 : speaker.volume;
+    return (
+      <div class="plex-volume" role="group" aria-label={`${speaker.name} volume`}>
+        <Pressable
+          class="plex-mute"
+          onPress={() => {
+            markActivity();
+            act.setMuted(speaker.id, !speaker.muted);
+          }}
+          ariaPressed={speaker.muted}
+          ariaLabel={speaker.muted ? `Unmute ${speaker.name}` : `Mute ${speaker.name}`}
+        >
+          <Icon name={speaker.muted ? 'mute' : 'volume'} size="1.35rem" />
+        </Pressable>
+        <Slider
+          value={level}
+          ariaLabel={`${speaker.name} volume`}
+          onChange={(value, final) => {
+            markActivity();
+            act.setVolume(speaker.id, value, final);
+          }}
+        />
+        <span class="plex-volume-level tnum">{level}</span>
+      </div>
+    );
+  }
+
+  if (player.appleTv !== null) {
+    if (!keys) return null;
+    const tv = player.appleTv;
+    const press = (op: 'volume_down' | 'volume_up'): void => {
+      markActivity();
+      appleTvCommand(tv, op);
+    };
+    return (
+      <div class="plex-volume is-keys" role="group" aria-label={`${player.name} volume`}>
+        <Pressable class="plex-volume-key" onPress={() => press('volume_down')} ariaLabel="Volume down">
+          <Icon name="volumeDown" size="1.35rem" />
+        </Pressable>
+        <span class="plex-volume-label">Volume</span>
+        <Pressable class="plex-volume-key" onPress={() => press('volume_up')} ariaLabel="Volume up">
+          <Icon name="volumeUp" size="1.35rem" />
+        </Pressable>
+      </div>
+    );
+  }
+
+  if (own === null) return null;
+  const level = pending ?? own;
+  if (level > 0) before.current = level;
+  const set = (value: number, final: boolean): void => {
+    markActivity();
+    const to = Math.max(0, Math.min(100, Math.round(value)));
+    // Shown at once and held until the player has had time to say it back:
+    // its old level arriving in between would pull the slider from under
+    // the finger that just let go of it.
+    setPending(to);
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => setPending(null), 2500);
+    const at = Date.now();
+    if (!final && at - sentAt.current < VOLUME_EVERY_MS) return;
+    sentAt.current = at;
+    plexControl(player.id, 'volume', to);
+  };
+  const muted = level === 0;
+  return (
+    <div class="plex-volume" role="group" aria-label={`${player.name} volume`}>
+      <Pressable
+        class="plex-mute"
+        onPress={() => set(muted ? before.current : 0, true)}
+        ariaPressed={muted}
+        ariaLabel={muted ? `Unmute ${player.name}` : `Mute ${player.name}`}
+      >
+        <Icon name={muted ? 'mute' : 'volume'} size="1.35rem" />
+      </Pressable>
+      <Slider value={level} ariaLabel={`${player.name} volume`} onChange={set} />
+      <span class="plex-volume-level tnum">{level}</span>
+    </div>
   );
 }
 
@@ -626,28 +818,24 @@ export function PlexRemoteSheet({ id, onClose }: { id: string; onClose: () => vo
  * row of one.
  */
 export function PlexRooms() {
-  const [open, setOpen] = useState<string | null>(null);
   const players = plexPlayersHere.value;
   if (!players.some((player) => player.playing)) return null;
   const home = plexHome.value;
 
   return (
-    <>
-      <div class="plex-rooms" role="group" aria-label="Plex players">
-        {players.map((player) => (
-          <RoomCell
-            key={player.id}
-            player={player}
-            here={players.length > 1 && player.id === home}
-            onOpen={() => {
-              markActivity();
-              setOpen(player.id);
-            }}
-          />
-        ))}
-      </div>
-      {open ? <PlexRemoteSheet id={open} onClose={() => setOpen(null)} /> : null}
-    </>
+    <div class="plex-rooms" role="group" aria-label="Plex players">
+      {players.map((player) => (
+        <RoomCell
+          key={player.id}
+          player={player}
+          here={players.length > 1 && player.id === home}
+          onOpen={() => {
+            markActivity();
+            plexRemote.value = player.id;
+          }}
+        />
+      ))}
+    </div>
   );
 }
 

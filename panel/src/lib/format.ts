@@ -110,6 +110,13 @@ export function formatTime(d: Date, { locale, timezone, hour12 }: TimeOpts): str
     .trim();
 }
 
+/** "9:42 PM" on a 12-hour clock, "21:42" on a 24-hour one — a time in a sentence, with nothing set small. */
+export function formatClock(d: Date, opts: TimeOpts): string {
+  const time = formatTime(d, opts);
+  const meridiem = opts.hour12 ? formatMeridiem(d, opts) : '';
+  return meridiem ? `${time} ${meridiem}` : time;
+}
+
 /** "PM" — rendered small next to a 12h clock, omitted for 24h. */
 export function formatMeridiem(d: Date, { locale, timezone }: TimeOpts): string {
   const parts = dtf(locale, {

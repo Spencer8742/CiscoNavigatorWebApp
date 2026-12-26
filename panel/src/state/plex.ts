@@ -122,19 +122,156 @@ export const plexRoomChoices = computed<PlexRoomChoice[]>(() => {
 });
 
 /**
+ * How long a film that has just been paused keeps the idle screen.
+ *
+ * Long enough to answer the door and come back to a Play key that is still
+ * there; short enough that a film paused and walked away from is not what
+ * the wall shows for the rest of the evening.
+ */
+export const PLEX_PAUSE_HOLD_MS = 5 * 60_000;
+
+/**
+ * The player whose pause is still fresh, as a `PlexTarget.id`: this panel's
+ * room, from the moment it went from playing to paused until
+ * `PLEX_PAUSE_HOLD_MS` later or until it does anything else. Set by
+ * `startPlexPauseHold`, which is the only thing that sees the change happen —
+ * a film found already paused has been paused for nobody knows how long, and
+ * is not held.
+ */
+export const plexPauseHeld = signal<string | null>(null);
+
+/**
  * What Plex puts on the idle screen: this panel's room, while something is
- * playing there. Null when the panel has that switched off, when the room is
- * idle, and when it is paused — a paused film is a television nobody is
- * watching, and the photographs are the better thing to look at meanwhile.
- * Buffering counts as playing: it is a second or two in the middle of it.
+ * playing there — and for a few minutes after it is paused, so that the Play
+ * key is where the Pause key was. Null when the panel has that switched off,
+ * when the room is idle, and once a pause has gone on: a paused film is a
+ * television nobody is watching, and the photographs are the better thing to
+ * look at meanwhile. Buffering counts as playing: it is a second or two in
+ * the middle of it.
  */
 export const plexIdle = computed<PlexPlayerState | null>(() => {
   if (!prefs.value.plexScreensaver) return null;
   const home = plexHome.value;
   const player = home ? plexPlayersById.value.get(home) : undefined;
-  if (!player?.playing || player.playing.state === 'paused') return null;
+  if (!player?.playing) return null;
+  if (player.playing.state === 'paused' && plexPauseHeld.value !== player.id) return null;
   return player;
 });
+
+/**
+ * Notice this panel's room being paused, and hold the idle screen for it.
+ *
+ * Returns a function that stops it.
+ */
+export function startPlexPauseHold(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  /** What the room was last seen doing: which title, and whether it was moving. */
+  let last: { id: string; item: string; moving: boolean } | null = null;
+  const release = (): void => {
+    clearTimeout(timer);
+    timer = undefined;
+    plexPauseHeld.value = null;
+  };
+  const stop = effect(() => {
+    const home = plexHome.value;
+    const playing = home ? (plexPlayersById.value.get(home)?.playing ?? null) : null;
+    if (!home || !playing) {
+      last = null;
+      release();
+      return;
+    }
+    const moving = playing.state !== 'paused';
+    const was = last;
+    last = { id: home, item: playing.item.id, moving };
+    if (moving) {
+      release();
+      return;
+    }
+    // Paused, and it was this title playing here a moment ago: that is a
+    // pause somebody just made. Anything else is one that was found.
+    if (was && was.moving && was.id === home && was.item === playing.item.id) {
+      clearTimeout(timer);
+      plexPauseHeld.value = home;
+      timer = setTimeout(release, PLEX_PAUSE_HOLD_MS);
+    }
+  });
+  return () => {
+    release();
+    stop();
+  };
+}
+
+/* ── The remote, over the Plex page ─────────────────────────────────────── */
+
+/**
+ * The player whose remote is open over the Plex page — a `PlexTarget.id`.
+ *
+ * A signal rather than the page's own state because two things open it: the
+ * row of rooms along the foot of the page, and pressing Play anywhere in the
+ * library, which is the moment the panel stops being a catalogue and becomes
+ * what is in your hand.
+ */
+export const plexRemote = signal<string | null>(null);
+
+/**
+ * How long a remote opened by pressing Play waits for the player to say it
+ * is playing before it gives up and closes. An Apple TV woken into Plex has
+ * taken the command by the time Play returns, and says so a moment later.
+ */
+export const PLEX_REMOTE_WAIT_MS = 20_000;
+
+/** Open the remote for a player, if it is one this panel shows. Says whether it did. */
+export function openPlexRemote(id: string): boolean {
+  if (!plexTargetShown(id)) return false;
+  plexRemote.value = id;
+  return true;
+}
+
+/* ── How much is left ───────────────────────────────────────────────────── */
+
+/** Seconds until the end at `now`, or null when the length is not known. */
+export function plexLeftOf(playing: PlexPlaying, now = Date.now()): number | null {
+  if (playing.duration === null || !(playing.duration > 0)) return null;
+  return Math.max(0, playing.duration - plexPositionOf(playing, now));
+}
+
+/**
+ * The moment it ends if it keeps playing, as epoch ms: now plus what is
+ * left. Null while paused — a paused film ends later by the second, and a
+ * time that slips as you read it is not one to show — and when the length
+ * is not known.
+ */
+export function plexEndsAt(playing: PlexPlaying, now = Date.now()): number | null {
+  if (playing.state === 'paused') return null;
+  const left = plexLeftOf(playing, now);
+  return left === null ? null : now + left * 1000;
+}
+
+/** "42 min left", "1 h 5 min left", "Under a minute left" — to the minute, rounded up. */
+export function plexLeftLabel(seconds: number): string {
+  const minutes = Math.ceil(seconds / 60);
+  if (minutes <= 1) return 'Under a minute left';
+  if (minutes < 60) return `${minutes} min left`;
+  const rest = minutes % 60;
+  return rest ? `${Math.floor(minutes / 60)} h ${rest} min left` : `${minutes / 60} h left`;
+}
+
+/** With no credits marked, how close to the end the next episode is offered. */
+export const PLEX_NEXT_LEAD_S = 60;
+
+/**
+ * When the next episode is worth offering: from the start of the credits
+ * where Plex has marked them, and otherwise for the last minute. Returns how
+ * long until then — zero when it is now — or null when there is no next
+ * episode or no known end to be near.
+ */
+export function plexNextDueIn(playing: PlexPlaying, now = Date.now()): number | null {
+  if (!playing.next || playing.duration === null || !(playing.duration > 0)) return null;
+  const position = plexPositionOf(playing, now);
+  const credits = playing.markers.find((marker) => marker.kind === 'credits' && marker.to > position);
+  const from = credits ? credits.from : Math.max(0, playing.duration - PLEX_NEXT_LEAD_S);
+  return Math.max(0, (from - position) * 1000);
+}
 
 /** One line for a playing title: "Who Is Alive? — Severance · S2 E3". */
 export function plexLine(playing: PlexPlaying): string {

@@ -4,12 +4,14 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
 import { plexHome, plexRoomChoices, plexTargetName } from '~/state/plex.ts';
+import { speakers } from '~/state/selectors.ts';
 import { prefs } from '~/state/ui.ts';
 import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
 
 /**
- * Settings → Plex: which room this panel is in, whether browsing shows on
- * the television, and a check of what each Apple TV's Plex actually answers.
+ * Settings → Plex: which room this panel is in, what makes the sound there,
+ * whether browsing shows on the television, how much of the server this
+ * panel shows, and a check of what each Apple TV's Plex actually answers.
  *
  * The check is the part that earns its place. Remote control depends on
  * things nobody can see from a Play button — Plex being open, "Advertise as
@@ -29,6 +31,11 @@ export function PlexSettings() {
   const showOnTv = prefs.value.plexShowOnTv;
   const autoSkip = prefs.value.plexAutoSkip;
   const idle = prefs.value.plexScreensaver;
+  const details = prefs.value.plexServerDetails;
+  // Only speakers with a volume to set: the row this adds to the remote is
+  // a volume bar and a mute key.
+  const sounds = speakers.value.filter((speaker) => speaker.volume !== null);
+  const sound = sounds.find((speaker) => speaker.id === prefs.value.plexSound)?.id ?? null;
   const home = plexHome.value;
   const homeName = plexTargetName(home);
   const panel = getPanelId();
@@ -130,9 +137,50 @@ export function PlexSettings() {
             <strong>Idle screen.</strong> While something plays in this panel's room, the idle
             screen is its poster, its title and how far in it is — in place of the album art when
             the screensaver is set to <strong>Music</strong>, and as the line in the corner when
-            it is set to <strong>Both</strong>. Photos and Landscape never show it. Paused, the
-            panel goes back to what it idles on otherwise.
+            it is set to <strong>Both</strong>. Photos and Landscape never show it. Under it are a
+            Pause key and, as an episode ends, the next one: both are pressed without waking the
+            panel, and a touch anywhere else wakes it. A film paused here keeps the idle screen
+            for five minutes, with Play where Pause was; after that the panel goes back to what
+            it idles on otherwise.
           </p>
+
+          {sounds.length > 0 ? (
+            <>
+              <div class="settings-page-grid" role="group" aria-label="Sound in this panel's room">
+                <RoomChoice
+                  label="The player's own"
+                  state={sound === null ? 'On' : 'Off'}
+                  active={sound === null}
+                  onPress={() => setPref('plexSound', null)}
+                  what="Plex sound"
+                />
+                {sounds.map((speaker) => (
+                  <RoomChoice
+                    key={speaker.id}
+                    label={speaker.name}
+                    state={sound === speaker.id ? 'This room' : 'Off'}
+                    active={sound === speaker.id}
+                    onPress={() => setPref('plexSound', speaker.id)}
+                    what="Plex sound"
+                  />
+                ))}
+              </div>
+              <p class="settings-note">
+                <strong>Sound in this room.</strong> If this room's television plays through one of
+                these speakers — a soundbar — choose it, and the Plex remote gets its volume and a
+                mute key. With none chosen the remote has the player's own: an Apple TV's volume up
+                and down keys (an Apple TV has no mute and does not say how loud it is), or the
+                volume of Plex HTPC.
+              </p>
+            </>
+          ) : (
+            <p class="settings-note">
+              <strong>Volume.</strong> The Plex remote has the player's own: an Apple TV's volume up
+              and down keys (an Apple TV has no mute and does not say how loud it is), or the
+              volume of Plex HTPC. With Sonos set up, a speaker can be chosen here as this room's
+              sound, which adds a volume bar and a mute key.
+            </p>
+          )}
         </>
       ) : (
         <p class="settings-note">
@@ -143,23 +191,43 @@ export function PlexSettings() {
         </p>
       )}
 
+      <div class="settings-page-grid" role="group" aria-label="What this panel shows of the server">
+        <Pressable
+          class={details ? 'settings-page is-active' : 'settings-page'}
+          onPress={() => setPref('plexServerDetails', !details)}
+          ariaPressed={details}
+          ariaLabel={`Show server details ${details ? 'on' : 'off'}`}
+        >
+          <span>Show server details</span>
+          <span class="settings-page-state">{details ? 'On' : 'Off'}</span>
+        </Pressable>
+      </div>
+      <p class="settings-note">
+        <strong>Server details.</strong> The server's name over the Plex page, the Server activity
+        list under it — who is watching what, and whether it is being converted — and "Direct
+        play" or "Transcoding" on the remote. Off, this panel is only for choosing something and
+        watching it. Nothing else changes: the same libraries, the same players.
+      </p>
+
       <PlayersCheck />
     </>
   );
 }
 
-function RoomChoice({ label, state, active, onPress }: {
+function RoomChoice({ label, state, active, onPress, what = 'Plex room' }: {
   label: string;
   state: string;
   active: boolean;
   onPress: () => void;
+  /** What is being chosen, for the key's spoken name. */
+  what?: string;
 }) {
   return (
     <Pressable
       class={active ? 'settings-page is-active' : 'settings-page'}
       onPress={onPress}
       ariaPressed={active}
-      ariaLabel={`Plex room: ${label}`}
+      ariaLabel={`${what}: ${label}`}
     >
       <span class="truncate">{label}</span>
       <span class="settings-page-state">{state}</span>

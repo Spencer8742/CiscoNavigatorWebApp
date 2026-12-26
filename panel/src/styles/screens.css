@@ -1110,6 +1110,82 @@
   background: rgba(255, 255, 255, 0.92);
 }
 
+/* When it ends, after where it is playing: "· 22 min left · Ends at 9:42 PM". */
+.saver-np-room .saver-np-ends {
+  flex: 0 0 auto;
+  padding-left: var(--s-3);
+  border-left: 1px solid rgba(255, 255, 255, 0.28);
+  margin-left: var(--s-1);
+}
+.saver-plex .saver-np-room { max-width: none; }
+
+/* The film's own keys: the only things on an idle screen that are pressed
+   rather than woken (state/idle.ts). Glass on the picture, sized for a
+   finger that has come from the sofa. */
+.saver-np-keys {
+  display: flex;
+  align-items: stretch;
+  gap: var(--s-3);
+  margin-top: clamp(1.25rem, 3.5vh, 2.5rem);
+  text-shadow: none;
+}
+
+.saver-np-key,
+.saver-np-next {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 4.5rem;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #fff;
+  font-size: 1.125rem;
+  font-weight: 620;
+}
+
+.saver-np-key {
+  flex: 0 0 auto;
+  min-width: 9.5rem;
+  justify-content: center;
+  padding: 0 var(--s-6) 0 var(--s-5);
+}
+
+.saver-np-next {
+  flex: 0 1 24rem;
+  min-width: 0;
+  padding: var(--s-2) var(--s-5) var(--s-2) var(--s-2);
+  background: rgba(255, 255, 255, 0.92);
+  border-color: transparent;
+  color: #0b0d12;
+  text-align: left;
+  animation: art-in var(--t-base) var(--ease) both;
+}
+
+.saver-np-next-art {
+  flex: 0 0 auto;
+  height: 3.5rem;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  border-radius: var(--r-full);
+}
+
+.saver-np-next-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.saver-np-next-label {
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.62;
+}
+
 /*
  * A film where the album was. A poster is two wide by three tall, so its
  * size comes from the HEIGHT the screen has rather than a share of the
@@ -4042,6 +4118,264 @@ html[data-theme='light'] .joinprompt {
 }
 .plex-tools-gap { flex: 1 1 auto; }
 
+/* ── The front page ──────────────────────────────────────────────────────
+   Search rides beside the page's name; under it, the one to carry on with. */
+
+.plex-screen-head { align-items: center; }
+.plex-screen-head .screen-title { flex: 1 1 auto; min-width: 0; }
+
+/* Carry on watching. A photograph with words on it, so the words are light
+   on dark in either theme and the scrim under them is what makes them
+   legible; with no photograph the banner is the dark it would have been
+   scrimmed to. */
+.plex-hero {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-4);
+  min-height: 13.5rem;
+  margin-bottom: var(--s-5);
+  padding: var(--s-5);
+  border-radius: var(--r-xl);
+  overflow: hidden;
+  background: #14161c;
+  color: #fff;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+}
+
+.plex-hero-art {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.plex-hero::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background:
+    linear-gradient(to top, rgba(8, 9, 12, 0.88) 0%, rgba(8, 9, 12, 0.5) 42%, rgba(8, 9, 12, 0.08) 100%),
+    linear-gradient(to right, rgba(8, 9, 12, 0.55) 0%, rgba(8, 9, 12, 0) 60%);
+  pointer-events: none;
+}
+
+.plex-hero-main,
+.plex-hero-play { position: relative; z-index: 1; }
+
+.plex-hero-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s-4);
+  /* The whole banner is the key, not only the words: it reaches to the
+     banner's edges, and the padding is put back inside it. */
+  margin: calc(-1 * var(--s-5));
+  margin-right: 0;
+  padding: var(--s-5);
+  padding-right: 0;
+  align-self: stretch;
+  border-radius: var(--r-xl);
+  text-align: left;
+  color: inherit;
+}
+
+.plex-hero-poster {
+  flex: 0 0 auto;
+  width: 5.25rem;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.plex-hero-poster .browse-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.plex-hero-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.plex-hero-label {
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.plex-hero-title {
+  margin-top: var(--s-1);
+  font-size: clamp(1.6rem, 3.1vw, 2.4rem);
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.5);
+}
+
+.plex-hero-line {
+  margin-top: var(--s-1);
+  font-size: 1.0625rem;
+  color: rgba(255, 255, 255, 0.82);
+}
+
+/* The bar is in the flow here, under the words, not along a poster's foot. */
+.plex-progress.plex-hero-progress {
+  position: relative;
+  width: min(22rem, 100%);
+  height: 5px;
+  margin-top: var(--s-3);
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.24);
+}
+
+/* The one key the page is for. Its size says so. */
+.plex-hero-play {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 4.5rem;
+  min-width: 13rem;
+  padding: 0 var(--s-6) 0 var(--s-5);
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.plex-hero-play[data-disabled] { opacity: 0.7; }
+.plex-hero-play .plex-spinner {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-color: rgba(0, 0, 0, 0.2);
+  border-top-color: currentColor;
+}
+
+.plex-hero-play-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  font-size: 1.3rem;
+  font-weight: 650;
+  line-height: 1.15;
+}
+.plex-hero-play-text small {
+  font-size: 0.9rem;
+  font-weight: 560;
+  opacity: 0.82;
+}
+
+/* ── Jumping to a letter ─────────────────────────────────────────────────
+   The alphabet beside a library sorted by title. It stands outside the list
+   (PlexBrowser.tsx sets its top and height to the list's), and the list
+   gives it a gutter whether or not the letters have arrived, so that the
+   posters do not re-flow when they do. */
+
+.screen-body.has-letters { padding-right: calc(var(--s-6) + 2.75rem); }
+
+.plex-letters {
+  position: absolute;
+  right: var(--s-3);
+  width: 3rem;
+  display: flex;
+  flex-direction: column;
+  padding: var(--s-2) 0 var(--s-3);
+  touch-action: none; /* the drag is the gesture */
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--text-faint);
+}
+
+.plex-letter {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.8125rem;
+  font-weight: 620;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.plex-letter.is-current { color: var(--accent); }
+.plex-letters[data-held] .plex-letter.is-current {
+  color: var(--text);
+  transform: scale(1.35);
+}
+
+/* The letter under the finger, where the finger is not. */
+.plex-letter-bubble {
+  position: absolute;
+  right: calc(100% + var(--s-3));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 5rem;
+  height: 5rem;
+  margin-top: -2.5rem;
+  border-radius: var(--r-xl);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 2.5rem;
+  font-weight: 650;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+/* ── An episode in its season ────────────────────────────────────────────
+   Its own frame, 16:9, and a line or two of what happens. */
+
+.plex-page-side.is-episodes { width: min(37rem, 52%); }
+
+.plex-episode { align-items: stretch; padding: var(--s-2); }
+.plex-episode .browse-main { align-items: flex-start; padding: var(--s-1) var(--s-2); }
+.plex-episode .browse-play { align-self: center; }
+
+.plex-episode-still {
+  position: relative;
+  flex: 0 0 auto;
+  width: 9.5rem;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--surface-3);
+}
+.plex-episode-still .browse-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+}
+
+.plex-episode-summary {
+  margin-top: var(--s-1);
+  font-size: 0.875rem;
+  line-height: 1.35;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
 /* ── What is playing ─────────────────────────────────────────────────────
    components/PlexRemote.tsx. One block — poster, title, scrubber, keys — in
    an Apple TV's card while Plex is in front, and in a sheet over the Plex
@@ -4106,7 +4440,80 @@ html[data-theme='light'] .joinprompt {
   overflow: hidden;
 }
 
-.plex-now-sub { margin-top: var(--s-1); color: var(--text-dim); }
+/* Which episode, and when it is over: one line, the second part of which
+   gives way first and never wraps under the art. */
+.plex-now-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: var(--s-3);
+  margin-top: var(--s-1);
+  min-width: 0;
+}
+.plex-now-sub { min-width: 0; color: var(--text-dim); }
+.plex-now-ends {
+  flex: 0 0 auto;
+  font-size: 0.9375rem;
+  color: var(--text-faint);
+}
+
+/* Volume: the last row of the remote. A mute key, a bar, the level — or,
+   for an Apple TV, its two keys either side of the word. */
+.plex-volume {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.plex-volume .slider { flex: 1 1 auto; min-width: 0; }
+.plex-volume .slider-track { height: var(--touch-min); }
+
+.plex-mute,
+.plex-volume-key {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+.plex-mute[aria-pressed='true'] {
+  background: rgba(248, 113, 113, 0.14);
+  color: var(--danger);
+}
+
+.plex-volume-level {
+  flex: 0 0 2.25rem;
+  text-align: right;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--text-dim);
+}
+
+.plex-volume.is-keys .plex-volume-key { flex: 1 1 0; width: auto; }
+.plex-volume-label {
+  flex: 0 0 auto;
+  padding: 0 var(--s-3);
+  font-size: 0.8125rem;
+  font-weight: 620;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+
+/* Play has been pressed and the player has not yet said so. */
+.plex-starting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-3);
+  min-height: 9rem;
+  font-size: 1.0625rem;
+  color: var(--text-dim);
+}
 /* Every row of the controls is the column's full width: the scrub bar with
    its two times, Skip and Up Next, the transport keys, the pickers. Their
    gaps are one size, so the rows read as a block. */
@@ -4392,9 +4799,25 @@ html[data-theme='light'] .joinprompt {
 }
 
 @media (max-width: 700px) {
-  /* The search box takes a line to itself under the server's name. */
-  .plex-head { flex-wrap: wrap; }
+  /* The search box takes a line to itself under the page's name. */
+  .plex-screen-head { flex-wrap: wrap; row-gap: var(--s-2); }
   .plex-search { flex: 1 1 100%; }
+
+  /* The banner stacks: its key goes under its words, the width of both. */
+  .plex-hero {
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+  }
+  .plex-hero-main {
+    margin: calc(-1 * var(--s-5));
+    margin-bottom: 0;
+    padding: var(--s-5);
+    padding-bottom: 0;
+    min-height: 9rem;
+  }
+  .plex-hero-play { justify-content: center; min-height: 3.75rem; }
+  .plex-episode-still { width: 7rem; }
 
   /* Rooms stack: side by side, two of them leave neither a title. */
   .plex-rooms {

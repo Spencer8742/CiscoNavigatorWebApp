@@ -28,13 +28,16 @@ import {
 } from '~/state/selectors.ts';
 import { artUrl as proxiedArt } from '~/components/Artwork.tsx';
 import { Icon } from '~/components/Icon.tsx';
+import { PlexEnds } from '~/components/PlexRemote.tsx';
+import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { Scene } from '~/components/Backdrop.tsx';
 import { getToken } from '~/net/auth.ts';
-import { plexIdle, plexLine } from '~/state/plex.ts';
+import { plexControl } from '~/net/socket.ts';
+import { plexIdle, plexLine, plexNextDueIn } from '~/state/plex.ts';
 import { theme } from '~/state/theme.ts';
 import { prefs, screensaverAsk } from '~/state/ui.ts';
-import type { PhotoRef, PlexPlayerState } from '@shared/protocol.ts';
+import type { PhotoRef, PlexPlayerState, PlexPlaying } from '@shared/protocol.ts';
 
 /**
  * The screensaver: photographs, what is playing, or the landscape.
@@ -61,7 +64,8 @@ import type { PhotoRef, PlexPlayerState } from '@shared/protocol.ts';
  *
  * Any touch exits, handled by the global activity listener in `state/idle.ts`
  * rather than here — so a tap anywhere wakes the panel, including on the
- * overlays.
+ * overlays. The one exception is the film's own keys (`PlexIdleKeys`), which
+ * are marked `data-idle-keys` and are pressed without waking it.
  */
 export function Screensaver() {
   const mode = prefs.value.screensaverMode;
@@ -243,8 +247,13 @@ function PlayingScreensaver({ player }: { player: SpeakerInfo }) {
  *
  * The music screen's layout with a poster where the album was — the same
  * blurred picture behind, the same clock, the same slow shuffle against
- * burn-in — because it is the same answer to the same question. Nothing here
- * can be pressed: a touch anywhere wakes the panel, onto the remote.
+ * burn-in — because it is the same answer to the same question.
+ *
+ * Under it are the two things worth doing from across the room without first
+ * waking the panel and finding the remote: pause it, and — as the credits
+ * start — go on to the next episode. A touch anywhere else wakes the panel,
+ * as it always did. It stays for a few minutes after a pause (state/plex.ts
+ * `plexPauseHeld`), so the key that paused it is the key that carries on.
  */
 function PlexScreensaver({ player }: { player: PlexPlayerState }) {
   const playing = player.playing;
@@ -325,10 +334,79 @@ function PlexScreensaver({ player }: { player: PlexPlayerState }) {
 
           <div class="saver-np-room">
             <Icon name="tv" size="1.1rem" weight={1.7} />
-            <span class="truncate">Playing on {player.name}</span>
+            <span class="truncate">
+              {playing.state === 'paused' ? 'Paused' : 'Playing'} on {player.name}
+            </span>
+            <PlexEnds playing={playing} class="saver-np-ends" />
           </div>
+
+          <PlexIdleKeys player={player} playing={playing} />
         </div>
       </div>
+    </div>
+  );
+}
+
+/**
+ * What can be pressed on the idle screen while a film plays: pause or play,
+ * and the next episode once this one is ending.
+ *
+ * `data-idle-keys` is what lets them be pressed at all — state/idle.ts lets
+ * a touch that lands in here through without waking the panel — so nothing
+ * in here may call `markActivity`. Each is drawn only when the player takes
+ * the command: an idle screen is the last place for a key that does nothing.
+ *
+ * The next episode is offered from the start of the credits where Plex has
+ * marked them and otherwise for the last minute, on a timer set for exactly
+ * then: the panel's clock ticks by the minute, and a minute late is after
+ * the episode has ended.
+ */
+function PlexIdleKeys({ player, playing }: { player: PlexPlayerState; playing: PlexPlaying }) {
+  const [, redraw] = useState(0);
+  const paused = playing.state === 'paused';
+  const dueIn = plexNextDueIn(playing);
+
+  useEffect(() => {
+    if (playing.state !== 'playing') return;
+    const wait = plexNextDueIn(playing);
+    if (wait === null || wait <= 0) return;
+    const timer = setTimeout(() => redraw((n) => n + 1), wait + 200);
+    return () => clearTimeout(timer);
+  }, [playing.item.id, playing.state, playing.position, playing.positionAt, playing.duration, playing.next?.id]);
+
+  const can = (control: 'play' | 'pause' | 'next'): boolean => playing.can.includes(control);
+  const toggles = paused ? can('play') : can('pause');
+  const next = dueIn === 0 && playing.next && can('next') ? playing.next : null;
+  if (!toggles && !next) return null;
+
+  return (
+    <div class="saver-np-keys" data-idle-keys="">
+      {toggles ? (
+        <Pressable
+          class="saver-np-key"
+          onPress={() => plexControl(player.id, paused ? 'play' : 'pause')}
+          ariaLabel={paused ? `Play on ${player.name}` : `Pause ${player.name}`}
+        >
+          <Icon name={paused ? 'play' : 'pause'} size="1.6rem" />
+          <span>{paused ? 'Play' : 'Pause'}</span>
+        </Pressable>
+      ) : null}
+      {next ? (
+        <Pressable
+          class="saver-np-next"
+          onPress={() => plexControl(player.id, 'up_next')}
+          ariaLabel={`Play next: ${next.title}`}
+        >
+          {next.art ? (
+            <img class="saver-np-next-art" src={proxiedArt(next.art)} alt="" decoding="async" />
+          ) : null}
+          <span class="saver-np-next-words">
+            <span class="saver-np-next-label">Up next</span>
+            <span class="saver-np-next-title truncate">{next.title}</span>
+          </span>
+          <Icon name="next" size="1.3rem" />
+        </Pressable>
+      ) : null}
     </div>
   );
 }

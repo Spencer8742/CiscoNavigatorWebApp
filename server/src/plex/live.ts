@@ -86,6 +86,11 @@ const SAME_PLACE_S = 1.5;
 /** What a title is asked for with, once, while it plays. */
 const DESCRIBE = { includeMarkers: '1', includeChapters: '1' };
 
+/**
+ * What a Plex player is taken to do when it does not say. `volume` is not
+ * among them: it is only ever offered by a player that names it and reports
+ * a level, since a slider that moves nothing is worse than none.
+ */
 const ALL: PlexControl[] = ['play', 'pause', 'stop', 'seek', 'back', 'forward', 'next', 'previous', 'audio', 'subtitles'];
 /** What an Apple TV's own remote protocol can do when Plex is not answering. */
 const BASIC: PlexControl[] = ['play', 'pause', 'stop', 'back', 'forward'];
@@ -102,6 +107,7 @@ const CONTROLLABLE: Record<PlexControl, string[]> = {
   previous: ['skipPrevious'],
   audio: ['audioStream'],
   subtitles: ['subtitleStream'],
+  volume: ['volume'],
 };
 
 export interface LiveDeps {
@@ -504,6 +510,7 @@ export class PlexLiveWatcher {
       ? { audio: timeline.audioStreamID, subtitles: timeline.subtitleStreamID ?? '0' }
       : {};
     const streams = streamsOf(streamSource(session, meta), chosen);
+    const can = this.#can(room, timeline, tv, item.kind === 'episode', streams);
 
     return {
       item,
@@ -511,7 +518,7 @@ export class PlexLiveWatcher {
       position: Math.max(0, anchor.position),
       positionAt: anchor.at,
       duration: typeof duration === 'number' && duration > 0 ? duration / 1000 : null,
-      can: this.#can(room, timeline, tv, item.kind === 'episode', streams),
+      can,
       audio: streams.audio,
       subtitles: streams.subtitles,
       markers: markersOf(meta),
@@ -519,6 +526,7 @@ export class PlexLiveWatcher {
       previews: film ? this.#server.previews(meta) : null,
       next: described.next ?? null,
       delivery: session ? deliveryOf(session) : null,
+      volume: can.includes('volume') ? (timeline?.volume ?? null) : null,
     };
   }
 
@@ -541,6 +549,12 @@ export class PlexLiveWatcher {
       can = [...BASIC];
     } else {
       can = [];
+    }
+    // Its own volume, when it says it takes one and says what it is now. An
+    // Apple TV is left out even if its Plex says so: the sound there is the
+    // television's, and the Apple TV's own volume keys are what reach it.
+    if (room.player && !room.appleTv && timeline?.controllable?.has('volume') && timeline.volume !== null) {
+      can.push('volume');
     }
     // Subtitles stay even for a file with none: a player that can be told
     // which to show can be told to show one that is fetched for it.
@@ -729,6 +743,14 @@ export class PlexLiveWatcher {
         await send('setStreams', { [op === 'audio' ? 'audioStreamID' : 'subtitleStreamID']: id });
         const chosen = list.map((stream) => ({ ...stream, selected: stream.id === id }));
         after = op === 'audio' ? { ...playing, audio: chosen } : { ...playing, subtitles: chosen };
+        break;
+      }
+      case 'volume': {
+        if (typeof value !== 'number' || !Number.isFinite(value)) throw new Error('Not a volume');
+        if (!playing.can.includes('volume')) throw new Error(`${room.name} does not take a volume`);
+        const level = Math.max(0, Math.min(100, Math.round(value)));
+        await send('setParameters', { volume: String(level) });
+        after = { ...playing, volume: level };
         break;
       }
       default:

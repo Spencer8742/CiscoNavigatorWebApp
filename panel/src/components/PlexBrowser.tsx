@@ -7,7 +7,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
 import { plex } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
-import { plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
+import { openPlexRemote, plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
 import { markActivity, prefs, showToast, stageArt } from '~/state/ui.ts';
 import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
 import type {
@@ -15,6 +15,7 @@ import type {
   PlexFilter,
   PlexItem,
   PlexKind,
+  PlexLetter,
   PlexRequest,
   PlexResult,
   PlexSort,
@@ -33,6 +34,11 @@ import type {
  * Each panel has a room (state/plex.ts `plexHome`), and Play means "here":
  * the play key on a row starts it on this room's Apple TV with nothing more
  * to choose. Everywhere else is on the title's own page, one tap further in.
+ * Once it has started the panel is its remote (`openPlexRemote`): whoever
+ * pressed Play is about to want pause and the volume, not another film.
+ *
+ * The front page leads with the one thing most often wanted from it — carry
+ * on with what was being watched — as a banner with a single key (`Hero`).
  *
  * A title opens into a page of its own (`TitlePage`): its poster grows out of
  * the card that was pressed, its wide art takes the place of whatever was
@@ -89,6 +95,8 @@ export function PlexBrowser() {
   const [focus, setFocus] = useState<Focus | null>(null);
   /** The row whose play key is waiting for its player to start. */
   const [starting, setStarting] = useState<string | null>(null);
+  /** The front page's and a library's scrolling list; the letter rail stands beside it. */
+  const scroller = useRef<HTMLDivElement>(null);
   const here = path[path.length - 1] ?? null;
   const offset = here?.offset ?? 0;
 
@@ -176,14 +184,28 @@ export function PlexBrowser() {
     const where = plexTargetName(home) ?? 'the player';
     setStarting(item.id);
     plex({ kind: 'play', id: item.id, target: home, resume: item.resume !== null, of: item.kind })
-      .then(() => showToast(`Playing ${item.title} on ${where}`))
+      .then(() => {
+        // The remote says what is playing and where; a toast as well would
+        // be the same sentence twice.
+        if (!openPlexRemote(home)) showToast(`Playing ${item.title} on ${where}`);
+      })
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not start playback', 'error'))
       .finally(() => setStarting(null));
   };
 
   const rows: RowActions = { onOpen: open, onPick: pick, onPlay: playHere, starting };
-  const title = here ? here.title : query ? `“${query}”` : result?.kind === 'home' ? result.server : 'Plex';
+  // The server's name heads its front page on a panel that shows what the
+  // server is doing, and nowhere else: to whoever came to watch something it
+  // is a hostname.
+  const details = prefs.value.plexServerDetails;
+  const title = here ? here.title : query ? `“${query}”` : details && result?.kind === 'home' ? result.server : null;
   const covered = focus !== null;
+  // A season's episodes are told apart by their own frames; anywhere else an
+  // episode is listed (a playlist), which show it is from matters as much.
+  const inSeason = here?.of === 'season';
+  // By title, a library has letters down its side to jump by.
+  const lettered = here?.of === 'library' && !here.view && (here.filter.sort ?? 'title') === 'title';
+  const total = result?.kind === 'list' ? result.total : null;
 
   const state = loading ? (
     <div class="browse-state"><div class="spinner" aria-label="Loading" /></div>
@@ -208,7 +230,11 @@ export function PlexBrowser() {
           {result.items.map((item) => <Card key={item.id} item={item} {...rows} />)}
         </div>
       ) : (
-        result.items.map((item) => <Row key={item.id} item={item} {...rows} />)
+        result.items.map((item) =>
+          item.kind === 'episode'
+            ? <EpisodeRow key={item.id} item={item} inSeason={inSeason} {...rows} />
+            : <Row key={item.id} item={item} {...rows} />,
+        )
       )
     ) : (
       <div class="browse-state">
@@ -254,7 +280,11 @@ export function PlexBrowser() {
           <Icon name="chevronLeft" size="1.1rem" weight={2.2} />
           <span>Back</span>
         </Pressable>
-        <span class="pager-count">Page {Math.floor(offset / PLEX_PAGE) + 1}</span>
+        {/* Which ones, not which page: a jump to a letter lands part-way
+            through what would have been a page. */}
+        <span class="pager-count tnum">
+          {offset + 1}–{offset + result.items.length} of {result.total}
+        </span>
         <Pressable
           class="pager-btn"
           onPress={() => tune({ offset: offset + PLEX_PAGE })}
@@ -290,32 +320,45 @@ export function PlexBrowser() {
         </TitlePage>
       ) : (
         <>
-          <div class={covered ? 'screen-head is-covered' : 'screen-head'} aria-hidden={covered || undefined}>
+          {/* Search is beside the page's name, where it is on every page of
+              the front and of its results: the row under it is then only
+              ever a heading, and on a panel that shows no server's name the
+              front page has no such row and the banner starts higher. */}
+          <div
+            class={covered ? 'screen-head plex-screen-head is-covered' : 'screen-head plex-screen-head'}
+            aria-hidden={covered || undefined}
+          >
             <h1 class="screen-title">Plex</h1>
+            {here ? null : (
+              <Search
+                value={query}
+                onSearch={(text) => {
+                  markActivity();
+                  setQuery(text);
+                }}
+              />
+            )}
           </div>
-          <div class={covered ? 'screen-body scroll is-covered' : 'screen-body scroll'} aria-hidden={covered || undefined}>
+          <div
+            ref={scroller}
+            class={`screen-body scroll${lettered ? ' has-letters' : ''}${covered ? ' is-covered' : ''}`}
+            aria-hidden={covered || undefined}
+          >
             <section class="plex">
-              <header class="plex-head">
-                {here || query ? (
-                  <Pressable
-                    class="sheet-back p-sm"
-                    onPress={here ? back : () => setQuery('')}
-                    ariaLabel={here ? 'Back' : 'Leave search'}
-                  >
-                    <Icon name="chevronLeft" size="1.4rem" weight={2.2} />
-                  </Pressable>
-                ) : null}
-                <h2 class="plex-title truncate">{title}</h2>
-                {here ? null : (
-                  <Search
-                    value={query}
-                    onSearch={(text) => {
-                      markActivity();
-                      setQuery(text);
-                    }}
-                  />
-                )}
-              </header>
+              {here || query || title !== null ? (
+                <header class="plex-head">
+                  {here || query ? (
+                    <Pressable
+                      class="sheet-back p-sm"
+                      onPress={here ? back : () => setQuery('')}
+                      ariaLabel={here ? 'Back' : 'Leave search'}
+                    >
+                      <Icon name="chevronLeft" size="1.4rem" weight={2.2} />
+                    </Pressable>
+                  ) : null}
+                  <h2 class="plex-title truncate">{title ?? 'Plex'}</h2>
+                </header>
+              ) : null}
 
               {here?.of === 'library' ? (
                 <LibraryTools crumb={here} onChange={(change) => tune({ ...change, offset: 0 })} />
@@ -325,8 +368,9 @@ export function PlexBrowser() {
                 {state ??
                   (result?.kind === 'home' ? (
                     <>
-                      {shelves(result.sections)}
-                      <PlexActivity />
+                      {result.hero ? <Hero item={result.hero} {...rows} /> : null}
+                      {shelves(withoutHero(result.sections, result.hero))}
+                      {details ? <PlexActivity /> : null}
                     </>
                   ) : result?.kind === 'search' ? (
                     result.sections.length ? shelves(result.sections) : (
@@ -343,6 +387,16 @@ export function PlexBrowser() {
               {pager}
             </section>
           </div>
+          {lettered && here && !covered ? (
+            <Letters
+              key={`${here.id}|${here.filter.unwatched === true}|${here.filter.genre ?? ''}`}
+              crumb={here}
+              scroller={scroller}
+              offset={offset}
+              total={total}
+              onJump={(to) => tune({ offset: to })}
+            />
+          ) : null}
         </>
       )}
 
@@ -611,6 +665,310 @@ function Card({ item, onOpen }: RowProps) {
   );
 }
 
+/**
+ * An episode, in the list of its season: its own frame, its number and name,
+ * how long it is, and a line of what happens.
+ *
+ * A season's rows used to carry the show's poster, every one the same, and
+ * the show's name, every one the same; what tells episode four from episode
+ * five is the picture and the sentence. Outside a season — a playlist of
+ * episodes from several shows — the show is said as well.
+ */
+function EpisodeRow({ item, inSeason, onOpen, onPlay, starting }: RowProps & { inSeason: boolean }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const progress = item.resume && item.duration ? Math.min(1, item.resume / item.duration) : 0;
+  const [show, number] = (item.subtitle ?? '').split(' · ');
+  const episode = /\bE(\d+)$/.exec(number ?? '')?.[1];
+  const facts: string[] = [];
+  if (!inSeason && show) facts.push(show);
+  if (!inSeason && number) facts.push(number);
+  if (item.duration) facts.push(`${Math.max(1, Math.round(item.duration / 60))} min`);
+  if (progress > 0 && item.resume && item.duration) facts.push(leftLabel(item.duration - item.resume));
+  else if (item.watched) facts.push('Watched');
+
+  return (
+    <div class="browse-row plex-episode" ref={ref}>
+      <Pressable
+        as="div"
+        class="browse-main"
+        onPress={() => onOpen(item, boxOf(ref.current?.querySelector('.browse-cover')))}
+        ariaLabel={`Open ${item.title}`}
+      >
+        <span class="plex-episode-still">
+          <Artwork src={item.still ?? item.art} icon="tv" />
+          {item.watched && !progress ? (
+            <span class="plex-poster-badge"><Icon name="check" size="0.8rem" weight={2.6} /></span>
+          ) : null}
+          {progress > 0 ? (
+            <span class="plex-progress"><span style={{ transform: `scaleX(${progress})` }} /></span>
+          ) : null}
+        </span>
+        <div class="browse-meta">
+          <div class="browse-name truncate">{inSeason && episode ? `${episode}. ${item.title}` : item.title}</div>
+          <div class="browse-sub truncate">{facts.join(' · ')}</div>
+          {item.summary ? <div class="plex-episode-summary">{item.summary}</div> : null}
+        </div>
+      </Pressable>
+      {item.playable ? (
+        <Pressable
+          class="browse-play p-sm"
+          onPress={() => onPlay(item)}
+          disabled={starting !== null}
+          ariaLabel={`Play ${item.title}`}
+        >
+          {starting === item.id ? <span class="spinner plex-spinner" /> : <Icon name="play" size="1.1rem" />}
+        </Pressable>
+      ) : null}
+    </div>
+  );
+}
+
+/** "42 min left", "1 h 5 min left": what remains of something part-watched, to the minute. */
+function leftLabel(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  if (minutes < 60) return `${minutes} min left`;
+  const rest = minutes % 60;
+  return rest ? `${Math.floor(minutes / 60)} h ${rest} min left` : `${minutes / 60} h left`;
+}
+
+/* ── The one to carry on with ───────────────────────────────────────────── */
+
+/**
+ * The front page without its hero said twice: the hero is the first poster
+ * of the first shelf, so that shelf starts at its second — and goes
+ * altogether when the hero was all it held.
+ */
+function withoutHero(
+  sections: { title: string; items: PlexItem[] }[],
+  hero: PlexItem | null,
+): { title: string; items: PlexItem[] }[] {
+  const first = sections[0];
+  if (!hero || first?.items[0]?.id !== hero.id) return sections;
+  const rest = first.items.slice(1);
+  return rest.length ? [{ ...first, items: rest }, ...sections.slice(1)] : sections.slice(1);
+}
+
+/**
+ * Carry on watching: the top of the front page, and one key.
+ *
+ * What somebody walks up to this page for, most evenings, is the next part
+ * of the thing they were already watching. It was the first poster on the
+ * first shelf, two presses from playing — open it, then Play. Here it is the
+ * width of the page over the title's own wide picture, and Resume is one
+ * press that starts it in this panel's room.
+ *
+ * The rest of the banner opens the title's page, as its poster did: that is
+ * where "start over" and "play somewhere else" still are. The poster stays
+ * in it because it is what the page grows out of (see `TitlePage`).
+ *
+ * Its words are light on dark in both themes: they sit on a photograph, and
+ * the scrim under them is what makes that legible, not the theme.
+ */
+function Hero({ item, onOpen, onPlay, starting }: RowProps) {
+  const poster = useRef<HTMLSpanElement>(null);
+  const episode = item.kind === 'episode';
+  const [show, ...rest] = (item.subtitle ?? '').split(' · ');
+  // An episode is known by its show; its own name is the second line.
+  const title = episode && show ? show : item.title;
+  const line = episode ? [...rest, item.title].filter(Boolean).join(' · ') : item.subtitle;
+  const resuming = item.resume !== null && item.duration !== null && item.duration > 0;
+  const progress = resuming ? Math.min(1, (item.resume as number) / (item.duration as number)) : 0;
+  const remaining = resuming
+    ? leftLabel((item.duration as number) - (item.resume as number))
+    : item.duration ? `${Math.max(1, Math.round(item.duration / 60))} min` : null;
+  const verb = item.resume !== null ? 'Resume' : 'Play';
+  const where = plexTargetName(plexHome.value);
+
+  return (
+    <div class="plex-hero">
+      {item.backdrop ? (
+        <img class="plex-hero-art" src={artUrl(item.backdrop)} alt="" decoding="async" draggable={false} />
+      ) : null}
+      <Pressable
+        as="div"
+        class="plex-hero-main"
+        onPress={() => onOpen(item, boxOf(poster.current))}
+        ariaLabel={`Open ${title}`}
+      >
+        <span class="plex-hero-poster" ref={poster}>
+          <Artwork src={item.art} icon={KIND_ICON[item.kind]} iconSize="2rem" />
+        </span>
+        <span class="plex-hero-words">
+          <span class="plex-hero-label">{item.resume !== null ? 'Continue watching' : 'Up next'}</span>
+          <strong class="plex-hero-title">{title}</strong>
+          {line ? <span class="plex-hero-line truncate">{line}</span> : null}
+          {progress > 0 ? (
+            <span class="plex-progress plex-hero-progress"><span style={{ transform: `scaleX(${progress})` }} /></span>
+          ) : null}
+        </span>
+      </Pressable>
+      <Pressable
+        class="plex-hero-play"
+        onPress={() => onPlay(item)}
+        disabled={starting !== null}
+        ariaLabel={`${verb} ${title}${where ? ` on ${where}` : ''}`}
+      >
+        {starting === item.id ? <span class="spinner plex-spinner" /> : <Icon name="play" size="1.5rem" />}
+        <span class="plex-hero-play-text">
+          <span>{starting === item.id ? 'Starting…' : verb}</span>
+          {remaining ? <small class="tnum">{remaining}</small> : null}
+        </span>
+      </Pressable>
+    </div>
+  );
+}
+
+/* ── Jumping to a letter ────────────────────────────────────────────────── */
+
+/**
+ * The alphabet down the side of a library, to jump by.
+ *
+ * A library is shown a page at a time (docs/ROOMOS.md §2), which made the
+ * letter W four presses of "More" away. Plex knows how many titles start
+ * with each letter, so where W begins is a sum, and getting there is one
+ * request for the page that starts at it.
+ *
+ * One touch surface rather than twenty-seven keys: letters stacked this
+ * close are too small to aim at, so a finger put anywhere on the rail picks
+ * the letter under it, a slide changes it, and lifting off goes there —
+ * with the letter shown large beside the rail while the finger covers the
+ * small one. Nothing is fetched until the finger lifts.
+ *
+ * The letters are asked for under the listing's own filter and shown only
+ * when they add up to the listing's own count: if the two disagree about
+ * how many titles there are, the offsets are for some other list, and no
+ * rail is better than one that lands on the wrong letter.
+ */
+function Letters({ crumb, scroller, offset, total, onJump }: {
+  crumb: Crumb;
+  /** The list it stands beside, which it is as tall as. */
+  scroller: { current: HTMLElement | null };
+  /** Where the page being shown starts. */
+  offset: number;
+  /** How many titles the listing has, once it has said. */
+  total: number | null;
+  onJump: (offset: number) => void;
+}) {
+  const [letters, setLetters] = useState<{ letters: PlexLetter[]; total: number } | null>(null);
+  const [held, setHeld] = useState<number | null>(null);
+  const rail = useRef<HTMLDivElement>(null);
+  const unwatched = crumb.filter.unwatched === true;
+  const genre = crumb.filter.genre;
+
+  useEffect(() => {
+    let stale = false;
+    plex({ kind: 'letters', id: crumb.id, filter: { ...(unwatched ? { unwatched } : {}), ...(genre ? { genre } : {}) } })
+      .then((r) => {
+        if (!stale && r.kind === 'letters') setLetters({ letters: r.letters, total: r.total });
+      })
+      // A library still pages without it.
+      .catch(() => undefined);
+    return () => {
+      stale = true;
+    };
+  }, [crumb.id, unwatched, genre]);
+
+  const list = letters?.letters ?? [];
+  // Too few to jump between, or counted from a different list than the one
+  // on screen. `total` null is the listing still loading: keep what there is.
+  const usable = letters !== null && list.length >= 2 && (total === null || total === letters.total);
+
+  // Beside the list and as tall as what can be seen of it, however that
+  // changes: the row of rooms along the foot of the page comes and goes with
+  // what is playing. It stands outside the list so that it does not scroll
+  // away with it, which is why it has to be told where the list is.
+  useLayoutEffect(() => {
+    const el = rail.current;
+    const beside = scroller.current;
+    if (!el || !beside) return;
+    const fit = (): void => {
+      el.style.top = `${beside.offsetTop}px`;
+      el.style.height = `${beside.clientHeight}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(fit);
+    watch.observe(beside);
+    return () => watch.disconnect();
+  }, [usable]);
+
+  if (!usable) return null;
+
+  let current = 0;
+  for (let i = 0; i < list.length; i++) if ((list[i] as PlexLetter).offset <= offset) current = i;
+
+  const at = (clientY: number): number => {
+    const box = rail.current?.getBoundingClientRect();
+    if (!box || box.height <= 0) return current;
+    return Math.max(0, Math.min(list.length - 1, Math.floor(((clientY - box.top) / box.height) * list.length)));
+  };
+  const jump = (index: number): void => {
+    const to = list[index];
+    if (to && to.offset !== offset) onJump(to.offset);
+  };
+  const shown = held ?? current;
+
+  return (
+    <div
+      class="plex-letters"
+      ref={rail}
+      role="slider"
+      tabIndex={0}
+      aria-label="Jump to a letter"
+      aria-orientation="vertical"
+      aria-valuemin={0}
+      aria-valuemax={list.length - 1}
+      aria-valuenow={shown}
+      aria-valuetext={list[shown]?.letter}
+      data-held={held !== null ? '' : undefined}
+      onPointerDown={(event) => {
+        if (!event.isPrimary) return;
+        markActivity();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        setHeld(at(event.clientY));
+      }}
+      onPointerMove={(event) => {
+        if (held === null) return;
+        const next = at(event.clientY);
+        if (next !== held) setHeld(next);
+      }}
+      onPointerUp={(event) => {
+        if (held === null) return;
+        const to = at(event.clientY);
+        setHeld(null);
+        jump(to);
+      }}
+      onPointerCancel={() => setHeld(null)}
+      onKeyDown={(event) => {
+        const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
+        if (!step) return;
+        event.preventDefault();
+        markActivity();
+        jump(Math.max(0, Math.min(list.length - 1, current + step)));
+      }}
+    >
+      {list.map((entry, index) => (
+        <span
+          key={entry.letter}
+          class={index === shown ? 'plex-letter is-current' : 'plex-letter'}
+          aria-hidden="true"
+        >
+          {entry.letter}
+        </span>
+      ))}
+      {held !== null ? (
+        <span
+          class="plex-letter-bubble"
+          aria-hidden="true"
+          style={{ top: `${((held + 0.5) / list.length) * 100}%` }}
+        >
+          {list[held]?.letter}
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
 function boxOf(el: Element | null | undefined): Box | null {
   if (!el) return null;
   const r = el.getBoundingClientRect();
@@ -854,7 +1212,9 @@ function TitlePage({
         </div>
       </div>
 
-      <div class="plex-page-side">
+      {/* A season's list is episodes, each with a frame and a sentence: it
+          gets more of the page than a list of names does. */}
+      <div class={item.kind === 'season' ? 'plex-page-side is-episodes' : 'plex-page-side'}>
         {children ?? (
           <div class="plex-page-list scroll">
             <PlayTargets item={item} details={details} />
@@ -1011,7 +1371,9 @@ function PlayTargets({
       ...(subtitles !== null ? { subtitles } : {}),
     })
       .then(() => {
-        showToast(`Playing ${item.title} on ${name}`);
+        // On a player this panel shows, the panel is now its remote, and the
+        // remote says all of this; anywhere else it is said in passing.
+        if (!openPlexRemote(target)) showToast(`Playing ${item.title} on ${name}`);
         mark(null);
         onPlayed?.();
       })
