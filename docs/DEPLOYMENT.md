@@ -748,10 +748,6 @@ xConfiguration RoomCleanup AutoRun ContentType WebData: Off
 # Only if you want the app to read device status via JSXAPI.
 xConfiguration WebEngine Features Xapi Peripherals AllowedHosts Hosts: "panel.example.com"
 xConfiguration Security Xapi WebSocket ApiKey Allowed: True
-
-# Only if you want to hear the panel. A Room Navigator allows web pages no
-# sound by default. Settings -> Video playback plays a tone to check it by.
-xConfiguration WebEngine Features Peripherals AudioOutput: On
 ```
 
 **Do not** enable `WebEngine Features WebGL` — this app does not use it, and

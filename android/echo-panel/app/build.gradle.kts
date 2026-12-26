@@ -40,10 +40,7 @@ android {
 }
 
 val bundlePanel by tasks.registering(Sync::class) {
-    // The wrapper serves the shell and /a/ from here and asks the server for
-    // everything else, so the playback test's clips would be a megabyte of
-    // video that nothing in the APK can open.
-    from("../../../panel/dist") { exclude("**/*.map", "playback-*") }
+    from("../../../panel/dist") { exclude("**/*.map") }
     into(layout.buildDirectory.dir("generated/panelAssets/panel"))
     doFirst { check(file("../../../panel/dist/index.html").exists()) { "Run npm run build --workspace panel first" } }
 }

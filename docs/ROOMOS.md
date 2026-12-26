@@ -421,7 +421,8 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   own note is that a page "may work if they use a JavaScript library to
   enable HLS support", which means Media Source Extensions.
 - **A Room Navigator does not play H.264 or AAC.** Measured on the device
-  (December 2026, Qt WebEngine 6.8.0 / Chromium 122): `canPlayType` and
+  (December 2026, Qt WebEngine 6.8.0 / Chromium 122) by a playback test that
+  Settings carried for a day: `canPlayType` and
   `MediaSource.isTypeSupported` both say no to
   `video/mp4; codecs="avc1.64001f, mp4a.40.2"`, and playing such a file ends
   in `DEMUXER_ERROR_NO_SUPPORTED_STREAMS: FFmpegDemuxer: no supported
@@ -431,39 +432,17 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   turns it on, and no page, flag or setting adds a decoder afterwards. The
   stock Qt WebEngine 6.8.0 from PyPI (`PySide6` 6.8.0.2), run on a desk,
   gives the same two answers and the same error to the letter.
-- **What such a build does play is the royalty-free set**: VP9, VP8 and AV1
-  with Opus, in WebM, from an address and through Media Source alike — on that
-  stock 6.8.0. **[unverified on the device]** until someone runs **Settings →
-  Video playback** on a Navigator. It plays five seconds of each format both
-  ways (and of H.264, so the screen says where the panel stands), because the
-  two paths are separate code in the engine: Qt WebEngine 6.8 built against a
-  system FFmpeg has failed to open Opus from an address (QTBUG-132762), in a
-  demuxer the stream path does not use, and how Cisco builds theirs is not
-  known. Then it plays one second of 720p at a film's 2 Mbit/s five times over
-  and counts the frames it dropped, because bars are no work to decode and a
-  film is. It also reports whether the engine has a hardware decoder for each
-  format — stock Qt offers one only through VA-API, which Chromium uses on
-  Intel graphics alone, so expect none — and whether it lists a sound output
-  at all. See `panel/src/media/playback-test.ts`.
-- **Played from its address, a track the engine cannot decode is not an
-  error.** It is dropped and the rest plays: VP9 with AAC beside it is a
-  silent film, with nothing for an error handler to catch. Media Source is
-  stricter and refuses such a stream outright. The test reads the
-  decoded-byte counters for that reason, and anything that converts video
-  for the panel has to convert the sound too.
-- **So a Plex stream cannot be shown as Plex sends it.** Plex's transcoder
-  (1.43) encodes video as H.264 or HEVC and nothing else, and no client
-  profile it ships targets WebM. Video for this panel has to be converted
-  again, to VP9 or VP8 with Opus, by something that has an encoder — which the
-  backend's image does not.
-- **A WebM made by ffmpeg with Opus in it cannot be appended to Media Source
-  whole.** ffmpeg interleaves packets by the time they carry and then writes
-  Opus up to 7 ms later, to make room for the codec's lead-in, so sound
-  blocks land after picture blocks they were placed before; Chromium's
-  stream parser stops at the first block that runs backwards
-  (`CHUNK_DEMUXER_ERROR_APPEND_FAILED: Got a block with a timecode before
-  the previous block`). Played from its address the same file is fine. A
-  stream therefore carries picture and sound in a buffer each, as DASH does.
+- **Video in the panel was tried and given up.** What a build without the
+  licensed codecs can play is the royalty-free set: VP9, VP8 and AV1 with
+  Opus, in WebM. Stock 6.8.0 on a desk plays all three, from an address and
+  through Media Source alike. The test was then widened to those three and
+  run on the Navigator (December 2026). It did not work, and nothing more
+  about that run was recorded, so whether a Navigator plays any of the three
+  is **[unverified]**. The test and its clips were removed; this app plays
+  no video on the panel. A Plex stream would have needed more besides:
+  Plex's transcoder (1.43) encodes video as H.264 or HEVC and nothing else,
+  so it would have to be converted again by something with an encoder, which
+  the backend's image does not have.
 - Audio autoplay: the standard Chrome "requires user interaction" policy is
   **not** applied. Audio and video can autoplay. We don't need this, but it
   means no autoplay-unlock workarounds are required.
@@ -476,11 +455,9 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   YouTube videos, `wxsd-sales/pwa-webapp` for speech). What the engine does
   with sound while it is Off, what it sounds like On, and whether it comes
   out of the Navigator or the device it is paired to, are not published:
-  **[unverified]**, and for whoever is standing at the panel to say. The
-  playback test plays a tone with each format's clip, both ways, for that
-  (the film-rate second is silent), and its counters cannot tell: stock Qt
-  WebEngine 6.8.0 on a machine with no sound device at all decodes the
-  track and counts it just the same.
+  **[unverified]**. Nothing in this app makes a sound on a Navigator: Assist
+  is not offered there, and the timer popup, whose alert is the only other
+  sound, opens from Assist. So the setting is left at its default.
 - Favicon for the web-app tile must be **between 60 and 1200 px**; smaller
   icons are silently ignored. We ship a 192 px PNG plus `apple-touch-icon`,
   which is the first thing RoomOS looks for.

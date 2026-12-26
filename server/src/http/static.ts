@@ -67,10 +67,6 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.ico': 'image/x-icon',
   '.woff2': 'font/woff2',
-  // The clips behind Settings -> Video playback. Named, because the panel tells
-  // "the clip is not on this server" from "this engine cannot play it" by type.
-  '.mp4': 'video/mp4',
-  '.webm': 'video/webm',
   '.map': 'application/json; charset=utf-8',
 };
 
