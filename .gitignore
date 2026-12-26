@@ -32,3 +32,8 @@ android/echo-panel/local.properties
 push-vapid.json
 push-subscriptions.json
 push-subscriptions.json.tmp
+
+# Apple TVs added in Settings, written beside the config: the names of your
+# rooms and addresses on your network.
+added-devices.json
+added-devices.json.tmp

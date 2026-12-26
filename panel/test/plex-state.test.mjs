@@ -81,6 +81,15 @@ test('a panel named like an Apple TV finds it without being told', () => {
   // Panel ids are lowercased on the way in; the YAML's may not be.
   reset({ panel: 'office', tvs: [tv('Living-Room', 'Living Room'), tv('Office', 'Office')] });
   assert.equal(mod.plexHome.value, 'atv:Office');
+  // A panel named Living Room in Settings is `living-room`; an Apple TV
+  // added as Living Room in Settings is `living_room`. They are one room.
+  reset({ panel: 'living-room', tvs: [tv('office', 'Office'), tv('living_room', 'Living Room')] });
+  assert.equal(mod.plexHome.value, 'atv:living_room');
+  reset({ panel: 'living_room', tvs: [tv('office', 'Office'), tv('living-room', 'Living Room')] });
+  assert.equal(mod.plexHome.value, 'atv:living-room');
+  // But not a different name that happens to share its letters.
+  reset({ panel: 'livingroom', tvs: [tv('office', 'Office'), tv('living_room', 'Living Room')] });
+  assert.equal(mod.plexHome.value, 'atv:office');
 });
 
 test('with no room of its own a panel follows the Apple TV page, then the first Apple TV', () => {

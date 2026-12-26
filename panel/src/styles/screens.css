@@ -381,6 +381,81 @@
   flex: 0 0 auto;
 }
 
+/* Settings › Devices: the Apple TVs. A row as a panel has, with whatever
+   belongs to it — the box to rename it in, its PIN box — directly under. */
+.atv-setting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.atv-setting .apple-tv-pair {
+  margin: 0;
+}
+
+/* On a phone the keys go under the name instead of squeezing the address
+   beside it down to an ellipsis. */
+.atv-setting > .panel-row {
+  flex-wrap: wrap;
+}
+
+.atv-setting > .panel-row > .panel-row-text {
+  flex: 1 1 12rem;
+}
+
+.atv-setting-keys {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--s-2);
+  margin-left: auto;
+}
+
+.atv-setting-form {
+  margin-top: var(--s-1);
+}
+
+/* Removing is the one key here that cannot be taken back with another tap. */
+.panel-row-key.is-danger {
+  border-color: var(--danger);
+  background: none;
+  color: var(--danger);
+}
+
+.atv-find {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.atv-find .settings-note {
+  margin: 0;
+}
+
+.atv-find .settings-action {
+  flex: 0 1 20rem;
+}
+
+/* A found Apple TV: what it calls itself on the left, the name to give it
+   and the key that adds it on the right. They stack when there is no room. */
+.atv-found {
+  flex-wrap: wrap;
+  padding-top: var(--s-3);
+  padding-bottom: var(--s-3);
+}
+
+.atv-found-form {
+  flex: 1 1 18rem;
+  max-width: none;
+}
+
+.settings-note.is-first {
+  margin-top: 0;
+}
+
+.settings-note.is-problem {
+  color: var(--danger);
+}
+
 .settings-page {
   display: flex;
   align-items: center;

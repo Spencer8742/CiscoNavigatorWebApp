@@ -122,6 +122,11 @@ PAIR_TIMEOUT = seconds("APPLE_TV_PAIR_TIMEOUT", 15.0)
 PIN_WINDOW = seconds("APPLE_TV_PIN_WINDOW", 300.0)
 # Looking up the Apple TV's address, for the routing check below.
 RESOLVE_TIMEOUT = 5.0
+# How long Settings' "Find Apple TVs" listens for answers. Longer than the
+# scan before a connect: that one asks a single known address, this one waits
+# for every set on the network to say it is there, and one that is asleep
+# answers through another device's sleep proxy, a beat behind the rest.
+DISCOVER_TIMEOUT = seconds("APPLE_TV_DISCOVER_TIMEOUT", 6.0)
 
 # str() on these is '' — the panel used to show a bare "Apple TV command
 # failed" because the bridge passed that empty string up as the reason.
@@ -255,6 +260,18 @@ async def off_subnet(host: str) -> str | None:
         "channel needs. A container on Docker's default bridge network always looks "
         "like this. Run it with network_mode: host."
     )
+
+
+def is_apple_tv(raw_model: str | None, model: str | None) -> bool:
+    """Whether what a scan found is an Apple TV, going by what it says it is.
+
+    The hardware's own name for itself (`AppleTV14,1`) when it gives one, and
+    otherwise pyatv's (`Apple TV 4K (gen 3)`). Not the operating system:
+    a HomePod reports tvOS too.
+    """
+    if raw_model and raw_model.replace(" ", "").lower().startswith("appletv"):
+        return True
+    return bool(model and model.replace(" ", "").lower().startswith("appletv"))
 
 
 def is_tunnel_failure(exc: BaseException) -> bool:
@@ -397,6 +414,62 @@ class Bridge:
         if not found:
             raise RuntimeError(f"No Apple TV answered at {device.host}")
         return found[0]
+
+    async def discover(self, host: str | None) -> list[dict[str, Any]]:
+        """Every Apple TV that answers: on this network, or at one address.
+
+        For Settings, which adds an Apple TV by picking one of these. A scan
+        of the network finds everything that speaks AirPlay — HomePods,
+        speakers, televisions, Macs — so only what says it is an Apple TV is
+        returned. Asked about ONE address, whatever answers there is: the
+        person named it, and a set too old or too new for pyatv to recognise
+        the model of should not be impossible to add.
+
+        No storage is passed. Handing pyatv the credentials file here would
+        have it write settings for every device the scan turned up.
+        """
+        if host:
+            # pyatv asks one address directly and takes nothing but an IPv4
+            # address there; a name somebody typed is looked up first.
+            address = await self.lookup(host)
+            found = await pyatv.scan(self.loop, timeout=DISCOVER_TIMEOUT, hosts=[address])
+        else:
+            found = await pyatv.scan(self.loop, timeout=DISCOVER_TIMEOUT)
+        out: dict[str, dict[str, Any]] = {}
+        for config in found or []:
+            address = str(getattr(config, "address", "") or "")
+            if not address or address in out:
+                continue
+            info = getattr(config, "device_info", None)
+            raw_model = text(getattr(info, "raw_model", None))
+            model = text(getattr(info, "model_str", None)) or raw_model
+            if not host and not is_apple_tv(raw_model, model):
+                continue
+            out[address] = {
+                "address": address,
+                "name": text(getattr(config, "name", None)) or "Apple TV",
+                "model": model,
+            }
+        return sorted(out.values(), key=lambda item: (item["name"].lower(), item["address"]))
+
+    async def lookup(self, host: str) -> str:
+        """The IPv4 address for what somebody typed: an address, or a name."""
+        try:
+            return str(IPv4Address(host))
+        except ValueError:
+            pass
+        try:
+            # Through the loop, for the reason off_subnet gives.
+            found = await asyncio.wait_for(
+                self.loop.getaddrinfo(host, None, family=socket.AF_INET, type=socket.SOCK_STREAM),
+                RESOLVE_TIMEOUT,
+            )
+            return str(IPv4Address(found[0][4][0]))
+        except Exception as exc:
+            raise RuntimeError(
+                f"The server could not find an address for {host}. "
+                "Use the numbers under Settings > Network on the Apple TV."
+            ) from exc
 
     async def connect(
         self, device: Device, timeout: float = CONNECT_TIMEOUT, degrade: bool = True
@@ -1010,6 +1083,10 @@ class Bridge:
         request_id = message.get("id")
         try:
             kind = message.get("t")
+            if kind == "discover":
+                found = await self.discover(text(message.get("host")))
+                emit({"t": "response", "id": request_id, "ok": True, "found": found})
+                return
             if kind == "configure":
                 await self.configure(message.get("devices") or [])
             else:

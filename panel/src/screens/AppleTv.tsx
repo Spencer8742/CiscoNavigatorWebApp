@@ -61,7 +61,8 @@ export function AppleTv() {
         </Empty>
       ) : (
         <Empty icon="tv" title="No Apple TVs configured">
-          Add them under <code>controls.appleTvs</code> in <code>dashboard.yaml</code>.
+          Add one under <strong>Settings › Devices</strong>: the server finds the Apple TVs on
+          its network.
         </Empty>
       )}
     </div>

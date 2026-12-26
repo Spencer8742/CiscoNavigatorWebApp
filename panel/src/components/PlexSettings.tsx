@@ -73,7 +73,8 @@ export function PlexSettings() {
             <p>
               Play on the Plex page starts things here without asking where, its controls come
               first, and what plays here is what the idle screen shows. Automatic picks the Apple
-              TV whose id in <code>dashboard.yaml</code> matches this panel's
+              TV called what this panel is called — by the name it was added under in Settings, or
+              its <code>id</code> in <code>dashboard.yaml</code>
               {panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
               and otherwise the one last opened. Plex HTPC on a computer, and any other Plex
               player, is on the list while its app is open with Advertise as player on; chosen and
@@ -127,10 +128,9 @@ export function PlexSettings() {
           ) : (
             <p class="settings-note">
               This panel has no Apple TV to play on, and Plex lists no other player for it, so Plex
-              plays wherever is chosen each time. Add Apple TVs under{' '}
-              <code>controls.appleTvs</code> in <code>dashboard.yaml</code>, switch one on under
-              Devices → Playback devices, or open Plex HTPC on a computer with Advertise as player
-              on.
+              plays wherever is chosen each time. Add an Apple TV under Devices → Apple TVs,
+              switch one on under Devices → Playback devices, or open Plex HTPC on a computer with
+              Advertise as player on.
             </p>
           )}
         </Section>

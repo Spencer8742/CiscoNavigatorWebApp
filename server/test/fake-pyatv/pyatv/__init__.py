@@ -84,11 +84,20 @@ class Service:
         self.enabled = True
 
 
+class DeviceInfo:
+    """What a scan says a device is. `raw_model` is the hardware's own name."""
+
+    def __init__(self, raw_model, model_str):
+        self.raw_model = raw_model
+        self.model_str = model_str or raw_model
+
+
 class Config:
-    def __init__(self, host, identifier, services):
+    def __init__(self, host, identifier, services, name="Fake Apple TV", raw_model="AppleTV14,1", model_str="Apple TV 4K (gen 3)"):
         self.address = host
         self.identifier = identifier
-        self.name = "Fake Apple TV"
+        self.name = name
+        self.device_info = DeviceInfo(raw_model, model_str)
         self._services = {service.protocol: service for service in services}
 
     def get_service(self, protocol):
@@ -252,26 +261,49 @@ class Pairing:
 
 
 async def scan(loop, timeout=5, hosts=None, identifier=None, storage=None):
-    note("scan", hosts=hosts)
+    note("scan", hosts=hosts, storage=storage is not None)
     settings = control()
     await misbehave(settings.get("scan", "ok"), "scan")
     if settings.get("scanEmpty"):
         return []
     credentials = settings.get("credentials", {"companion": True, "airplay": True})
+    services = [
+        Service(
+            Protocol.Companion,
+            "companion-creds" if credentials.get("companion") else None,
+        ),
+        Service(
+            Protocol.AirPlay,
+            "airplay-creds" if credentials.get("airplay") else None,
+        ),
+    ]
+    # `network`: what is on the LAN, for a scan that names no host — Apple
+    # TVs and the other things that answer AirPlay. Each is
+    # {address, name, rawModel?, model?}. A scan of one address finds the
+    # entry at that address, and with `onlyNetwork` nothing anywhere else.
+    network = settings.get("network")
+    if network is not None:
+        listed = [
+            Config(
+                item["address"],
+                item.get("identifier", "AA:BB:CC:DD:EE:FF"),
+                services,
+                name=item.get("name", "Fake Apple TV"),
+                raw_model=item.get("rawModel", "AppleTV14,1"),
+                model_str=item.get("model", "Apple TV 4K (gen 3)"),
+            )
+            for item in network
+        ]
+        if not hosts:
+            return listed
+        at = [config for config in listed if config.address == hosts[0]]
+        if at or settings.get("onlyNetwork"):
+            return at
     return [
         Config(
             hosts[0] if hosts else "10.0.0.1",
             identifier or "AA:BB:CC:DD:EE:FF",
-            [
-                Service(
-                    Protocol.Companion,
-                    "companion-creds" if credentials.get("companion") else None,
-                ),
-                Service(
-                    Protocol.AirPlay,
-                    "airplay-creds" if credentials.get("airplay") else None,
-                ),
-            ],
+            services,
         )
     ]
 

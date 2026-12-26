@@ -40,7 +40,20 @@ const RESTART_MAX_MS = 5 * 60_000;
  */
 const STABLE_MS = 60_000;
 
-interface BridgeReply { t: 'response'; id: number; ok: boolean; error?: string }
+interface BridgeReply { t: 'response'; id: number; ok: boolean; error?: string; found?: unknown }
+
+/** An Apple TV a search found, as the bridge reports it. */
+export interface DiscoveredAppleTv {
+  address: string;
+  name: string;
+  model: string | null;
+}
+
+/**
+ * A search of the network: the bridge listens for a few seconds
+ * (DISCOVER_TIMEOUT in bridge.py), so this allows that and a margin.
+ */
+const DISCOVER_REPLY_TIMEOUT = 15_000;
 interface BridgeState { t: 'state'; state: AppleTvState }
 interface BridgeArtwork { t: 'artwork'; device: string; version: string | null; mimetype: string | null; data: string | null }
 interface CachedArtwork { version: string; mimetype: string; bytes: Buffer }
@@ -64,13 +77,18 @@ export class AppleTvBridge {
   #devices: AppleTvConfig[] = [];
   #states = new Map<string, AppleTvState>();
   #artworks = new Map<string, CachedArtwork>();
-  #pending = new Map<number, { resolve: (error: string | null) => void; timer: ReturnType<typeof setTimeout> }>();
+  #pending = new Map<number, {
+    resolve: (error: string | null, reply?: BridgeReply) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }>();
   #sequence = 0;
   #restart: ReturnType<typeof setTimeout> | undefined;
   readonly #backoff = new Backoff({ baseMs: RESTART_BASE_MS, maxMs: RESTART_MAX_MS });
   /** When the running bridge was spawned; see STABLE_MS. */
   #startedAt = 0;
   #stopping = false;
+  /** Searches in flight — see discover(). */
+  #searching = 0;
 
   constructor(storageFile: string, onState: (states: AppleTvState[]) => void) {
     this.#storageFile = storageFile;
@@ -144,6 +162,37 @@ export class AppleTvBridge {
   pair(device: string, op: 'begin' | 'pin' | 'cancel', pin?: string): Promise<string | null> {
     if (!this.#devices.some((item) => item.id === device)) return Promise.resolve('Apple TV is not configured');
     return this.#request({ t: `pair-${op}`, device, ...(pin ? { pin } : {}) }, SETUP_TIMEOUT);
+  }
+
+  /**
+   * Look for Apple TVs: on the backend's network, or at one address.
+   *
+   * For Settings, which adds an Apple TV by choosing one of these. The bridge
+   * is started for the search when no Apple TV is configured yet — the first
+   * one has to be findable too — and stopped again afterwards if there is
+   * still nothing for it to do.
+   */
+  async discover(host?: string): Promise<{ found: DiscoveredAppleTv[]; error: string | null }> {
+    this.#searching += 1;
+    const reply = await this.#ask({ t: 'discover', ...(host ? { host } : {}) }, DISCOVER_REPLY_TIMEOUT);
+    this.#searching -= 1;
+    // Not while another search is still out: stopping the bridge under it
+    // would fail that one for no reason of its own.
+    if (this.#searching === 0 && this.#devices.length === 0) this.#stopProcess();
+    if (reply.error !== null) return { found: [], error: reply.error };
+    const list = Array.isArray(reply.reply?.found) ? reply.reply.found : [];
+    const found: DiscoveredAppleTv[] = [];
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue;
+      const { address, name, model } = item as Record<string, unknown>;
+      if (typeof address !== 'string' || !address) continue;
+      found.push({
+        address,
+        name: typeof name === 'string' && name ? name : 'Apple TV',
+        model: typeof model === 'string' && model ? model : null,
+      });
+    }
+    return { found, error: null };
   }
 
   serveArtwork(res: ServerResponse, device: string | null): void {
@@ -290,7 +339,7 @@ export class AppleTvBridge {
     if (!pending) return;
     clearTimeout(pending.timer);
     this.#pending.delete(message.id);
-    pending.resolve(message.ok ? null : (message.error || 'Apple TV command failed'));
+    pending.resolve(message.ok ? null : (message.error || 'Apple TV command failed'), message);
   }
 
   #artworkPath(device: string): string | null {
@@ -301,25 +350,36 @@ export class AppleTvBridge {
   }
 
   #request(payload: Record<string, unknown>, timeout = DEVICE_TIMEOUT): Promise<string | null> {
+    return this.#ask(payload, timeout).then((answer) => answer.error);
+  }
+
+  /** A request, with the bridge's whole reply for the few that carry more than ok. */
+  #ask(
+    payload: Record<string, unknown>,
+    timeout: number,
+  ): Promise<{ error: string | null; reply?: BridgeReply }> {
     this.#ensureProcess();
     const child = this.#process;
     // Fail at once while the bridge is down. Queueing for a bridge that is
     // not there only turns "it is restarting" into forty seconds of nothing
     // followed by "did not respond".
     if (!child) {
-      return Promise.resolve(
-        this.#restart
+      return Promise.resolve({
+        error: this.#restart
           ? 'The Apple TV bridge stopped and is restarting. Try again in a moment.'
           : 'Apple TV bridge is unavailable',
-      );
+      });
     }
     const id = ++this.#sequence;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        resolve('Apple TV did not respond');
+        resolve({ error: 'Apple TV did not respond' });
       }, timeout);
-      this.#pending.set(id, { resolve, timer });
+      this.#pending.set(id, {
+        resolve: (error, reply) => resolve(reply ? { error, reply } : { error }),
+        timer,
+      });
       child.stdin.write(`${JSON.stringify({ ...payload, id })}\n`);
     });
   }

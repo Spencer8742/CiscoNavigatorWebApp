@@ -1528,8 +1528,8 @@ function PlayTargets({
       ) : null}
       {!home && others?.length === 0 ? (
         <p class="browse-note">
-          Nothing to play on. Add an Apple TV under <code>controls.appleTvs</code>, or open Plex
-          on a player on this network — Plex HTPC on a computer, with Advertise as player on.
+          Nothing to play on. Add an Apple TV under Settings › Devices, or open Plex on a player
+          on this network — Plex HTPC on a computer, with Advertise as player on.
         </p>
       ) : null}
       {others?.map((target) => (

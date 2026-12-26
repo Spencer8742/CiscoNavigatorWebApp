@@ -749,6 +749,44 @@ export interface AppleTvState {
   error: string | null;
 }
 
+/**
+ * Setting Apple TVs up from Settings, without an edit to dashboard.yaml.
+ *
+ * `find` has the BACKEND look for Apple TVs — on its network, or at one
+ * address — and `add` names one of the addresses that search returned. A
+ * panel never hands the backend an address to start talking to: it can only
+ * pick from what the backend itself found answering as an Apple TV, which is
+ * the same rule every key press follows (an id, looked up on the backend).
+ *
+ * `rename` and `remove` apply to Apple TVs added this way and to no others;
+ * one written in dashboard.yaml is changed in dashboard.yaml.
+ */
+export type AppleTvSetupRequest =
+  | { op: 'find'; host?: string }
+  | { op: 'add'; address: string; name: string }
+  | { op: 'rename'; device: string; name: string }
+  | { op: 'remove'; device: string };
+
+/** An Apple TV a search found. */
+export interface AppleTvFound {
+  /** Where it answered. What `add` quotes back. */
+  address: string;
+  /** What the Apple TV calls itself: "Living Room", or just "Apple TV". */
+  name: string;
+  /** "Apple TV 4K (gen 3)", when it says. */
+  model: string | null;
+  /** The name of the configured Apple TV at this address, when there is one. */
+  configured: string | null;
+}
+
+export type AppleTvSetupResult =
+  | { op: 'find'; found: AppleTvFound[] }
+  /** `device` is the id it has in `controls.appleTvs`. */
+  | { op: 'add' | 'rename' | 'remove'; device: string };
+
+/** The longest name Settings will give an Apple TV. */
+export const APPLE_TV_NAME_MAX = 40;
+
 export type AppleTvCommand =
   | 'up' | 'down' | 'left' | 'right' | 'select' | 'menu' | 'home'
   | 'play_pause' | 'play' | 'pause' | 'stop' | 'next' | 'previous'
@@ -1283,6 +1321,12 @@ export type ServerMessage =
   | { t: 'roomos'; devices: RoomosState[] }
   | { t: 'displays'; displays: DisplayState[] }
   | { t: 'apple-tvs'; appleTvs: AppleTvState[] }
+  /**
+   * The answer to an `apple-tv-setup` request. A refusal is an `error` with
+   * the same `ref`. An Apple TV that was added, renamed or removed also
+   * arrives the ordinary way, for every panel: a `config` and an `apple-tvs`.
+   */
+  | { t: 'apple-tv-setup'; ref: number; result: AppleTvSetupResult }
   | { t: 'plex-live'; live: PlexLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
@@ -1559,7 +1603,13 @@ export type ClientMessage =
       enabled: boolean;
       /** Which list `device` is in. Absent means `roomos`, as first sent. */
       kind?: 'roomos' | 'display';
-    };
+    }
+  /**
+   * Find, add, rename or remove an Apple TV from Settings. Like
+   * `device-enabled` it is about the house, not one screen: every panel gets
+   * the Apple TV. See AppleTvSetupRequest.
+   */
+  | { t: 'apple-tv-setup'; id: number; request: AppleTvSetupRequest };
 
 /* ── Panel preferences ─────────────────────────────────────────────────── */
 

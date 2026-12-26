@@ -16,6 +16,7 @@ import {
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
+import { AppleTvSettings } from '~/components/AppleTvSettings.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
@@ -48,7 +49,9 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  *
  * Tap-only display preferences live here. Settings that need text input stay
  * in `config/dashboard.yaml`, where a real keyboard exists and changes can be
- * version-controlled.
+ * version-controlled — with two exceptions, both a name and nothing more: a
+ * new panel (components/PanelSettings.tsx) and an Apple TV
+ * (components/AppleTvSettings.tsx), which the server finds by itself.
  *
  * What this screen IS for: answering "why isn't it working?" while standing
  * in front of the panel. The viewport readout in particular is the fastest
@@ -494,6 +497,10 @@ function DevicesPane({ plex }: { plex: boolean }) {
 
   return (
     <>
+      {/* First, and whether or not there is one yet: this is where the first
+          Apple TV comes from. */}
+      <AppleTvSettings />
+
       {devices.length > 0 ? (
         <Section
           title="Playback devices on this panel"
