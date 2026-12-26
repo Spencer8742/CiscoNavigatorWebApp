@@ -20,7 +20,7 @@ Read it before "optimising" anything.
 | Version | Tracks Cisco's Qt bumps; **not** current Chrome. Documented as Chromium **102** as of April 2023, plus backported security patches | WebEngine.md |
 | Tabs / windows | **Exactly one.** `window.open` *replaces* the current page | WebEngine.md |
 | User agent | `Mozilla/5.0 (Linux; RoomOS; <device> ...) QtWebEngine/... Chrome/<ver> Safari/537.36` | WebEngine.md |
-| Seen on a Room Navigator | `QtWebEngine/6.8.0 Chrome/122.0.6261.171`, December 2026 | Settings → User agent, on the device |
+| Seen on a Room Navigator | `QtWebEngine/6.8.0 Chrome/122.0.6261.171`, December 2026 | Settings → Status → User agent, on the device |
 
 **Consequence:** we target a *floor* of Chromium 102, not "latest Chromium".
 Cisco's own summary is: *"develop with a slightly older iPad web browser in

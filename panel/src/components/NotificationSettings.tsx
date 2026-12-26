@@ -1,4 +1,5 @@
 import { Pressable } from '~/components/Pressable.tsx';
+import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import {
   disablePush,
   enablePush,
@@ -16,7 +17,7 @@ import {
 } from '@shared/protocol.ts';
 
 /**
- * Settings → Notifications.
+ * Settings → Voice & alerts → Notifications.
  *
  * Absent on RoomOS: a wall panel is the screen, not something to notify. On
  * every other device it says plainly what this device can do, because the
@@ -39,11 +40,20 @@ export function NotificationSettings() {
   };
 
   return (
-    <>
-      <div class="section-head">
-        <h2 class="section-title">Notifications</h2>
-      </div>
-
+    <Section
+      title="Notifications"
+      help={status === 'on' ? (
+        <p>
+          {NOTIFICATION_CATEGORIES.map((c) => (
+            <span key={c}>
+              <strong>{NOTIFICATION_CATEGORY_INFO[c].label}</strong>:{' '}
+              {NOTIFICATION_CATEGORY_INFO[c].description}{' '}
+            </span>
+          ))}
+          These choices are for this device only.
+        </p>
+      ) : undefined}
+    >
       {status === 'on' ? (
         <>
           <div class="settings-page-grid" role="group" aria-label="Notification categories">
@@ -69,15 +79,6 @@ export function NotificationSettings() {
               Turn off
             </Pressable>
           </div>
-          <p class="settings-note">
-            {NOTIFICATION_CATEGORIES.map((c) => (
-              <span key={c}>
-                <strong>{NOTIFICATION_CATEGORY_INFO[c].label}</strong>:{' '}
-                {NOTIFICATION_CATEGORY_INFO[c].description}{' '}
-              </span>
-            ))}
-            These choices are for this device only.
-          </p>
         </>
       ) : status === 'off' ? (
         <>
@@ -99,9 +100,11 @@ export function NotificationSettings() {
           </p>
         </>
       ) : (
+        // Why it cannot be turned on: the whole of what there is to say, so
+        // it is said rather than kept behind a key.
         <p class="settings-note">{EXPLAIN[status]}</p>
       )}
-    </>
+    </Section>
   );
 }
 

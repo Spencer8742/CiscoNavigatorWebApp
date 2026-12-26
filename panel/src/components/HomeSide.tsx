@@ -17,7 +17,7 @@ import type { PhotoRef } from '@shared/protocol.ts';
  * on it. This fills that with the two things worth glancing at: what is
  * playing, and a photo.
  *
- * Which one shows is a preference (Settings → Home screen). When `media` is
+ * Which one shows is a preference (Settings → Home & idle). When `media` is
  * chosen and nothing is playing it falls through to the photo rather than
  * rendering an empty box — leaving a hole would defeat the point of the card
  * existing.

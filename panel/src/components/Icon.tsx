@@ -100,6 +100,8 @@ const ICONS: Record<string, PathSpec> = {
       'M8 20h8',
     ],
   },
+  /* "What is this?": the i in a circle. */
+  info: { d: ['M12 11v5.4'], c: [[12, 12, 8.6], [12, 7.7, 0.45]] },
   /* A strip of film: a frame with sprocket holes down both edges. */
   film: {
     d: [
