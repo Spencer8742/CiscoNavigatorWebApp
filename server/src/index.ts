@@ -35,7 +35,6 @@ import { AppleTvBridge } from '~/apple-tv/index.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
-import { Iina } from '~/iina/index.ts';
 import { ImmichImages } from '~/immich/images.ts';
 import { Playlist } from '~/immich/playlist.ts';
 import { PushNotifier, PushRequestError } from '~/push/index.ts';
@@ -468,28 +467,12 @@ async function main(): Promise<void> {
     },
   );
 
-  // IINA on the Macs in controls.ssh marked `iina: true`, over the same SSH
-  // connections their keys use. `controls` is built below; none of this runs
-  // until something is played or pressed.
-  const iina = new Iina({
-    sshHosts: () => config.current.controls.ssh,
-    run: (host, command) => controls.runSsh(host, command),
-    stream: (host, command, onLine, signal) => controls.streamSsh(host, command, onLine, signal),
-    onChange: (players) => hub?.broadcastIina(players),
-  });
-
   const plex = new PlexClient(env.plex, {
     art: mediaArt,
     appleTvs: () => config.current.controls.appleTvs,
     appleTvStates: () => appleTv.snapshot,
     appleTvCommand: (device, op) => appleTv.command(device, op),
     openApp: (device, bundleId) => appleTv.openApp(device, bundleId),
-    // A Mac plays Plex in IINA over the same SSH connection its keys use.
-    // `controls` is built below; this only runs when something is played.
-    sshHosts: () => config.current.controls.ssh,
-    runSsh: (host, command) => controls.runSsh(host, command),
-    iinaWatch: (host, listener) => iina.watch(host, listener),
-    iinaMpv: (host, args) => iina.mpv(host, args),
     onLive: (live) => hub?.broadcastPlex(live),
     // Players are only asked what they are doing while a panel can show it.
     watching: () => (hub?.panelCount ?? 0) > 0,
@@ -613,8 +596,6 @@ async function main(): Promise<void> {
     onAppleTvSwipe: (device, gesture) => appleTv.swipe(device, gesture),
     onAppleTvApp: (device, app) => appleTv.launchApp(device, app),
     onAppleTvPair: (device, op, pin) => appleTv.pair(device, op, pin),
-    getIina: () => iina.snapshot(),
-    onIina: (mac, op, value) => iina.command(mac, op, value),
     onControl: (button) => controls.press(button),
     onKeyLight: (light, op, value) => controls.keyLight(light, op, value),
     onSource: (item, value) => controls.selectSource(item, value),

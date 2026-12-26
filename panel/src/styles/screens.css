@@ -2146,8 +2146,6 @@
   background: var(--surface-3);
   border: 1px solid var(--border-subtle);
 }
-/* A key that stands alone beside a slider keeps its own width. */
-.iina-volume .apple-tv-key { flex: 0 0 auto; min-width: 3.5rem; }
 .apple-tv-key.is-primary { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-dim); }
 /*
  * A grid, not a wrapping flex row. Four 4.5rem buttons need 18rem, and the
@@ -2213,64 +2211,18 @@
 .apple-tv-pair button { min-height: var(--touch-min); padding: 0 var(--s-4); border-radius: var(--r-full); background: var(--surface-3); }
 .apple-tv-error { margin: var(--s-3) 0 0; color: var(--danger); font-size: 0.82rem; }
 
-/*
- * IINA has no artwork to show and no remote to unfold, so its card is the
- * now-playing column with a small square, and a volume row under the keys.
- */
-/* A Mac's card is as tall as what it holds, from the top: it has no
-   touchpad to stretch, and stretched it only spread its rows apart. */
-.apple-tv-card.is-mac { flex: 0 0 auto; }
-.apple-tv-content.iina-content { grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 0; }
-.apple-tv-content.iina-content .apple-tv-media { grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); }
-/* Plex art is a one-sheet, so the frame is too. */
-.apple-tv-content.iina-content .apple-tv-art { aspect-ratio: 2 / 3; }
-/* With nothing playing there is no poster, and a poster-sized blank beside
-   one line of text was most of the card: the Mac is a small tile and the
-   line beside it, and what to pick up comes straight under. */
-.apple-tv-content.iina-content[data-idle] .apple-tv-media {
-  grid-template-columns: 4.5rem minmax(0, 1fr);
-  gap: var(--s-4);
-}
-.apple-tv-content.iina-content[data-idle] .apple-tv-art { aspect-ratio: 1; border-radius: var(--r-lg); }
-.apple-tv-content.iina-content[data-idle] .apple-tv-art svg { width: 1.75rem; height: 1.75rem; }
-.apple-tv-content.iina-content[data-idle] .apple-tv-now strong { margin-top: var(--s-1); font-size: 1.35rem; }
-.iina-volume {
-  display: flex;
-  /* On the bar's line, not half-way up its label: the key is the bar's own. */
-  align-items: flex-end;
-  gap: var(--s-3);
-  margin-top: var(--s-2);
-}
-.iina-volume .slider { flex: 1 1 auto; min-width: 0; }
-
-/*
- * The keys, then the volumes: each a row the width of the column, like the
- * scrub bar above them. Two volumes sit side by side when there is room for
- * two sliders worth aiming at, and one above the other when there is not.
- */
-.iina-controls { display: flex; flex-direction: column; min-width: 0; }
-.iina-buttons { min-width: 0; }
-.iina-volumes {
-  display: flex;
-  flex-wrap: wrap;
-  column-gap: var(--s-4);
-  min-width: 0;
-  margin-top: var(--s-2);
-}
-.iina-volumes .iina-volume { flex: 1 1 16rem; min-width: 0; }
-
 /* Skip Intro / Skip Credits, and the next episode beside it. Big targets:
    they are pressed from the sofa, mid-sentence, at the moment they appear. */
 /* One row, edge to edge: Skip keeps the width of its words and the next
    episode takes the rest; alone, either takes it all. The same height and
    the same corners, so they read as two keys of one row. */
-.iina-skip-row {
+.remote-skip-row {
   display: flex;
   align-items: stretch;
   gap: var(--s-2);
   margin-top: var(--s-4);
 }
-.iina-skip {
+.remote-skip {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -2283,8 +2235,8 @@
   color: var(--on-accent, #fff);
   font-weight: 650;
 }
-.iina-skip:only-child { flex: 1 1 auto; }
-.iina-next {
+.remote-skip:only-child { flex: 1 1 auto; }
+.remote-next {
   flex: 1 1 0;
   display: flex;
   align-items: center;
@@ -2297,25 +2249,25 @@
   color: var(--text);
   min-width: 0;
 }
-.iina-next .browse-cover { width: 2.6rem; height: 3.9rem; }
-.iina-next-text { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; text-align: left; }
-.iina-next-label { color: var(--accent); font-size: 0.75rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
+.remote-next .browse-cover { width: 2.6rem; height: 3.9rem; }
+.remote-next-text { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.remote-next-label { color: var(--accent); font-size: 0.75rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
 
-/* Subtitles, audio, speed and display: what is chosen now, tap to change. */
+/* Subtitles, audio, chapter, sleep, move: what is chosen now, tap to change. */
 /*
  * The keys fill their rows. `--n` is how many columns make whole rows of
  * however many keys there are (set where they are counted; four when
  * nobody counted), and each key starts at that share of the width and
  * grows, so a short last row reaches the same two edges as a full one.
  */
-.iina-pickers {
+.remote-pickers {
   --cols: var(--n, 4);
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
   margin-top: var(--s-2);
 }
-.iina-pick {
+.remote-pick {
   /* A pixel under the exact share: at the exact one, rounding wraps the last key. */
   flex: 1 1 calc((100% - (var(--cols) - 1) * var(--s-2)) / var(--cols) - 1px);
   display: flex;
@@ -2330,34 +2282,7 @@
   color: var(--text);
   min-width: 0;
 }
-.iina-pick-label { color: var(--text-dim); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
-.iina-volume-label { color: var(--text-dim); font-size: 0.8rem; font-weight: 600; }
-
-/* Continue Watching on an idle card: posters in a wrapping row. */
-.iina-continue { margin-top: var(--s-5); min-width: 0; }
-.iina-continue-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
-  gap: var(--s-3);
-  margin-top: var(--s-3);
-}
-.iina-continue-item {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-1);
-  min-width: 0;
-  text-align: left;
-}
-.iina-continue-item .browse-cover {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 2 / 3;
-  border-radius: var(--r-md);
-}
-.iina-continue-title { font-size: 0.875rem; font-weight: 600; }
-.iina-continue-sub { color: var(--text-dim); font-size: 0.78rem; }
-.iina-continue-spinner { position: absolute; top: var(--s-3); right: var(--s-3); }
+.remote-pick-label { color: var(--text-dim); font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
 
 .apple-tv-switcher {
   flex: 0 0 auto;
@@ -4047,8 +3972,8 @@ html[data-theme='light'] .joinprompt {
 }
 
 .plex-choices { margin: 0 0 var(--s-3); }
-.plex-choices .iina-pick { flex: 1 1 8rem; max-width: none; }
-.iina-pick.is-open { border-color: var(--accent-dim); background: var(--accent-soft); }
+.plex-choices .remote-pick { flex: 1 1 8rem; max-width: none; }
+.remote-pick.is-open { border-color: var(--accent-dim); background: var(--accent-soft); }
 .plex-page-list > .option-row { margin-bottom: var(--s-4); }
 .plex-page-list > .sheet-section-label { margin-top: var(--s-4); }
 
@@ -4186,13 +4111,13 @@ html[data-theme='light'] .joinprompt {
    its two times, Skip and Up Next, the transport keys, the pickers. Their
    gaps are one size, so the rows read as a block. */
 .plex-now-controls .np-progress { margin: var(--s-4) 0 0; }
-.plex-now-controls .iina-skip-row,
+.plex-now-controls .remote-skip-row,
 .plex-now-controls .apple-tv-transport { margin-top: var(--s-2); }
-.plex-now-controls .np-progress + .iina-skip-row,
+.plex-now-controls .np-progress + .remote-skip-row,
 .plex-now-controls .np-progress + .apple-tv-transport { margin-top: var(--s-3); }
 /* In a sheet the column is narrow enough that four keys abreast are all
    ellipsis: three at most. */
-.sheet .plex-now .iina-pickers { --cols: min(var(--n, 3), 3); }
+.sheet .plex-now .remote-pickers { --cols: min(var(--n, 3), 3); }
 
 .plex-move-name {
   display: flex;
@@ -4204,8 +4129,8 @@ html[data-theme='light'] .joinprompt {
 .plex-move .plex-spinner { flex: 0 0 auto; width: 1rem; height: 1rem; }
 
 /* A key whose setting is doing something: a sleep timer that is counting. */
-.iina-pick.is-set { border-color: var(--accent-dim); }
-.iina-pick.is-set > .truncate { color: var(--accent); }
+.remote-pick.is-set { border-color: var(--accent-dim); }
+.remote-pick.is-set > .truncate { color: var(--accent); }
 
 /*
  * A film's chapters, and the subtitles found for it: rows to pick from.
@@ -4507,10 +4432,10 @@ html[data-theme='light'] .joinprompt {
   .plex-now-head { align-self: center; }
 
   /* Two keys abreast is what a phone has room for, in a sheet or out of one. */
-  .iina-pickers,
-  .sheet .plex-now .iina-pickers { --cols: 2; }
+  .remote-pickers,
+  .sheet .plex-now .remote-pickers { --cols: 2; }
 }
 
 /* A long track name ends in an ellipsis inside its key, not across the next one. */
-.iina-pick > .truncate,
-.iina-pick > .plex-move-name { max-width: 100%; }
+.remote-pick > .truncate,
+.remote-pick > .plex-move-name { max-width: 100%; }

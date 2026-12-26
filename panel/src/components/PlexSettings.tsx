@@ -3,8 +3,8 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
-import { plexHome, plexTargetName } from '~/state/plex.ts';
-import { panelDevices, prefs } from '~/state/ui.ts';
+import { plexHome, plexRoomChoices, plexTargetName } from '~/state/plex.ts';
+import { prefs } from '~/state/ui.ts';
 import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
 
 /**
@@ -18,28 +18,33 @@ import type { PlexCheck, PlexCheckRow } from '@shared/protocol.ts';
  * This asks each of them in turn and says what came back.
  */
 export function PlexSettings() {
-  // Only the devices this panel has: one switched off for it under Playback
-  // devices cannot be its room.
-  const devices = panelDevices.value;
-  const tvs = devices.filter((device) => device.kind === 'apple-tv');
-  // A room chosen earlier that this panel no longer has reads as Automatic,
+  // Only what this panel has: an Apple TV switched off for it under
+  // Playback devices cannot be its room, nor can Plex HTPC while other
+  // players are switched off.
+  const choices = plexRoomChoices.value;
+  const room = prefs.value.plexRoom;
+  // A room chosen earlier that is no longer on offer reads as Automatic,
   // which is what it now is.
-  const picked = tvs.find((tv) => tv.key === prefs.value.plexRoom)?.key ?? null;
+  const picked = choices.find((choice) => choice.id === room)?.id ?? null;
   const showOnTv = prefs.value.plexShowOnTv;
   const autoSkip = prefs.value.plexAutoSkip;
   const idle = prefs.value.plexScreensaver;
   const home = plexHome.value;
   const homeName = plexTargetName(home);
   const panel = getPanelId();
+  const only = choices.length === 1 ? choices[0] : undefined;
+  // A player chosen as the room that is not open, so the room is for now
+  // whatever Automatic would have been.
+  const standIn = picked?.startsWith('plex:') === true && home !== picked;
 
   return (
     <>
       <div class="section-head">
         <h2 class="section-title">Plex</h2>
       </div>
-      {devices.length > 0 ? (
+      {choices.length > 0 ? (
         <>
-          {devices.length > 1 && tvs.length > 0 ? (
+          {choices.length > 1 ? (
             <>
               <div class="settings-page-grid" role="group" aria-label="This panel's room for Plex">
                 <RoomChoice
@@ -48,34 +53,37 @@ export function PlexSettings() {
                   active={picked === null}
                   onPress={() => setPref('plexRoom', null)}
                 />
-                {tvs.map((tv) => (
+                {choices.map((choice) => (
                   <RoomChoice
-                    key={tv.key}
-                    label={tv.name}
-                    state={picked === tv.key ? 'This room' : 'Off'}
-                    active={picked === tv.key}
-                    onPress={() => setPref('plexRoom', tv.key)}
+                    key={choice.id}
+                    label={choice.name}
+                    state={picked !== choice.id
+                      ? 'Off'
+                      : choice.open
+                        ? 'This room'
+                        : prefs.value.plexOtherPlayers ? 'Not open' : 'Other players off'}
+                    active={picked === choice.id}
+                    onPress={() => setPref('plexRoom', choice.id)}
                   />
                 ))}
               </div>
               <p class="settings-note">
-                <strong>This panel's room.</strong> Play on the Plex page starts things on this Apple TV
-                without asking where, and its controls come first; the panel's other players stay one
-                tap away. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches
+                <strong>This panel's room.</strong> Play on the Plex page starts things here without
+                asking where, its controls come first, and what plays here is what the idle screen
+                shows. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches
                 this panel's{panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
-                and otherwise the one last opened.
+                and otherwise the one last opened. Plex HTPC on a computer, and any other Plex
+                player, is on the list while its app is open with Advertise as player on; chosen
+                and then closed, the room is worked out as Automatic would
+                {standIn ? <> — {homeName ?? 'nowhere'}, at the moment</> : null}.
               </p>
             </>
-          ) : devices.length === 1 ? (
-            <p class="settings-note">
-              <strong>This panel's room</strong> is {homeName ?? 'its one device'}: it is the only
-              device this panel has (Playback devices, above), so Play on the Plex page starts
-              things there without asking where.
-            </p>
           ) : (
             <p class="settings-note">
-              <strong>This panel's room</strong> is the Mac last opened on its device page
-              {homeName ? <> — {homeName}, at the moment</> : null}.
+              <strong>This panel's room</strong> is {only?.name ?? 'its one player'}: it is the only
+              place this panel plays (Playback devices, above), so Play on the Plex page starts
+              things there without asking where, and what plays there is what the idle screen
+              shows.
             </p>
           )}
 
@@ -128,9 +136,10 @@ export function PlexSettings() {
         </>
       ) : (
         <p class="settings-note">
-          This panel has no Apple TV or Mac to play on, so Plex plays wherever is chosen each
-          time. Add them under <code>controls.appleTvs</code> in <code>dashboard.yaml</code>, or
-          switch one on under Playback devices above.
+          This panel has no Apple TV to play on, and Plex lists no other player for it, so Plex
+          plays wherever is chosen each time. Add Apple TVs under <code>controls.appleTvs</code> in
+          {' '}<code>dashboard.yaml</code>, switch one on under Playback devices above, or open
+          Plex HTPC on a computer with Advertise as player on.
         </p>
       )}
 

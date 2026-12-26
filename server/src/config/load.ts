@@ -30,7 +30,6 @@ import type {
   DdcConfig,
   DisplayConfig,
   SshHostConfig,
-  SshScreenConfig,
   AppleTvKeyOp,
   RoomosInputRef,
   ControlPage,
@@ -909,12 +908,13 @@ function sshHostList(v: unknown): SshHostConfig[] {
         );
       }
     }
-    if (raw['infuse'] !== undefined) {
-      // Said once, at load, rather than left to be wondered about: a Mac
-      // that used to be offered under "Play on" no longer is.
+    // Said once, at load, rather than left to be wondered about: a Mac that
+    // used to be offered under "Play on" no longer is.
+    for (const gone of ['infuse', 'iina', 'screens'] as const) {
+      if (raw[gone] === undefined) continue;
       log.warn(
-        `${path}.infuse is ignored — playing Plex in Infuse was removed. ` +
-          'Plex plays on an Apple TV, another Plex player, or IINA (iina: true).',
+        `${path}.${gone} is ignored — playing Plex on a Mac in ${gone === 'infuse' ? 'Infuse' : 'IINA'} was removed. ` +
+          'Plex plays on an Apple TV or another Plex player, such as Plex HTPC on the Mac.',
       );
     }
     out.push({
@@ -922,31 +922,7 @@ function sshHostList(v: unknown): SshHostConfig[] {
       host,
       username,
       name: str(raw['name'], id, `${path}.name`),
-      iina: bool(raw['iina'], false, `${path}.iina`),
-      screens: screenList(raw['screens'], `${path}.screens`),
     });
-  });
-  return out;
-}
-
-/** `- { name: TV, x: 2560, y: 0 }` — a display's top-left corner in macOS coordinates. */
-function screenList(v: unknown, path: string): SshScreenConfig[] {
-  if (v === undefined || v === null) return [];
-  if (!Array.isArray(v)) {
-    warn(path, 'list', v);
-    return [];
-  }
-  const out: SshScreenConfig[] = [];
-  v.forEach((item, i) => {
-    const raw = obj(item);
-    const name = str(raw['name'], '', `${path}[${i}].name`);
-    const x = raw['x'];
-    const y = raw['y'];
-    if (!name || typeof x !== 'number' || typeof y !== 'number' || !Number.isInteger(x) || !Number.isInteger(y)) {
-      warn(`${path}[${i}]`, 'a name and whole-number x and y, like { name: TV, x: 2560, y: 0 }', item);
-      return;
-    }
-    out.push({ name, x, y });
   });
   return out;
 }

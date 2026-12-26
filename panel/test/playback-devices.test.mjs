@@ -22,7 +22,7 @@ const bundle = await build({
         activeDevice, devicePage, deviceShown, navHidden, panelDevices, playbackDevices, prefs, route,
         shownDevicesAfter, visibleRoutes,
       } from './state/ui.ts';
-      export { appleTvs, iinaPlayers, selectedAppleTv } from './state/controls.ts';
+      export { appleTvs, selectedAppleTv } from './state/controls.ts';
       export { startPlaceMemory, resetPlaceMemory } from './state/place.ts';
       export { ready, socketState } from './state/ui.ts';
       export { writes } from '~/net/socket.ts';`,
@@ -59,14 +59,13 @@ globalThis.window = saved;
 const TVS = [
   { id: 'living-room', name: 'Living Room', reachable: true },
   { id: 'office', name: 'Office', reachable: false },
+  { id: 'patio', name: 'Patio', reachable: true },
 ];
-const MACS = [{ id: 'studio', name: 'Mac Studio', active: true }];
-const ALL = ['living-room', 'office', 'iina:studio'];
+const ALL = ['living-room', 'office', 'patio'];
 const EVERY_PAGE = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'];
 
-function reset({ pages = EVERY_PAGE, shown = null, tvs = TVS, macs = MACS, selected = null, settings = true } = {}) {
+function reset({ pages = EVERY_PAGE, shown = null, tvs = TVS, selected = null, settings = true } = {}) {
   mod.appleTvs.value = tvs;
-  mod.iinaPlayers.value = macs;
   mod.selectedAppleTv.value = selected;
   mod.route.value = 'home';
   mod.prefs.value = { ...mod.prefs.value, visiblePages: pages, shownDevices: shown, showSettings: settings };
@@ -75,12 +74,12 @@ function reset({ pages = EVERY_PAGE, shown = null, tvs = TVS, macs = MACS, selec
 const keys = (devices) => devices.map((device) => device.key);
 const count = (list, item) => list.filter((entry) => entry === item).length;
 
-test('every Apple TV and every Mac is a playback device, in that order', () => {
+test('every Apple TV is a playback device, in config order', () => {
   reset();
   assert.deepEqual(mod.playbackDevices.value, [
-    { key: 'living-room', name: 'Living Room', kind: 'apple-tv', live: true },
-    { key: 'office', name: 'Office', kind: 'apple-tv', live: false },
-    { key: 'iina:studio', name: 'Mac Studio', kind: 'mac', live: true },
+    { key: 'living-room', name: 'Living Room', live: true },
+    { key: 'office', name: 'Office', live: false },
+    { key: 'patio', name: 'Patio', live: true },
   ]);
 });
 
@@ -89,9 +88,7 @@ test('a panel nobody set up has every device, on one page', () => {
   assert.deepEqual(keys(mod.panelDevices.value), ALL);
   // One item in the navigation however many devices there are.
   assert.equal(count(mod.visibleRoutes.value, 'apple-tv'), 1);
-  // Called what they are: players, with a Mac among them; Apple TVs without.
-  assert.deepEqual(mod.devicePage.value, { label: 'Players', icon: 'tv' });
-  reset({ macs: [] });
+  // Called what they are.
   assert.deepEqual(mod.devicePage.value, { label: 'Apple TV', icon: 'tv' });
 });
 
@@ -103,26 +100,23 @@ test('a panel given one device has that one and nothing else, and the page takes
   // It is what the page opens on, whatever was last looked at elsewhere.
   mod.selectedAppleTv.value = 'office';
   assert.equal(mod.activeDevice.value?.key, 'living-room');
-  // A Mac's panel is a Mac's.
-  reset({ shown: ['iina:studio'] });
-  assert.deepEqual(mod.devicePage.value, { label: 'Mac Studio', icon: 'desktop' });
 });
 
 test('with several devices the page shows the one last opened', () => {
   reset({ selected: 'office' });
   assert.equal(mod.activeDevice.value?.key, 'office');
-  reset({ selected: 'iina:studio' });
-  assert.equal(mod.activeDevice.value?.kind, 'mac');
+  reset({ selected: 'patio' });
+  assert.equal(mod.activeDevice.value?.key, 'patio');
   // Nothing opened yet, or something this panel does not have: the first.
   reset();
   assert.equal(mod.activeDevice.value?.key, 'living-room');
-  reset({ shown: ['office', 'iina:studio'], selected: 'living-room' });
+  reset({ shown: ['office', 'patio'], selected: 'living-room' });
   assert.equal(mod.activeDevice.value?.key, 'office');
 });
 
 test('a device that has left the config is not shown, and the order is the config\'s', () => {
-  reset({ shown: ['iina:studio', 'bedroom', 'living-room'] });
-  assert.deepEqual(keys(mod.panelDevices.value), ['living-room', 'iina:studio']);
+  reset({ shown: ['patio', 'bedroom', 'living-room'] });
+  assert.deepEqual(keys(mod.panelDevices.value), ['living-room', 'patio']);
 });
 
 test('with every device off there is no page to show', () => {
@@ -141,7 +135,7 @@ test('the page can be left out of the navigation while the panel keeps its devic
 });
 
 test('with no device in the config the page stays, to say what to add', () => {
-  reset({ tvs: [], macs: [] });
+  reset({ tvs: [] });
   assert.equal(mod.visibleRoutes.value.includes('apple-tv'), true);
   assert.deepEqual(mod.devicePage.value, { label: 'Apple TV', icon: 'tv' });
 });
@@ -155,13 +149,13 @@ test('one page is one destination, however many devices are on it', () => {
 });
 
 test('switching a device off stores the ones left', () => {
-  assert.deepEqual(mod.shownDevicesAfter(null, ALL, 'office'), ['living-room', 'iina:studio']);
+  assert.deepEqual(mod.shownDevicesAfter(null, ALL, 'office'), ['living-room', 'patio']);
   // Down to none is an empty list — not "no list", which would be all of them.
   assert.deepEqual(mod.shownDevicesAfter(['office'], ALL, 'office'), []);
 });
 
 test('switching the last one back on stores "all", so a new device arrives switched on', () => {
-  assert.equal(mod.shownDevicesAfter(['living-room', 'iina:studio'], ALL, 'office'), null);
+  assert.equal(mod.shownDevicesAfter(['living-room', 'patio'], ALL, 'office'), null);
   // From none, one on is that one.
   assert.deepEqual(mod.shownDevicesAfter([], ALL, 'office'), ['office']);
 });

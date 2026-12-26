@@ -13,7 +13,7 @@ import { fileURLToPath, URL } from 'node:url';
  * runner are stubs that record what they were asked to do.
  */
 
-const { PlexClient, MediaArt, SleepTimers, iinaCommand, parseTimelines } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
+const { PlexClient, MediaArt, SleepTimers, parseTimelines } = await import(fileURLToPath(new URL('../dist/testkit.js', import.meta.url)));
 
 const TOKEN = 'plex-secret-token';
 const MACHINE = 'server-machine-id';
@@ -321,10 +321,8 @@ after(() => {
   realPlayer.close();
 });
 
-const MAC = { id: 'mac_studio', host: '10.0.0.5', username: 'spencer', name: 'Mac Studio', iina: true };
-
 function client({
-  appleTvs = [], power = 'on', app = 'Plex', calls = [], ssh = [], sshAnswer = null, listeners = [], mpv = [], lives = [],
+  appleTvs = [], power = 'on', app = 'Plex', calls = [], lives = [],
   art = new MediaArt(),
 } = {}) {
   return new PlexClient({ url: pmsUrl, token: TOKEN, enabled: true }, {
@@ -335,10 +333,6 @@ function client({
     appleTvCommand: async (device, op) => { calls.push(['command', device, op]); return null; },
     onLive: (live) => lives.push(live),
     openApp: async (device, bundle) => { calls.push(['open', device, bundle]); return null; },
-    sshHosts: () => ssh,
-    runSsh: async (host, command) => { calls.push(['ssh', host, command]); return sshAnswer; },
-    iinaWatch: (host, listener) => listeners.push({ host, listener }),
-    iinaMpv: async (host, args) => { mpv.push({ host, args }); return null; },
     plexTv: `http://127.0.0.1:${plexTv.address().port}`,
     playerPort,
     readyMs: 3_000,
@@ -522,238 +516,6 @@ describe('playing', () => {
     );
   });
 });
-
-describe('playing on a Mac in IINA', () => {
-  test('a Mac marked iina is listed after the Apple TVs; one that is not, is not', async () => {
-    resources = [];
-    const other = { ...MAC, id: 'laptop', name: 'Laptop', iina: false };
-    const result = await client({ ssh: [MAC, other], appleTvs: [{ id: 'living', name: 'Living Room', host: '10.9.9.9', shortcuts: [] }] })
-      .handle({ kind: 'targets' });
-    assert.deepEqual(result.targets.map((t) => t.id), ['atv:living', 'mac:mac_studio', 'plex:shield-id']);
-    assert.equal(result.targets[1].product, 'IINA on Mac');
-    assert.equal(result.targets[1].name, 'Mac Studio');
-  });
-
-  test('the file is opened in IINA over SSH, resuming, with a transient token', async () => {
-    const calls = [];
-    const result = await client({ ssh: [MAC], calls }).handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true });
-    assert.deepEqual(result, { kind: 'played', target: 'mac:mac_studio' });
-    assert.equal(calls.length, 1);
-    const [, host, command] = calls[0];
-    assert.equal(host, 'mac_studio');
-    const link = command.match(/^caffeinate -u -t 1; open '(iina:\/\/open\?[^']+)'$/)?.[1];
-    assert.ok(link, command);
-    const query = new URL(link).searchParams;
-    const media = new URL(query.get('url'));
-    assert.equal(media.origin, pmsUrl);
-    assert.equal(media.pathname, '/library/parts/901/1700000000/file.mkv');
-    assert.equal(media.searchParams.get('X-Plex-Token'), 'transient-abc');
-    assert.ok(!command.includes(TOKEN), 'the long-lived token must not reach the Mac');
-    assert.equal(query.get('mpv_start'), '120');
-  });
-
-  test('start over leaves the start out', async () => {
-    const calls = [];
-    await client({ ssh: [MAC], calls }).handle({ kind: 'play', id: '50', target: 'mac:mac_studio', resume: false });
-    const query = new URL(calls[0][2].match(/open '([^']+)'/)[1]).searchParams;
-    assert.equal(query.get('mpv_start'), null);
-    assert.equal(new URL(query.get('url')).pathname, '/library/parts/902/1700000000/file.mp4');
-  });
-
-  test('a season is refused with what to pick instead', async () => {
-    await assert.rejects(
-      client({ ssh: [MAC] }).handle({ kind: 'play', id: '60', target: 'mac:mac_studio', resume: true }),
-      /one file at a time\. Choose an episode/,
-    );
-  });
-
-  test('a part key that is not one is refused before anything runs', async () => {
-    const calls = [];
-    await assert.rejects(
-      client({ ssh: [MAC], calls }).handle({ kind: 'play', id: '61', target: 'mac:mac_studio', resume: true }),
-      /no playable file/,
-    );
-    assert.deepEqual(calls, []);
-  });
-
-  test('a Mac that is not marked iina is refused', async () => {
-    const calls = [];
-    await assert.rejects(
-      client({ ssh: [{ ...MAC, iina: false }], calls }).handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true }),
-      /not set up to play Plex/,
-    );
-    assert.deepEqual(calls, []);
-  });
-
-  test('open failing says to check IINA and the login', async () => {
-    await assert.rejects(
-      client({ ssh: [MAC], sshAnswer: 'mac_studio: command exited 1' })
-        .handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true }),
-      /could not open IINA/,
-    );
-  });
-
-  test('nothing in the media link can leave the quoted argument', () => {
-    const command = iinaCommand("http://pms/library/parts/1/2/file.mkv?X-Plex-Token=it's'; rm -rf ~; echo (x)! *", 5);
-    const quoted = command.slice(command.indexOf("'"));
-    assert.match(quoted, /^'[^']*'$/);
-    assert.ok(!/[\s;$`\\]/.test(quoted), quoted);
-  });
-});
-
-describe('IINA watch state reaches Plex', () => {
-  const PATH = `${'http://127.0.0.1'}/library/parts/901/1700000000/file.mkv?X-Plex-Token=transient-abc`;
-  const status = (over = {}) => ({ position: 120, duration: 5400, paused: false, volume: 100, muted: false, path: PATH, title: 'file.mkv', ...over });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
-
-  test('the Mac is followed after playing, and its position is reported as a timeline', async () => {
-    seen.reports.length = 0;
-    const listeners = [];
-    await client({ ssh: [MAC], listeners }).handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true });
-    assert.equal(listeners.length, 1);
-    assert.equal(listeners[0].host, 'mac_studio');
-    const { listener } = listeners[0];
-    const about = listener.describe(status());
-    assert.equal(about.title, 'A Film');
-    assert.match(about.art, /^\/img\/art\?k=[0-9a-f]{16}$/, 'the poster, proxied, never the server');
-    // A film with no markers and no next episode has nothing to skip or offer.
-    assert.equal(about.skip, null);
-    assert.equal(listener.describe(status({ position: 5390 })).next, null);
-
-    listener.status(status());
-    await settle();
-    assert.equal(seen.reports.length, 1);
-    const [report] = seen.reports;
-    assert.equal(report.path, '/:/timeline');
-    assert.equal(report.query.ratingKey, '10');
-    assert.equal(report.query.key, '/library/metadata/10');
-    assert.equal(report.query.state, 'playing');
-    assert.equal(report.query.time, '120000');
-    assert.equal(report.query.duration, '5400000');
-    assert.match(report.client, /-iina-mac_studio$/);
-    assert.equal(report.device, 'Mac Studio');
-
-    // The same state again within the interval is not sent again; a pause is.
-    listener.status(status({ position: 125 }));
-    listener.status(status({ position: 126, paused: true }));
-    await settle();
-    assert.deepEqual(seen.reports.map((r) => r.query.state), ['playing', 'paused']);
-  });
-
-  test('90% watched is scrobbled once, and stopping reports where it stopped', async () => {
-    seen.reports.length = 0;
-    const listeners = [];
-    await client({ ssh: [MAC], listeners }).handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true });
-    const { listener } = listeners[0];
-    listener.status(status({ position: 4900 }));
-    listener.status(status({ position: 4905 }));
-    listener.end();
-    listener.end();
-    await settle();
-    const scrobbles = seen.reports.filter((r) => r.path === '/:/scrobble');
-    assert.equal(scrobbles.length, 1);
-    assert.equal(scrobbles[0].query.key, '10');
-    const timelines = seen.reports.filter((r) => r.path === '/:/timeline');
-    assert.deepEqual(timelines.map((r) => r.query.state), ['playing', 'stopped']);
-    assert.equal(timelines.at(-1).query.time, '4905000');
-  });
-
-  test('something else opened in IINA ends the report rather than being reported', async () => {
-    seen.reports.length = 0;
-    const listeners = [];
-    await client({ ssh: [MAC], listeners }).handle({ kind: 'play', id: '10', target: 'mac:mac_studio', resume: true });
-    const { listener } = listeners[0];
-    // Before the file is open, IINA may still show the last one: ignored.
-    listener.status(status({ path: 'http://127.0.0.1/library/parts/5/1/file.mp4' }));
-    listener.status(status({ position: 300 }));
-    listener.status(status({ position: 9999, path: '/Users/me/holiday.mov' }));
-    listener.status(status({ position: 400 }));
-    await settle();
-    assert.deepEqual(seen.reports.map((r) => [r.query.state, r.query.time]), [['playing', '300000'], ['stopped', '300000']]);
-    assert.equal(listener.describe(status({ path: '/Users/me/holiday.mov' })), null);
-  });
-});
-
-describe('an episode in IINA', () => {
-  const EP = 'http://127.0.0.1/library/parts/902/1700000000/file.mp4?X-Plex-Token=transient-abc';
-  const status = (over = {}) => ({
-    position: 45, duration: 1800, paused: false, volume: 100, muted: false, eof: false, fullscreen: false, speed: 1,
-    path: EP, title: 'file.mp4', ...over,
-  });
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 80));
-  const MAC = { id: 'mac_studio', host: '10.0.0.5', username: 'spencer', name: 'Mac Studio', iina: true, screens: [] };
-
-  async function playPilot() {
-    const listeners = [];
-    const mpv = [];
-    const calls = [];
-    seen.metaQueries.length = 0;
-    await client({ ssh: [MAC], listeners, mpv, calls }).handle({ kind: 'play', id: '50', target: 'mac:mac_studio', resume: true });
-    await settle();
-    return { listener: listeners[0].listener, listeners, mpv, calls };
-  }
-
-  test('markers are asked for, and become Skip Intro and Skip Credits while on screen', async () => {
-    const { listener } = await playPilot();
-    assert.equal(seen.metaQueries[0].includeMarkers, '1');
-    assert.deepEqual(listener.describe(status({ position: 45 })).skip, { kind: 'intro', to: 90 });
-    assert.equal(listener.describe(status({ position: 89.5 })).skip, null, 'nothing left to skip in the last second');
-    assert.equal(listener.describe(status({ position: 550 })).skip, null, 'a commercial marker is not offered');
-    assert.deepEqual(listener.describe(status({ position: 1750 })).skip, { kind: 'credits', to: 1790 });
-  });
-
-  test('the next episode comes from a continuous queue and is offered from the credits', async () => {
-    const { listener } = await playPilot();
-    assert.equal(listener.describe(status({ position: 600 })).next, null);
-    const next = listener.describe(status({ position: 1750 })).next;
-    assert.equal(next.id, '51');
-    assert.equal(next.title, 'S1 E2 · Second');
-    assert.match(next.art, /^\/img\/art\?k=[0-9a-f]{16}$/);
-  });
-
-  test("Plex's subtitle files are added once the file is open, and only those", async () => {
-    const { listener, mpv } = await playPilot();
-    assert.equal(mpv.length, 0, 'not before IINA has the file');
-    listener.status(status());
-    listener.status(status({ position: 50 }));
-    assert.equal(mpv.length, 1);
-    const [cmd, url, flag, title, lang] = mpv[0].args;
-    assert.equal(cmd, 'sub-add');
-    assert.equal(new URL(url).pathname, '/library/streams/77');
-    assert.equal(new URL(url).searchParams.get('X-Plex-Token'), 'transient-abc');
-    assert.deepEqual([flag, title, lang], ['auto', "Bob's English (SRT)", 'eng']);
-  });
-
-  test('IINA closing the file at its end plays the next episode', async () => {
-    const { listener, listeners, calls } = await playPilot();
-    listener.status(status({ position: 1795 }));
-    listener.status(status({ path: '', position: null, duration: null }));
-    await settle();
-    const opened = calls.filter(([what]) => what === 'ssh').map(([, , command]) => command);
-    assert.equal(opened.length, 2);
-    assert.match(decodeURIComponent(opened[1]), /\/library\/parts\/903\//);
-    assert.equal(listeners.length, 2, 'the next episode is followed in turn');
-  });
-
-  test('a file replaced mid-episode does not jump to the next one', async () => {
-    const { listener, calls } = await playPilot();
-    listener.status(status({ position: 700 }));
-    listener.status(status({ path: '/Users/me/holiday.mov', position: 3 }));
-    await settle();
-    assert.equal(calls.filter(([what]) => what === 'ssh').length, 1);
-  });
-
-  test('Play next from the panel goes straight there', async () => {
-    const { listener, calls } = await playPilot();
-    listener.status(status({ position: 300 }));
-    assert.equal(await listener.playNext(), null);
-    const opened = calls.filter(([what]) => what === 'ssh').map(([, , command]) => command);
-    assert.match(decodeURIComponent(opened.at(-1)), /\/library\/parts\/903\//);
-  });
-});
-
-
-/* ── Finding things ───────────────────────────────────────────────────────── */
 
 describe('search, filters and the things a library is grouped into', () => {
   test('search answers in shelves of what can be watched, in a fixed order', async () => {

@@ -1079,11 +1079,11 @@ function PlayTargets({
       ) : null}
 
       {choices.length ? (
-        <div class="iina-pickers plex-choices">
+        <div class="remote-pickers plex-choices">
           {choices.map((choice) => (
             <Pressable
               key={choice.key}
-              class={open === choice.key ? 'iina-pick is-open' : 'iina-pick'}
+              class={open === choice.key ? 'remote-pick is-open' : 'remote-pick'}
               onPress={() => {
                 markActivity();
                 setOpen(open === choice.key ? null : choice.key);
@@ -1091,7 +1091,7 @@ function PlayTargets({
               ariaLabel={CHOICE_LABEL[choice.key]}
               ariaPressed={open === choice.key}
             >
-              <span class="iina-pick-label">{CHOICE_LABEL[choice.key]}</span>
+              <span class="remote-pick-label">{CHOICE_LABEL[choice.key]}</span>
               <span class="truncate">{choice.value}</span>
             </Pressable>
           ))}
@@ -1143,9 +1143,8 @@ function PlayTargets({
       ) : null}
       {!home && others?.length === 0 ? (
         <p class="browse-note">
-          Nothing to play on. Add an Apple TV under <code>controls.appleTvs</code>, mark a Mac
-          under <code>controls.ssh</code> with <code>iina: true</code>, or open Plex on a player on
-          this network.
+          Nothing to play on. Add an Apple TV under <code>controls.appleTvs</code>, or open Plex
+          on a player on this network — Plex HTPC on a computer, with Advertise as player on.
         </p>
       ) : null}
       {others?.map((target) => (
