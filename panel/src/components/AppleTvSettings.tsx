@@ -51,7 +51,7 @@ export function AppleTvSettings() {
           ))}
         </div>
       ) : (
-        <p class="settings-note is-first">No Apple TV yet.</p>
+        <p class="settings-note">No Apple TV yet.</p>
       )}
       <Finder />
     </Section>
@@ -83,7 +83,7 @@ function AppleTvRow({ tv, state }: { tv: AppleTvConfig; state: AppleTvState | un
     (!state.paired || state.pairing === 'pin' || state.pairing === 'starting' || state.pairing === 'error');
 
   return (
-    <div class="atv-setting" role="listitem">
+    <div class="atv-setting panel-list" role="listitem">
       <div class="panel-row">
         <span class="panel-row-dot" data-on={state?.reachable ? '' : undefined} />
         <span class="panel-row-text">
@@ -126,7 +126,7 @@ function AppleTvRow({ tv, state }: { tv: AppleTvConfig; state: AppleTvState | un
 
       {added && mode === 'rename' ? (
         <form
-          class="panel-new atv-setting-form"
+          class="panel-new"
           onSubmit={(event) => {
             event.preventDefault();
             if (trimmed && !busy) run({ op: 'rename', device: tv.id, name: trimmed }, `Renamed ${trimmed}`);
@@ -209,7 +209,7 @@ function Finder() {
   const address = host.trim();
 
   return (
-    <div class="atv-find">
+    <div class="atv-find panel-list">
       <div class="settings-actions">
         <Pressable
           class="settings-action is-urgent"
@@ -221,7 +221,7 @@ function Finder() {
         </Pressable>
       </div>
 
-      {error?.at === 'network' ? <p class="settings-note is-problem">{error.text}</p> : null}
+      {error?.at === 'network' ? <p class="apple-tv-error">{error.text}</p> : null}
 
       {found !== null && searching !== 'network' ? (
         <>
@@ -285,7 +285,7 @@ function Finder() {
           {searching === 'address' ? 'Looking…' : 'Look at this address'}
         </Pressable>
       </form>
-      {error?.at === 'address' ? <p class="settings-note is-problem">{error.text}</p> : null}
+      {error?.at === 'address' ? <p class="apple-tv-error">{error.text}</p> : null}
     </div>
   );
 }
@@ -316,8 +316,8 @@ function FoundRow({ tv }: { tv: AppleTvFound }) {
   };
 
   return (
-    <div class="atv-setting" role="listitem">
-      <div class="panel-row atv-found">
+    <div class="atv-setting panel-list" role="listitem">
+      <div class="panel-row">
         <span class="panel-row-text">
           <span class="panel-row-name truncate">{tv.name}</span>
           <span class="panel-row-sub truncate">{[tv.model, tv.address].filter(Boolean).join(' · ')}</span>

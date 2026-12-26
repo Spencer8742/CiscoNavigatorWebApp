@@ -383,13 +383,8 @@
 
 /* Settings › Devices: the Apple TVs. A row as a panel has, with whatever
    belongs to it — the box to rename it in, its PIN box — directly under. */
-.atv-setting {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-2);
-}
-
-.atv-setting .apple-tv-pair {
+.atv-setting .apple-tv-pair,
+.atv-find .settings-note {
   margin: 0;
 }
 
@@ -404,14 +399,9 @@
 }
 
 .atv-setting-keys {
-  flex: 0 0 auto;
   display: flex;
   gap: var(--s-2);
   margin-left: auto;
-}
-
-.atv-setting-form {
-  margin-top: var(--s-1);
 }
 
 /* Removing is the one key here that cannot be taken back with another tap. */
@@ -421,39 +411,15 @@
   color: var(--danger);
 }
 
-.atv-find {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s-3);
-}
-
-.atv-find .settings-note {
-  margin: 0;
-}
-
 .atv-find .settings-action {
   flex: 0 1 20rem;
 }
 
 /* A found Apple TV: what it calls itself on the left, the name to give it
    and the key that adds it on the right. They stack when there is no room. */
-.atv-found {
-  flex-wrap: wrap;
-  padding-top: var(--s-3);
-  padding-bottom: var(--s-3);
-}
-
 .atv-found-form {
   flex: 1 1 18rem;
   max-width: none;
-}
-
-.settings-note.is-first {
-  margin-top: 0;
-}
-
-.settings-note.is-problem {
-  color: var(--danger);
 }
 
 .settings-page {
@@ -955,45 +921,6 @@
    No media query: auto-fit does the work, so it adapts to whatever viewport
    RoomOS gives us. */
 
-.player-switcher {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s-2);
-  padding: var(--s-5) var(--s-6) var(--s-3);
-}
-
-.player-chip {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  min-height: var(--touch-min);
-  padding: 0 var(--s-4);
-  border-radius: var(--r-full);
-  background: var(--surface-2);
-  border: 1px solid transparent;
-  color: var(--text-dim);
-  font-size: 0.9375rem;
-  font-weight: 540;
-  max-width: 14rem;
-}
-
-.player-chip.is-active {
-  background: var(--surface-4);
-  border-color: var(--border);
-  color: var(--text);
-}
-
-/* Marks a player that is making noise somewhere else in the house. */
-.player-dot {
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: var(--r-full);
-  background: var(--ok);
-  flex: 0 0 auto;
-}
-
 .now-playing {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
@@ -1137,8 +1064,6 @@
   background: rgba(248, 113, 113, 0.14);
   color: var(--danger);
 }
-
-.np-sources { margin-top: var(--s-5); }
 
 /* ═══════════════════════════════════════════════════════════════════════════
    Photos and screensaver

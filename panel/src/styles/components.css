@@ -311,11 +311,6 @@
   margin: 0;
 }
 
-.card-hint {
-  font-size: 0.8125rem;
-  color: var(--text-faint);
-}
-
 /* ── Section heading ──────────────────────────────────────────────────────*/
 
 .section-head {
@@ -1639,16 +1634,6 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
   font-weight: 620;
 }
 
-/* A chip for a service nobody has connected yet: offered, not selected, and
-   carrying a + so the tap reads as "add this" rather than "search this". */
-.browse-source.is-offer {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-2);
-  border-style: dashed;
-  color: var(--text-dim);
-}
-
 /* ── Speaker settings ─────────────────────────────────────────────────── */
 
 .tone-row {
@@ -1729,42 +1714,6 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
   margin: 0 0 var(--s-3);
   color: var(--text-faint);
   font-size: 0.9375rem;
-}
-
-/* ── Up next ──────────────────────────────────────────────────────────── */
-
-.up-next {
-  margin-top: var(--s-4);
-  padding: var(--s-4);
-  border-radius: var(--r-lg);
-  background: var(--surface-1);
-  border: 1px solid var(--border-subtle);
-}
-
-.up-next-head {
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-  font-size: 0.75rem;
-  font-weight: 560;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-faint);
-}
-
-.up-next-count { margin-left: auto; text-transform: none; letter-spacing: 0; }
-
-.up-next-title {
-  margin-top: var(--s-2);
-  font-size: 1.0625rem;
-  font-weight: 580;
-  color: var(--text);
-}
-
-.up-next-sub {
-  margin-top: 0.1rem;
-  font-size: 0.875rem;
-  color: var(--text-faint);
 }
 
 /* ── Browse rows, split ───────────────────────────────────────────────────
