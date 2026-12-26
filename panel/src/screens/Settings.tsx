@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'preact/hooks';
+import { signal } from '@preact/signals';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { config, ui } from '~/config/index.ts';
 import {
   devicePage,
@@ -11,12 +12,16 @@ import {
   socketState,
   type PlaybackDevice,
 } from '~/state/ui.ts';
+import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, reloadPanel } from '~/net/auth.ts';
+import { pushStatus } from '~/net/push.ts';
+import { readWakeSensitivity } from '~/assist/native.ts';
 import {
   BACKDROP_SCENES,
   BOOLEAN_PREFS,
@@ -45,47 +50,37 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * in front of the panel. The viewport readout in particular is the fastest
  * way to confirm the CSS dimensions RoomOS actually hands us — a figure Cisco
  * does not publish for the Navigator, which is why the whole layout is fluid.
+ *
+ * One part at a time. This was a single list of everything, twenty headings
+ * and a paragraph under each: ten screens of it on a Navigator, and the one
+ * switch somebody came for somewhere in the middle. The parts are now named
+ * down the side (across the top on a phone) and only the chosen one is drawn
+ * beside them, each about a screen long; what a group of switches means is
+ * behind the key at the end of its heading (`SettingsSection`).
  */
+
+type SettingsTab = 'look' | 'idle' | 'pages' | 'devices' | 'plex' | 'voice' | 'status';
+
+interface TabSpec {
+  id: SettingsTab;
+  label: string;
+  icon: string;
+  /** Something in this part wants looking at: said aloud, and drawn as a dot. */
+  flag?: { says: string; tone: 'warn' | 'danger' };
+}
+
+/**
+ * Which part is open. Kept while the panel runs rather than reset each time
+ * the screen is opened: setting up an idle screen is a walk to Home and back
+ * a few times over, and each return should be to the switches, not to the
+ * first part of the list.
+ */
+const settingsTab = signal<SettingsTab>('look');
+
 export function Settings() {
-  const [viewport, setViewport] = useState(() => ({
-    w: window.innerWidth,
-    h: window.innerHeight,
-    dpr: window.devicePixelRatio,
-  }));
-
-  useEffect(() => {
-    const onResize = () =>
-      setViewport({
-        w: window.innerWidth,
-        h: window.innerHeight,
-        dpr: window.devicePixelRatio,
-      });
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
-
-  const ambient = prefs.value.look === 'ambient';
-  /* The landscape is the Ambient backdrop and it is the `landscape`
-     screensaver, which either look can have. Which scene, and which part of
-     it, are asked wherever one of the two will draw it. */
-  const landscape = ambient || prefs.value.screensaverMode === 'landscape';
-
-  /*
-   * Re-read rather than sampled once. A panel runs for weeks and the failure
-   * this guards against is a slow climb, which a single reading on mount
-   * cannot show -- standing in front of the panel watching the number hold
-   * steady is the actual test.
-   */
-  const [heap, setHeap] = useState(() => heapInfo());
-  useEffect(() => {
-    const id = setInterval(() => setHeap(heapInfo()), 2000);
-    return () => clearInterval(id);
-  }, []);
-
-  const cfg = config.value;
   const h = health.value;
-  const devices = playbackDevices.value;
   const dev = deviceInfo();
+  const plex = h?.plex === true;
 
   /*
    * The panel and the backend are built from one APP_VERSION and shipped in
@@ -98,6 +93,47 @@ export function Settings() {
    */
   const backendVersion = h?.version;
   const stale = backendVersion !== undefined && backendVersion !== __APP_VERSION__;
+  const link = linkStatus.value;
+
+  // A part with nothing in it is not listed. A Room Navigator has no
+  // microphone switch, no wake word and nothing to notify, so it has no
+  // Voice part at all rather than an empty one.
+  const microphone = !dev.isRoomNavigator;
+  const voice =
+    microphone ||
+    pushStatus.value !== 'unsupported' ||
+    (prefs.value.alwaysListening && readWakeSensitivity() !== null);
+
+  const tabs: TabSpec[] = [
+    { id: 'look', label: 'Appearance', icon: 'sun' },
+    { id: 'idle', label: 'Home & idle', icon: 'clock' },
+    { id: 'pages', label: 'Pages', icon: 'grid' },
+    { id: 'devices', label: 'Devices', icon: 'tv' },
+    ...(plex ? [{ id: 'plex' as const, label: 'Plex', icon: 'plex' }] : []),
+    ...(voice ? [{ id: 'voice' as const, label: 'Voice & alerts', icon: 'mic' }] : []),
+    {
+      id: 'status',
+      label: 'Status',
+      icon: 'link',
+      // The reload key and the connection rows are no longer on the way past,
+      // so the part that holds them says when it has something to show.
+      ...(stale
+        ? { flag: { says: 'update available', tone: 'warn' as const } }
+        : link !== 'connected'
+          ? { flag: { says: link, tone: link === 'disconnected' ? ('danger' as const) : ('warn' as const) } }
+          : {}),
+    },
+  ];
+  // A part that has gone — Plex taken out of the config — is the first one.
+  const tab = tabs.find((entry) => entry.id === settingsTab.value)?.id ?? 'look';
+
+  // On a phone the parts are a strip that scrolls sideways, and the one that
+  // is open may be the one off its end: coming back to Settings on Status
+  // would otherwise show a strip with nothing lit.
+  const strip = useRef<HTMLElement>(null);
+  useEffect(() => {
+    strip.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [tab]);
 
   return (
     <div class="screen screen-enter">
@@ -106,10 +142,71 @@ export function Settings() {
         <span class="screen-sub">{__APP_VERSION__}</span>
       </div>
 
-      <div class="screen-body scroll">
-        <div class="section-head">
-          <h2 class="section-title">Appearance</h2>
+      <div class="settings-split">
+        <nav ref={strip} class="settings-tabs" aria-label="Settings">
+          {tabs.map((entry) => (
+            <Pressable
+              key={entry.id}
+              class={entry.id === tab ? 'settings-tab is-active' : 'settings-tab'}
+              onPress={() => {
+                settingsTab.value = entry.id;
+              }}
+              ariaPressed={entry.id === tab}
+              ariaLabel={`${entry.label} settings${entry.flag ? `, ${entry.flag.says}` : ''}`}
+            >
+              <Icon name={entry.icon} size="1.3rem" weight={1.8} />
+              <span class="truncate">{entry.label}</span>
+              {entry.flag ? <span class="settings-tab-flag" data-tone={entry.flag.tone} /> : null}
+            </Pressable>
+          ))}
+        </nav>
+
+        {/* Keyed, so each part is its own list and opens at its top. */}
+        <div key={tab} class="screen-body settings-pane scroll">
+          {tab === 'look' ? (
+            <LookPane />
+          ) : tab === 'idle' ? (
+            <IdlePane plex={plex} />
+          ) : tab === 'pages' ? (
+            <PagesPane plex={plex} />
+          ) : tab === 'devices' ? (
+            <DevicesPane plex={plex} />
+          ) : tab === 'plex' ? (
+            <PlexSettings />
+          ) : tab === 'voice' ? (
+            <VoicePane microphone={microphone} />
+          ) : (
+            <StatusPane stale={stale} />
+          )}
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** The look, the theme, and the landscape behind them. */
+function LookPane() {
+  const ambient = prefs.value.look === 'ambient';
+  /* The landscape is the Ambient backdrop and it is the `landscape`
+     screensaver, which either look can have. Which scene, and which part of
+     it, are asked wherever one of the two will draw it. */
+  const landscape = ambient || prefs.value.screensaverMode === 'landscape';
+
+  return (
+    <>
+      <Section
+        title="Look and theme"
+        help={
+          <p>
+            <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
+            {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock — it is
+            showing <strong>{theme.value}</strong> now.
+            {ambient
+              ? ' In Ambient the theme is also the time of day in the picture: light is the scene by day, dark the same scene at dusk.'
+              : ' The photo and Now Playing screensavers stay dark either way.'}
+          </p>
+        }
+      >
         <div class="rows">
           <div class="rows-row">
             <span class="rows-key">Look</span>
@@ -139,58 +236,51 @@ export function Settings() {
             </div>
           ) : null}
         </div>
-        <p class="settings-note">
-          <strong>Auto</strong> is light from {hourLabel(THEME_DAY_HOURS.from)} to{' '}
-          {hourLabel(THEME_DAY_HOURS.until)} and dark overnight, on this panel's clock
-          — it is showing <strong>{theme.value}</strong> now.
-          {ambient
-            ? ' In Ambient the theme is also the time of day in the picture: light is the scene by day, dark the same scene at dusk.'
-            : ' The photo and Now Playing screensavers stay dark either way.'}
-        </p>
+      </Section>
 
-        {landscape ? (
-          <>
-            <div class="scene-picker" role="group" aria-label="Scene">
-              {BACKDROP_SCENES.map((scene) => (
-                <SceneItem key={scene} scene={scene} />
-              ))}
-            </div>
-            <p class="settings-note">
+      {landscape ? (
+        <Section
+          title="Scene"
+          help={
+            <p>
               {ambient ? (
                 <>
                   <strong>Ambient</strong> puts one landscape behind every screen.{' '}
                 </>
               ) : null}
-              Each scene is four panels wide. Panels standing in a row each show their own
-              part of it: set <strong>Position</strong> to where this panel stands, counting
-              from the left, and give every panel in the row the same scene, and the view
-              runs on from one to the next whatever each is showing. A panel{' '}
-              <strong>on its own</strong> gets the third part, where the sun is. The pictures
-              above are this panel's part.
+              Each scene is four panels wide. Panels standing in a row each show their own part of
+              it: set <strong>Position</strong> to where this panel stands, counting from the left,
+              and give every panel in the row the same scene, and the view runs on from one to the
+              next whatever each is showing. A panel <strong>on its own</strong> gets the third
+              part, where the sun is. The pictures are this panel's part.
             </p>
-          </>
-        ) : null}
+          }
+        >
+          <div class="scene-picker" role="group" aria-label="Scene">
+            {BACKDROP_SCENES.map((scene) => (
+              <SceneItem key={scene} scene={scene} />
+            ))}
+          </div>
+        </Section>
+      ) : null}
+    </>
+  );
+}
 
-        {!dev.isRoomNavigator ? (
-          <>
-            <div class="section-head">
-              <h2 class="section-title">Microphone</h2>
-            </div>
-            <div class="settings-page-grid" role="group" aria-label="Microphone">
-              <OverlayToggle pref="alwaysListening" what="microphone" label="Always listening" />
-            </div>
-            <p class="settings-note">
-              Listens for the wake word so you can talk to Assist hands-free. Turn it
-              off and this panel stops using the microphone altogether — the Assist
-              button in the navigation is disabled until it is turned back on.
-            </p>
-          </>
-        ) : null}
-        {prefs.value.alwaysListening ? <WakeSettings /> : null}
-        <NotificationSettings />
-        <div class="section-head">
-          <h2 class="section-title">Home screen</h2>
-        </div>
+/** What Home has beside Favorites, what the panel idles on, and what is written over both. */
+function IdlePane({ plex }: { plex: boolean }) {
+  return (
+    <>
+      <Section
+        title="Home screen"
+        help={
+          <p>
+            What fills the space beside Favorites. <strong>Now Playing</strong> shows the photo
+            instead whenever nothing is playing, so the panel never has a hole in it. Stored on the
+            server, because RoomOS clears the browser's storage nightly.
+          </p>
+        }
+      >
         <div class="rows">
           <div class="rows-row">
             <span class="rows-key">Side card</span>
@@ -200,16 +290,29 @@ export function Settings() {
             </div>
           </div>
         </div>
-        <p class="settings-note">
-          What fills the space beside Favorites. <strong>Now Playing</strong> shows
-          the photo instead whenever nothing is playing, so the panel never has a
-          hole in it. Stored on the server, because RoomOS clears the browser's
-          storage nightly.
-        </p>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Screensaver</h2>
-        </div>
+      <Section
+        title="Screensaver"
+        help={
+          <p>
+            What the panel shows once it goes idle. <strong>Photos</strong> is the slideshow and
+            nothing else — the current track never appears. <strong>Music</strong> gives the whole
+            screen to the album art while something is playing, and falls back to the slideshow
+            when nothing is. <strong>Both</strong> keeps the slideshow up and puts the track in a
+            corner while it plays. <strong>Landscape</strong> is the drawn scene chosen under
+            Appearance and nothing else: no photos and no track, and a row of panels idles as one
+            view.
+            {plex ? (
+              <>
+                {' '}A film or a show playing in this panel's room counts as something playing, and
+                comes before music: its poster in <strong>Music</strong>, its title in the corner in{' '}
+                <strong>Both</strong>. The switch for that is under Plex.
+              </>
+            ) : null}
+          </p>
+        }
+      >
         <div class="rows">
           <div class="rows-row">
             <span class="rows-key">Show</span>
@@ -221,219 +324,295 @@ export function Settings() {
             </div>
           </div>
         </div>
-        <p class="settings-note">
-          What the panel shows once it goes idle. <strong>Photos</strong> is the
-          slideshow and nothing else — the current track never appears.{' '}
-          <strong>Music</strong> gives the whole screen to the album art while
-          something is playing, and falls back to the slideshow when nothing is.{' '}
-          <strong>Both</strong> keeps the slideshow up and puts the track in a
-          corner while it plays. <strong>Landscape</strong> is the drawn scene
-          chosen under Appearance and nothing else: no photos and no track, and
-          a row of panels idles as one view.{' '}
-          {h?.plex === true ? (
-            <>
-              A film or a show playing in this panel's room counts as something playing, and
-              comes before music: its poster in <strong>Music</strong>, its title in the corner
-              in <strong>Both</strong>. The switch for that is under Plex below.
-            </>
-          ) : null}
-        </p>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Clock visibility</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Clock visibility">
-          <OverlayToggle pref="homeTime" what="time" label="Home" />
-          <OverlayToggle pref="nowPlayingScreensaverTime" what="time" label="Now Playing" />
-          <OverlayToggle pref="photoScreensaverTime" what="time" label="Photo screensaver" />
-        </div>
-        <p class="settings-note">
-          Hide the time independently on each full-screen view. The landscape
-          screensaver follows the photo screensaver's switches, here and below.
-        </p>
-
-        <div class="section-head">
-          <h2 class="section-title">Date visibility</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Date visibility">
-          <OverlayToggle pref="homeDate" what="date" label="Home" />
-          <OverlayToggle pref="nowPlayingScreensaverDate" what="date" label="Now Playing" />
-          <OverlayToggle pref="photoScreensaverDate" what="date" label="Photo screensaver" />
-        </div>
-        <p class="settings-note">
-          The same, for the date under the clock.
-        </p>
-
-        <div class="section-head">
-          <h2 class="section-title">Weather visibility</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Weather visibility">
-          <OverlayToggle pref="homeWeather" what="weather" label="Home" />
-          <OverlayToggle pref="photoScreensaverWeather" what="weather" label="Photo screensaver" />
-        </div>
-        {/* No Now Playing entry: that view has never drawn weather, and a
-            switch for something nothing renders is worse than a missing one
-            because it looks like it works. */}
-        <p class="settings-note">
-          Needs a <code>weather:</code> entity in dashboard.yaml to show anything
-          in the first place. The photo screensaver also honours its own{' '}
-          <code>overlays:</code> settings, so a line turned off there stays off
-          whatever is chosen here.
-        </p>
-
-        {cfg.controls.roomos.length + cfg.controls.displays.length > 0 ? (
+      {/* Three groups of switches that were the same switch three times: one
+          line of a full-screen view, on or off. As a grid they are one group
+          the size of a single one, and a column reads down as one view. */}
+      <Section
+        title="Clock, date and weather"
+        help={
           <>
-            <div class="section-head">
-              <h2 class="section-title">Devices</h2>
-            </div>
-            <div class="settings-page-grid" role="group" aria-label="Devices">
-              {cfg.controls.roomos.map((dev) => (
-                <DeviceToggle key={`roomos:${dev.id}`} id={dev.id} name={dev.name} enabled={dev.enabled} kind="roomos" />
-              ))}
-              {cfg.controls.displays.map((dev) => (
-                <DeviceToggle key={`display:${dev.id}`} id={dev.id} name={dev.name} enabled={dev.enabled} kind="display" />
-              ))}
-            </div>
-            <p class="settings-note">
-              Turn a device <strong>Off</strong> while it is out of use — a Desk Pro
-              swapped out for another screen, or a monitor that is away. The panel
-              stops connecting to it, and its tile, card and key steps leave every
-              page; a page with nothing else on it is hidden, and a key that also
-              drives other things keeps doing those. Applies to every panel, and
-              turning it back on puts everything back.
+            <p>
+              Hide the time, the date under it and the weather independently on each full-screen
+              view. The landscape screensaver follows the photo screensaver's switches. Now Playing
+              has never drawn the weather, so it has no switch for it.
+            </p>
+            <p>
+              The weather needs a <code>weather:</code> entity in dashboard.yaml to show anything
+              in the first place. The photo screensaver also honours its own{' '}
+              <code>overlays:</code> settings, so a line turned off there stays off whatever is
+              chosen here.
             </p>
           </>
-        ) : null}
+        }
+      >
+        <div class="settings-matrix" role="group" aria-label="Clock, date and weather visibility">
+          <span />
+          <span class="settings-matrix-col">Home</span>
+          <span class="settings-matrix-col">Now Playing</span>
+          <span class="settings-matrix-col">Photo screensaver</span>
 
-        <div class="section-head">
-          <h2 class="section-title">Meetings</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Meeting prompt">
-          <OverlayToggle
-            pref="meetingPromptEverywhere"
-            what="meeting prompt"
-            label="Show over every screen"
-          />
-        </div>
-        <p class="settings-note">
-          The <strong>meeting about to start</strong> prompt for a Desk Pro or
-          other RoomOS device normally appears only on that device's Controls
-          page. Turn this on and it breaks through whatever is showing — any
-          page, and the screensaver — from five minutes before the meeting until
-          it is joined, dismissed or over.
-        </p>
+          <span class="settings-matrix-row">Time</span>
+          <OverlayToggle pref="homeTime" what="time" label="Home" bare />
+          <OverlayToggle pref="nowPlayingScreensaverTime" what="time" label="Now Playing" bare />
+          <OverlayToggle pref="photoScreensaverTime" what="time" label="Photo screensaver" bare />
 
-        <div class="section-head">
-          <h2 class="section-title">Visible pages</h2>
+          <span class="settings-matrix-row">Date</span>
+          <OverlayToggle pref="homeDate" what="date" label="Home" bare />
+          <OverlayToggle pref="nowPlayingScreensaverDate" what="date" label="Now Playing" bare />
+          <OverlayToggle pref="photoScreensaverDate" what="date" label="Photo screensaver" bare />
+
+          <span class="settings-matrix-row">Weather</span>
+          <OverlayToggle pref="homeWeather" what="weather" label="Home" bare />
+          {/* No Now Playing entry: that view has never drawn weather, and a
+              switch for something nothing renders is worse than a missing one
+              because it looks like it works. */}
+          <span />
+          <OverlayToggle pref="photoScreensaverWeather" what="weather" label="Photo screensaver" bare />
         </div>
+      </Section>
+    </>
+  );
+}
+
+/** Which pages the panel has, and how it behaves as a panel. */
+function PagesPane({ plex }: { plex: boolean }) {
+  const arranged = Object.keys(prefs.value.pageLayouts).length;
+  const panel = getPanelId();
+
+  return (
+    <>
+      <Section
+        title="Visible pages"
+        help={
+          <p>
+            Choose which pages appear in the navigation bar. Leaving one page visible hides the bar
+            entirely and gives its space back to the screen.
+          </p>
+        }
+      >
         <div class="settings-page-grid" role="group" aria-label="Visible pages">
-          {PANEL_PAGES.filter((page) => page !== 'plex' || h?.plex === true).map((page) => (
+          {PANEL_PAGES.filter((page) => page !== 'plex' || plex).map((page) => (
             <PageToggle key={page} page={page} />
           ))}
         </div>
-        <p class="settings-note">
-          Choose which pages appear in the navigation bar. Leaving one page visible
-          hides the bar entirely and gives its space back to the screen.
-        </p>
+      </Section>
 
-        {devices.length > 0 ? (
+      <Section
+        title="This panel"
+        help={
           <>
-            <div class="section-head">
-              <h2 class="section-title">Playback devices</h2>
-            </div>
-            <div class="settings-page-grid" role="group" aria-label="Playback devices">
-              {devices.map((device) => (
-                <DeviceShownToggle key={device.key} device={device} all={devices.map((d) => d.key)} />
-              ))}
-              {h?.plex === true ? (
-                <Pressable
-                  class={prefs.value.plexOtherPlayers ? 'settings-page is-active' : 'settings-page'}
-                  onPress={() => setPref('plexOtherPlayers', !prefs.value.plexOtherPlayers)}
-                  ariaPressed={prefs.value.plexOtherPlayers}
-                  ariaLabel={`Other Plex players ${prefs.value.plexOtherPlayers ? 'shown' : 'hidden'}`}
-                >
-                  <span class="truncate">Other Plex players</span>
-                  <span class="settings-page-state">{prefs.value.plexOtherPlayers ? 'On' : 'Off'}</span>
-                </Pressable>
-              ) : null}
-            </div>
-            <p class="settings-note">
-              Which Apple TVs this panel has. They share one page in the navigation
-              {' '}— named after the device when there is only one — and a device switched off
-              here is gone from this panel altogether: off that page, and not somewhere Plex
-              offers to play, move things to, or show as a room. So a panel in the living room
-              can be given the Living Room and nothing else, and one in the office all of them.
-              Each panel keeps its own choice.
-              {h?.plex === true ? (
+            <p>
+              <strong>Remember page.</strong> Come back to where this panel was last left after a
+              restart, instead of starting on Home — including which room was open and which page
+              of Controls. Each panel remembers its own. Settings and any open panel are never
+              remembered.
+            </p>
+            <p>
+              <strong>Layout editing.</strong> Rearrange any page by hand. With this on, open this
+              panel's own address{panel ? <> (the one ending <code>?panel={panel}</code>)</> : null}{' '}
+              in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag an
+              element to move it, drag a corner or a side to change its shape — text stays the same
+              size (hold Shift to scale the whole thing, text included) — and Save. Elements pull
+              onto nearby grid lines and each other's edges; hold Alt, or turn Snap off, to place
+              them freely. On a Controls page, <strong>Add key</strong> puts a new key on it — any
+              input or power setting of a television, display or Cisco device, a key light, an
+              Apple TV key, a scene or light on the dashboard, or a key from another page — and the
+              ✕ on an added key takes it off again. This panel picks the new layout up straight
+              away. The button never appears on the Navigator itself.
+              {arranged > 0 ? (
                 <>
-                  {' '}<strong>Other Plex players</strong> is everything not listed here — Plex
-                  HTPC on a computer, a phone, a tablet, a television's own Plex app; switch it off
-                  as well to keep a room's panel to that room.
+                  {' '}
+                  {arranged === 1 ? '1 page is arranged' : `${arranged} pages are arranged`} on this
+                  panel; <strong>Reset page</strong> in the editor puts one back.
                 </>
               ) : null}
             </p>
+            <p>
+              <strong>Show Settings.</strong> Turn this off once the panel is set up the way you
+              want it, and Settings leaves the navigation — so nobody walking past can change it.
+              The way back in cannot be turned off, and it is the only one, so it is worth trying
+              once before you rely on it.
+            </p>
           </>
-        ) : null}
-
-        <div class="settings-page-grid" role="group" aria-label="Page memory">
+        }
+      >
+        <div class="settings-page-grid" role="group" aria-label="This panel">
           <OverlayToggle pref="rememberPage" what="last place" label="Remember page" />
-        </div>
-        <p class="settings-note">
-          Come back to where this panel was last left after a restart, instead of
-          starting on Home — including which room was open and which page of
-          Controls. Each panel remembers its own. Settings and any open panel are
-          never remembered.
-        </p>
-
-        {h?.plex === true ? <PlexSettings /> : null}
-
-        <div class="section-head">
-          <h2 class="section-title">Page layout</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Page layout">
           <OverlayToggle pref="layoutEditing" what="layout editor" label="Layout editing" />
-        </div>
-        <p class="settings-note">
-          Rearrange any page by hand. With this on, open this panel's own
-          address{getPanelId() ? <> (the one ending <code>?panel={getPanelId()}</code>)</> : null}{' '}
-          in Chrome on a computer and press <strong>Edit layout</strong> on a page: drag
-          an element to move it, drag a corner or a side to change its shape — text stays the same size (hold
-          Shift to scale the whole thing, text included) — and Save. Elements pull onto nearby grid lines and
-          each other's edges; hold Alt, or turn Snap off, to place them freely. On a
-          Controls page, <strong>Add key</strong> puts a new key on it — any input or power
-          setting of a television, display or Cisco device, a key light, an Apple TV key, a
-          scene or light on the dashboard, or a key from another page — and the ✕ on an
-          added key takes it off again. This panel picks the new layout up straight
-          away. The button never appears on the Navigator itself.
-          {Object.keys(prefs.value.pageLayouts).length > 0 ? (
-            <>
-              {' '}
-              {Object.keys(prefs.value.pageLayouts).length === 1
-                ? '1 page is arranged'
-                : `${Object.keys(prefs.value.pageLayouts).length} pages are arranged`}{' '}
-              on this panel; <strong>Reset page</strong> in the editor puts one back.
-            </>
-          ) : null}
-        </p>
-
-        <div class="section-head">
-          <h2 class="section-title">Finish this panel</h2>
-        </div>
-        <div class="settings-page-grid" role="group" aria-label="Settings visibility">
           <OverlayToggle pref="showSettings" what="settings menu" label="Show Settings" />
         </div>
+        {/* Not behind the key: it is the only way back, and it has to have
+            been read before the switch above it is turned off. */}
         <p class="settings-note">
-          Turn this off once the panel is set up the way you want it, and Settings
-          leaves the navigation — so nobody walking past can change it.{' '}
-          <strong>To get back in, press and hold the top-right corner of the screen
-          for two seconds.</strong> That gesture cannot be turned off, and it is the
-          only way back, so it is worth trying once before you rely on it.
+          With <strong>Show Settings</strong> off, press and hold the top-right corner of the screen
+          for two seconds to get back in.
         </p>
+      </Section>
+    </>
+  );
+}
 
+/** What this panel plays to, what the house has switched on, and the meeting prompt. */
+function DevicesPane({ plex }: { plex: boolean }) {
+  const cfg = config.value;
+  const devices = playbackDevices.value;
 
-        <div class="section-head">
-          <h2 class="section-title">Connection</h2>
+  return (
+    <>
+      {devices.length > 0 ? (
+        <Section
+          title="Playback devices on this panel"
+          help={
+            <p>
+              Which Apple TVs this panel has. They share one page in the navigation — named after
+              the device when there is only one — and a device switched off here is gone from this
+              panel altogether: off that page, and not somewhere Plex offers to play, move things
+              to, or show as a room. So a panel in the living room can be given the Living Room and
+              nothing else, and one in the office all of them. Each panel keeps its own choice.
+              {plex ? (
+                <>
+                  {' '}<strong>Other Plex players</strong> is everything not listed here — Plex HTPC
+                  on a computer, a phone, a tablet, a television's own Plex app; switch it off as
+                  well to keep a room's panel to that room.
+                </>
+              ) : null}
+            </p>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="Playback devices">
+            {devices.map((device) => (
+              <DeviceShownToggle key={device.key} device={device} all={devices.map((d) => d.key)} />
+            ))}
+            {plex ? (
+              <Pressable
+                class={prefs.value.plexOtherPlayers ? 'settings-page is-active' : 'settings-page'}
+                onPress={() => setPref('plexOtherPlayers', !prefs.value.plexOtherPlayers)}
+                ariaPressed={prefs.value.plexOtherPlayers}
+                ariaLabel={`Other Plex players ${prefs.value.plexOtherPlayers ? 'shown' : 'hidden'}`}
+              >
+                <span class="truncate">Other Plex players</span>
+                <span class="settings-page-state">{prefs.value.plexOtherPlayers ? 'On' : 'Off'}</span>
+              </Pressable>
+            ) : null}
+          </div>
+        </Section>
+      ) : null}
+
+      {cfg.controls.roomos.length + cfg.controls.displays.length > 0 ? (
+        <Section
+          title="Devices in use, on every panel"
+          help={
+            <p>
+              Turn a device <strong>Off</strong> while it is out of use — a Desk Pro swapped out for
+              another screen, or a monitor that is away. The panel stops connecting to it, and its
+              tile, card and key steps leave every page; a page with nothing else on it is hidden,
+              and a key that also drives other things keeps doing those. Applies to every panel,
+              and turning it back on puts everything back.
+            </p>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="Devices">
+            {cfg.controls.roomos.map((dev) => (
+              <DeviceToggle key={`roomos:${dev.id}`} id={dev.id} name={dev.name} enabled={dev.enabled} kind="roomos" />
+            ))}
+            {cfg.controls.displays.map((dev) => (
+              <DeviceToggle key={`display:${dev.id}`} id={dev.id} name={dev.name} enabled={dev.enabled} kind="display" />
+            ))}
+          </div>
+        </Section>
+      ) : null}
+
+      <Section
+        title="Meetings"
+        help={
+          <p>
+            The <strong>meeting about to start</strong> prompt for a Desk Pro or other RoomOS device
+            normally appears only on that device's Controls page. Turn this on and it breaks
+            through whatever is showing — any page, and the screensaver — from five minutes before
+            the meeting until it is joined, dismissed or over.
+          </p>
+        }
+      >
+        <div class="settings-page-grid" role="group" aria-label="Meeting prompt">
+          <OverlayToggle pref="meetingPromptEverywhere" what="meeting prompt" label="Show over every screen" />
         </div>
+      </Section>
+    </>
+  );
+}
+
+/** The microphone, the wake word and notifications: none of them on a Room Navigator. */
+function VoicePane({ microphone }: { microphone: boolean }) {
+  return (
+    <>
+      {microphone ? (
+        <Section
+          title="Microphone"
+          help={
+            <p>
+              Listens for the wake word so you can talk to Assist hands-free. Turn it off and this
+              panel stops using the microphone altogether — the Assist button in the navigation is
+              disabled until it is turned back on.
+            </p>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="Microphone">
+            <OverlayToggle pref="alwaysListening" what="microphone" label="Always listening" />
+          </div>
+        </Section>
+      ) : null}
+      {prefs.value.alwaysListening ? <WakeSettings /> : null}
+      <NotificationSettings />
+    </>
+  );
+}
+
+/**
+ * What is connected, what is running, and what the device says about itself.
+ *
+ * Nothing here is pressed but the two reload keys, so the rows are as tight
+ * as text allows and stand in two columns where there is the width.
+ */
+function StatusPane({ stale }: { stale: boolean }) {
+  const [viewport, setViewport] = useState(() => ({
+    w: window.innerWidth,
+    h: window.innerHeight,
+    dpr: window.devicePixelRatio,
+  }));
+
+  useEffect(() => {
+    const onResize = () =>
+      setViewport({
+        w: window.innerWidth,
+        h: window.innerHeight,
+        dpr: window.devicePixelRatio,
+      });
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  /*
+   * Re-read rather than sampled once. A panel runs for weeks and the failure
+   * this guards against is a slow climb, which a single reading on mount
+   * cannot show -- standing in front of the panel watching the number hold
+   * steady is the actual test.
+   */
+  const [heap, setHeap] = useState(() => heapInfo());
+  useEffect(() => {
+    const id = setInterval(() => setHeap(heapInfo()), 2000);
+    return () => clearInterval(id);
+  }, []);
+
+  const cfg = config.value;
+  const h = health.value;
+  const dev = deviceInfo();
+  const backendVersion = h?.version;
+
+  return (
+    <div class="settings-cols">
+      <Section title="Connection">
         <div class="rows">
           <Row k="Panel → backend" v={socketState.value} tone={tone(socketState.value)} />
           <Row k="Backend → Home Assistant" v={h?.ha ?? '—'} tone={tone(h?.ha)} />
@@ -466,15 +645,15 @@ export function Settings() {
           <Row k="Backend uptime" v={h ? formatUptime(h.uptime) : '—'} />
           <Row k="Backend version" v={h?.version ?? '—'} />
           {/* Which panel this is, and therefore whose settings the choices
-              below are changing. Worth stating: the panels are identical to
-              look at, and "Shared" versus a name is the difference between a
-              tap that changes one wall and one that changes all of them. */}
+              on this screen are changing. Worth stating: the panels are
+              identical to look at, and "Shared" versus a name is the
+              difference between a tap that changes one wall and one that
+              changes all of them. */}
           <Row k="This panel" v={getPanelId() ?? 'Shared (no id)'} />
         </div>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Version</h2>
-        </div>
+      <Section title="Version">
         <div class="rows">
           <Row k="This panel is running" v={__APP_VERSION__} />
           <Row k="The backend is running" v={backendVersion ?? '—'} />
@@ -500,10 +679,18 @@ export function Settings() {
             Reload this one
           </Pressable>
         </div>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Dashboard</h2>
-        </div>
+      <Section
+        title="Dashboard"
+        help={
+          <p>
+            Configuration is edited in <code>config/dashboard.yaml</code> on the server and
+            hot-reloads here. See <code>docs/DEPLOYMENT.md</code> for on-device debugging with
+            remote Chrome DevTools.
+          </p>
+        }
+      >
         <div class="rows">
           <Row k="Title" v={cfg.ui.title} />
           <Row k="Rooms" v={String(cfg.rooms.length)} />
@@ -514,10 +701,9 @@ export function Settings() {
           <Row k="Immich" v={cfg.immich.enabled ? 'enabled' : 'disabled'} />
           <Row k="Idle timeout" v={secs(cfg.idle.timeoutSeconds)} />
         </div>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Display</h2>
-        </div>
+      <Section title="Display">
         <div class="rows">
           {/*
             The important one. docs/ROOMOS.md §7: Cisco publishes 1920x1080 for
@@ -531,10 +717,9 @@ export function Settings() {
           <Row k="Blur effects" v={ui.value.blur ? 'on' : 'off'} />
           <Row k="Motion scale" v={String(ui.value.motion)} />
         </div>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">Device</h2>
-        </div>
+      <Section title="Device">
         <div class="rows">
           <Row k="RoomOS" v={dev.isRoomOS ? 'yes' : 'no'} tone={dev.isRoomOS ? 'ok' : undefined} />
           <Row k="Model" v={dev.model ?? '—'} />
@@ -551,20 +736,13 @@ export function Settings() {
           <Row k="Touch points" v={String(navigator.maxTouchPoints || 0)} />
           <Row k="Language" v={navigator.language} />
         </div>
+      </Section>
 
-        <div class="section-head">
-          <h2 class="section-title">User agent</h2>
-        </div>
+      <Section title="User agent">
         <div class="rows">
           <div class="rows-row settings-ua">{navigator.userAgent}</div>
         </div>
-
-        <p class="settings-note">
-          Configuration is edited in <code>config/dashboard.yaml</code> on the
-          server and hot-reloads here. See <code>docs/DEPLOYMENT.md</code> for
-          on-device debugging with remote Chrome DevTools.
-        </p>
-      </div>
+      </Section>
     </div>
   );
 }
@@ -658,11 +836,14 @@ function OverlayToggle({
   pref,
   what,
   label,
+  bare = false,
 }: {
   pref: OverlayPref;
   /** Named for the screen reader: "Home time hidden" says more than "Home". */
   what: string;
   label: string;
+  /** In the grid, where the column and the row are the label: only On or Off is drawn. */
+  bare?: boolean;
 }) {
   const active = prefs.value[pref];
   return (
@@ -672,7 +853,7 @@ function OverlayToggle({
       ariaPressed={active}
       ariaLabel={`${label} ${what} ${active ? 'visible' : 'hidden'}`}
     >
-      <span>{label}</span>
+      {bare ? null : <span>{label}</span>}
       <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
     </Pressable>
   );

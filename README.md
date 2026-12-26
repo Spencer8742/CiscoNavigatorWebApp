@@ -156,6 +156,18 @@ The same file holds the **Controls** pages — see below — under `controls:`.
 See [`config/dashboard.example.yaml`](config/dashboard.example.yaml) for the
 fully documented reference.
 
+## Settings
+
+Everything a panel can be told by tapping is under **Settings**, one part at a
+time: *Appearance*, *Home & idle*, *Pages*, *Devices*, *Plex*, *Voice &
+alerts* and *Status* are named down the side (across the top on a phone), and
+only the chosen part is shown, each about a screen long. A group of switches
+says what it is; what it means is behind the **ⓘ** key at the end of its
+heading. *Status* is the diagnostics — what is connected, which build is
+running, what the device reports — and carries a dot when an update is
+waiting or a link is down. A part with nothing in it is not listed: a Room
+Navigator has no *Voice & alerts*, a house without Plex no *Plex*.
+
 ## The look
 
 Two looks, chosen per panel in **Settings → Appearance** and stored on the
@@ -199,7 +211,7 @@ anywhere. Ambient brings its own warm accent; set `ui.accent` in
 
 ### The landscape as the screensaver
 
-**Settings → Screensaver → Landscape** makes the idle screen the scene and
+**Settings → Home & idle → Screensaver → Landscape** makes the idle screen the scene and
 nothing else: no slideshow, no track, only the clock if it is switched on (it
 keeps to the sky, and changes sides every ten minutes). A row of panels idles
 as one view. It needs no photo library and works in either look; in Classic,
@@ -212,7 +224,7 @@ idle screen is set to.
 ### Playback devices, and what plays on the idle screen
 
 The Apple TVs share one page in the navigation — a tab each, with its
-remote, and Plex's controls while Plex is playing there. **Settings → Playback devices** chooses which of them a panel
+remote, and Plex's controls while Plex is playing there. **Settings → Devices** chooses which of them a panel
 has, per panel, and a device switched off is gone from that panel altogether:
 no tab, and nowhere Plex there offers to play, move things to, or show as a
 room. So the panel in the living room can be given the Living Room and nothing

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
 import { plexHome, plexRoomChoices, plexTargetName } from '~/state/plex.ts';
@@ -45,172 +46,181 @@ export function PlexSettings() {
   // whatever Automatic would have been.
   const standIn = picked?.startsWith('plex:') === true && home !== picked;
 
+  // One switch, drawn the same way four times.
+  const toggle = (
+    label: string,
+    spoken: string,
+    on: boolean,
+    key: 'plexShowOnTv' | 'plexAutoSkip' | 'plexScreensaver' | 'plexServerDetails',
+  ) => (
+    <Pressable
+      class={on ? 'settings-page is-active' : 'settings-page'}
+      onPress={() => setPref(key, !on)}
+      ariaPressed={on}
+      ariaLabel={`${spoken} ${on ? 'on' : 'off'}`}
+    >
+      <span>{label}</span>
+      <span class="settings-page-state">{on ? 'On' : 'Off'}</span>
+    </Pressable>
+  );
+
   return (
     <>
-      <div class="section-head">
-        <h2 class="section-title">Plex</h2>
-      </div>
-      {choices.length > 0 ? (
-        <>
-          {choices.length > 1 ? (
-            <>
-              <div class="settings-page-grid" role="group" aria-label="This panel's room for Plex">
-                <RoomChoice
-                  label="Automatic"
-                  state={picked === null ? (homeName ?? 'On') : 'Off'}
-                  active={picked === null}
-                  onPress={() => setPref('plexRoom', null)}
-                />
-                {choices.map((choice) => (
-                  <RoomChoice
-                    key={choice.id}
-                    label={choice.name}
-                    state={picked !== choice.id
-                      ? 'Off'
-                      : choice.open
-                        ? 'This room'
-                        : prefs.value.plexOtherPlayers ? 'Not open' : 'Other players off'}
-                    active={picked === choice.id}
-                    onPress={() => setPref('plexRoom', choice.id)}
-                  />
-                ))}
-              </div>
-              <p class="settings-note">
-                <strong>This panel's room.</strong> Play on the Plex page starts things here without
-                asking where, its controls come first, and what plays here is what the idle screen
-                shows. Automatic picks the Apple TV whose id in <code>dashboard.yaml</code> matches
-                this panel's{panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
-                and otherwise the one last opened. Plex HTPC on a computer, and any other Plex
-                player, is on the list while its app is open with Advertise as player on; chosen
-                and then closed, the room is worked out as Automatic would
-                {standIn ? <> — {homeName ?? 'nowhere'}, at the moment</> : null}.
-              </p>
-            </>
-          ) : (
-            <p class="settings-note">
-              <strong>This panel's room</strong> is {only?.name ?? 'its one player'}: it is the only
-              place this panel plays (Playback devices, above), so Play on the Plex page starts
-              things there without asking where, and what plays there is what the idle screen
-              shows.
+      {choices.length > 1 ? (
+        <Section
+          title="This panel's room"
+          help={
+            <p>
+              Play on the Plex page starts things here without asking where, its controls come
+              first, and what plays here is what the idle screen shows. Automatic picks the Apple
+              TV whose id in <code>dashboard.yaml</code> matches this panel's
+              {panel ? <> (<code>{panel}</code>)</> : <> — this panel has none, so there is nothing to match</>},
+              and otherwise the one last opened. Plex HTPC on a computer, and any other Plex
+              player, is on the list while its app is open with Advertise as player on; chosen and
+              then closed, the room is worked out as Automatic would
+              {standIn ? <> — {homeName ?? 'nowhere'}, at the moment</> : null}.
             </p>
-          )}
-
-          <div class="settings-page-grid" role="group" aria-label="Plex on the television">
-            <Pressable
-              class={showOnTv ? 'settings-page is-active' : 'settings-page'}
-              onPress={() => setPref('plexShowOnTv', !showOnTv)}
-              ariaPressed={showOnTv}
-              ariaLabel={`Show on TV while browsing ${showOnTv ? 'on' : 'off'}`}
-            >
-              <span>Show on TV while browsing</span>
-              <span class="settings-page-state">{showOnTv ? 'On' : 'Off'}</span>
-            </Pressable>
-            <Pressable
-              class={autoSkip ? 'settings-page is-active' : 'settings-page'}
-              onPress={() => setPref('plexAutoSkip', !autoSkip)}
-              ariaPressed={autoSkip}
-              ariaLabel={`Skip intros automatically ${autoSkip ? 'on' : 'off'}`}
-            >
-              <span>Skip intros automatically</span>
-              <span class="settings-page-state">{autoSkip ? 'On' : 'Off'}</span>
-            </Pressable>
-            <Pressable
-              class={idle ? 'settings-page is-active' : 'settings-page'}
-              onPress={() => setPref('plexScreensaver', !idle)}
-              ariaPressed={idle}
-              ariaLabel={`Show Plex on the idle screen ${idle ? 'on' : 'off'}`}
-            >
-              <span>Show on the idle screen</span>
-              <span class="settings-page-state">{idle ? 'On' : 'Off'}</span>
-            </Pressable>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="This panel's room for Plex">
+            <RoomChoice
+              label="Automatic"
+              state={picked === null ? (homeName ?? 'On') : 'Off'}
+              active={picked === null}
+              onPress={() => setPref('plexRoom', null)}
+            />
+            {choices.map((choice) => (
+              <RoomChoice
+                key={choice.id}
+                label={choice.name}
+                state={picked !== choice.id
+                  ? 'Off'
+                  : choice.open
+                    ? 'This room'
+                    : prefs.value.plexOtherPlayers ? 'Not open' : 'Other players off'}
+                active={picked === choice.id}
+                onPress={() => setPref('plexRoom', choice.id)}
+              />
+            ))}
           </div>
-          <p class="settings-note">
-            <strong>Show on TV.</strong> Opening a film or a show on this panel brings its page up on
-            the room's Apple TV too — only while Plex is already open there with nothing playing. It
-            never wakes a television or interrupts one.
-          </p>
-          <p class="settings-note">
-            <strong>Skip intros.</strong> This panel presses Skip Intro for its room as soon as an
-            intro starts, once per episode — wind back and it plays. It needs Plex to have found the
-            intro, and this panel to be on.
-          </p>
-          <p class="settings-note">
-            <strong>Idle screen.</strong> While something plays in this panel's room, the idle
-            screen is its poster, its title and how far in it is — in place of the album art when
-            the screensaver is set to <strong>Music</strong>, and as the line in the corner when
-            it is set to <strong>Both</strong>. Photos and Landscape never show it. Under it are a
-            Pause key and, as an episode ends, the next one: both are pressed without waking the
-            panel, and a touch anywhere else wakes it. A film paused here keeps the idle screen
-            for five minutes, with Play where Pause was; after that the panel goes back to what
-            it idles on otherwise.
-          </p>
-
-          {sounds.length > 0 ? (
-            <>
-              <div class="settings-page-grid" role="group" aria-label="Sound in this panel's room">
-                <RoomChoice
-                  label="The player's own"
-                  state={sound === null ? 'On' : 'Off'}
-                  active={sound === null}
-                  onPress={() => setPref('plexSound', null)}
-                  what="Plex sound"
-                />
-                {sounds.map((speaker) => (
-                  <RoomChoice
-                    key={speaker.id}
-                    label={speaker.name}
-                    state={sound === speaker.id ? 'This room' : 'Off'}
-                    active={sound === speaker.id}
-                    onPress={() => setPref('plexSound', speaker.id)}
-                    what="Plex sound"
-                  />
-                ))}
+        </Section>
+      ) : (
+        // Nothing to choose: one player, which is said, or none, which is
+        // said with what to do about it.
+        <Section
+          title="This panel's room"
+          help={only ? (
+            <p>
+              {only.name} is the only place this panel plays (Devices → Playback devices), so Play
+              on the Plex page starts things there without asking where, and what plays there is
+              what the idle screen shows.
+            </p>
+          ) : undefined}
+        >
+          {only ? (
+            <div class="rows">
+              <div class="rows-row">
+                <span class="rows-key">Plays on</span>
+                <span class="rows-val">{only.name}</span>
               </div>
-              <p class="settings-note">
-                <strong>Sound in this room.</strong> If this room's television plays through one of
-                these speakers — a soundbar — choose it, and the Plex remote gets its volume and a
-                mute key. With none chosen the remote has the player's own: an Apple TV's volume up
-                and down keys (an Apple TV has no mute and does not say how loud it is), or the
-                volume of Plex HTPC.
-              </p>
-            </>
+            </div>
           ) : (
             <p class="settings-note">
-              <strong>Volume.</strong> The Plex remote has the player's own: an Apple TV's volume up
-              and down keys (an Apple TV has no mute and does not say how loud it is), or the
-              volume of Plex HTPC. With Sonos set up, a speaker can be chosen here as this room's
-              sound, which adds a volume bar and a mute key.
+              This panel has no Apple TV to play on, and Plex lists no other player for it, so Plex
+              plays wherever is chosen each time. Add Apple TVs under{' '}
+              <code>controls.appleTvs</code> in <code>dashboard.yaml</code>, switch one on under
+              Devices → Playback devices, or open Plex HTPC on a computer with Advertise as player
+              on.
             </p>
           )}
-        </>
-      ) : (
-        <p class="settings-note">
-          This panel has no Apple TV to play on, and Plex lists no other player for it, so Plex
-          plays wherever is chosen each time. Add Apple TVs under <code>controls.appleTvs</code> in
-          {' '}<code>dashboard.yaml</code>, switch one on under Playback devices above, or open
-          Plex HTPC on a computer with Advertise as player on.
-        </p>
+        </Section>
       )}
 
-      <LibraryChoices />
+      <Section
+        title="On this panel"
+        help={
+          <>
+            {choices.length > 0 ? (
+              <>
+                <p>
+                  <strong>Show on TV.</strong> Opening a film or a show on this panel brings its
+                  page up on the room's Apple TV too — only while Plex is already open there with
+                  nothing playing. It never wakes a television or interrupts one.
+                </p>
+                <p>
+                  <strong>Skip intros.</strong> This panel presses Skip Intro for its room as soon
+                  as an intro starts, once per episode — wind back and it plays. It needs Plex to
+                  have found the intro, and this panel to be on.
+                </p>
+                <p>
+                  <strong>Idle screen.</strong> While something plays in this panel's room, the
+                  idle screen is its poster, its title and how far in it is — in place of the album
+                  art when the screensaver is set to <strong>Music</strong>, and as the line in the
+                  corner when it is set to <strong>Both</strong>. Photos and Landscape never show
+                  it. Under it are a Pause key and, as an episode ends, the next one: both are
+                  pressed without waking the panel, and a touch anywhere else wakes it. A film
+                  paused here keeps the idle screen for five minutes, with Play where Pause was;
+                  after that the panel goes back to what it idles on otherwise.
+                </p>
+              </>
+            ) : null}
+            <p>
+              <strong>Server details.</strong> The server's name over the Plex page, the Server
+              activity list under it — who is watching what, and whether it is being converted —
+              and "Direct play" or "Transcoding" on the remote. Off, this panel is only for
+              choosing something and watching it. Nothing else changes: the same libraries, the
+              same players.
+            </p>
+          </>
+        }
+      >
+        <div class="settings-page-grid" role="group" aria-label="Plex on this panel">
+          {choices.length > 0 ? (
+            <>
+              {toggle('Show on TV while browsing', 'Show on TV while browsing', showOnTv, 'plexShowOnTv')}
+              {toggle('Skip intros automatically', 'Skip intros automatically', autoSkip, 'plexAutoSkip')}
+              {toggle('Show on the idle screen', 'Show Plex on the idle screen', idle, 'plexScreensaver')}
+            </>
+          ) : null}
+          {toggle('Show server details', 'Show server details', details, 'plexServerDetails')}
+        </div>
+      </Section>
 
-      <div class="settings-page-grid" role="group" aria-label="What this panel shows of the server">
-        <Pressable
-          class={details ? 'settings-page is-active' : 'settings-page'}
-          onPress={() => setPref('plexServerDetails', !details)}
-          ariaPressed={details}
-          ariaLabel={`Show server details ${details ? 'on' : 'off'}`}
+      {choices.length > 0 && sounds.length > 0 ? (
+        <Section
+          title="Sound in this room"
+          help={
+            <p>
+              If this room's television plays through one of these speakers — a soundbar — choose
+              it, and the Plex remote gets its volume and a mute key. With none chosen the remote
+              has the player's own: an Apple TV's volume up and down keys (an Apple TV has no mute
+              and does not say how loud it is), or the volume of Plex HTPC.
+            </p>
+          }
         >
-          <span>Show server details</span>
-          <span class="settings-page-state">{details ? 'On' : 'Off'}</span>
-        </Pressable>
-      </div>
-      <p class="settings-note">
-        <strong>Server details.</strong> The server's name over the Plex page, the Server activity
-        list under it — who is watching what, and whether it is being converted — and "Direct
-        play" or "Transcoding" on the remote. Off, this panel is only for choosing something and
-        watching it. Nothing else changes: the same libraries, the same players.
-      </p>
+          <div class="settings-page-grid" role="group" aria-label="Sound in this panel's room">
+            <RoomChoice
+              label="The player's own"
+              state={sound === null ? 'On' : 'Off'}
+              active={sound === null}
+              onPress={() => setPref('plexSound', null)}
+              what="Plex sound"
+            />
+            {sounds.map((speaker) => (
+              <RoomChoice
+                key={speaker.id}
+                label={speaker.name}
+                state={sound === speaker.id ? 'This room' : 'Off'}
+                active={sound === speaker.id}
+                onPress={() => setPref('plexSound', speaker.id)}
+                what="Plex sound"
+              />
+            ))}
+          </div>
+        </Section>
+      ) : null}
+
+      <LibraryChoices />
 
       <PlayersCheck />
     </>
@@ -249,7 +259,17 @@ function LibraryChoices() {
   const ids = all.map((library) => library.id);
 
   return (
-    <>
+    <Section
+      title="Libraries"
+      help={
+        <p>
+          The ones switched on are the links across the top of this panel's Plex page. One switched
+          off is off this panel altogether: no link, and none of its titles in Continue Watching,
+          Recently Added or search. With all of them on, a library added to the server later is on
+          too.
+        </p>
+      }
+    >
       <div class="settings-page-grid" role="group" aria-label="Plex libraries on this panel">
         {all.map((library) => {
           const active = chosen === null || chosen.includes(library.id);
@@ -269,13 +289,7 @@ function LibraryChoices() {
           );
         })}
       </div>
-      <p class="settings-note">
-        <strong>Libraries.</strong> The ones switched on are the links across the top of this
-        panel's Plex page. One switched off is off this panel altogether: no link, and none of its
-        titles in Continue Watching, Recently Added or search. With all of them on, a library added
-        to the server later is on too.
-      </p>
-    </>
+    </Section>
   );
 }
 
@@ -326,7 +340,16 @@ function PlayersCheck() {
   };
 
   return (
-    <>
+    <Section
+      title="Players"
+      help={
+        <p>
+          For remote control, the Plex app on each Apple TV needs <strong>Advertise as player</strong>{' '}
+          turned on in its settings, and has to be open: an Apple TV only answers while Plex is the
+          app in front. The check says, for each one, whether it answered and what it said it can do.
+        </p>
+      }
+    >
       <div class="settings-actions">
         <Pressable class="settings-action" onPress={run} disabled={busy} ariaLabel="Check Plex players">
           {busy ? 'Asking every player…' : result ? 'Check again' : 'Check Plex players'}
@@ -342,12 +365,7 @@ function PlayersCheck() {
           ) : null}
         </div>
       ) : null}
-      <p class="settings-note">
-        For remote control, the Plex app on each Apple TV needs <strong>Advertise as player</strong>{' '}
-        turned on in its settings, and has to be open: an Apple TV only answers while Plex is the
-        app in front. The check says, for each one, whether it answered and what it said it can do.
-      </p>
-    </>
+    </Section>
   );
 }
 

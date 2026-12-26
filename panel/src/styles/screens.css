@@ -105,7 +105,130 @@
   color: var(--text-faint);
 }
 
-/* ── Settings ─────────────────────────────────────────────────────────────*/
+/* ── Settings ─────────────────────────────────────────────────────────────
+   One part at a time: the parts named down the side, the chosen one beside
+   them. The list is the narrow column and never scrolls on a Navigator —
+   seven keys fit — so a drag anywhere to its right moves the part. */
+
+.settings-split {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+}
+
+.settings-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  width: 14.5rem;
+  padding: 0 0 var(--s-6) var(--s-6);
+  overflow-x: hidden;
+  overflow-y: auto;
+  touch-action: none; /* scrolled by lib/kinetic.ts */
+  scrollbar-width: none;
+}
+.settings-tabs::-webkit-scrollbar { display: none; }
+
+.settings-tab {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--touch);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-lg);
+  color: var(--text-dim);
+  font-size: 1rem;
+  font-weight: 550;
+  text-align: left;
+}
+.settings-tab svg { flex: 0 0 auto; color: var(--text-faint); }
+.settings-tab .truncate { flex: 1 1 auto; min-width: 0; }
+
+.settings-tab.is-active {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.settings-tab.is-active svg { color: var(--accent); }
+
+/* Something in that part wants looking at: an update to load, a link down. */
+.settings-tab-flag {
+  flex: 0 0 auto;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-full);
+  background: var(--warn);
+}
+.settings-tab-flag[data-tone='danger'] { background: var(--danger); }
+
+.screen-body.settings-pane {
+  min-width: 0;
+  padding-left: var(--s-5);
+}
+
+/* A group: its heading, with the key to what it means, then its controls. */
+.settings-section { padding-bottom: var(--s-3); }
+
+.settings-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3);
+  min-height: var(--touch-min);
+}
+
+.settings-help {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-full);
+  color: var(--text-faint);
+}
+.settings-help.is-open {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* One line of a full-screen view, on each view: rows of what, columns of
+   where. The row names take what they need and the three views share the
+   rest, so a column is one view read downwards. */
+.settings-matrix {
+  display: grid;
+  grid-template-columns: minmax(4.5rem, max-content) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--s-2) var(--s-3);
+}
+.settings-matrix-col {
+  padding-bottom: var(--s-1);
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  text-align: center;
+}
+.settings-matrix-row {
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+}
+.settings-matrix .settings-page {
+  justify-content: center;
+  min-height: var(--touch-min);
+  padding: 0 var(--s-2);
+}
+
+/* Status is read, not pressed: rows as tight as the text, in two columns. */
+.settings-cols {
+  column-count: 2;
+  column-gap: var(--s-5);
+}
+.settings-cols .settings-section { break-inside: avoid; }
+.settings-cols .rows-row {
+  min-height: 0;
+  padding: var(--s-2) var(--s-4);
+}
+.settings-cols .settings-ua { padding: var(--s-3) var(--s-4); }
 
 .settings-page-grid {
   display: grid;
@@ -255,11 +378,23 @@
 }
 
 .settings-note {
-  margin: var(--s-5) 0 var(--s-6);
+  margin: var(--s-3) 0 0;
   font-size: 0.8125rem;
   line-height: 1.6;
   color: var(--text-faint);
 }
+
+/* What a group means, opened from the key in its heading: set apart from
+   the controls it is about, as the answer to a question. */
+.settings-note.is-help {
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+.settings-note.is-help p { margin: 0; }
+.settings-note.is-help p + p { margin-top: var(--s-2); }
 
 .settings-note code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -4897,3 +5032,25 @@ html[data-theme='light'] .joinprompt {
 /* A long track name ends in an ellipsis inside its key, not across the next one. */
 .remote-pick > .truncate,
 .remote-pick > .plex-move-name { max-width: 100%; }
+
+/* Settings on a phone: the parts are a strip across the top, scrolled
+   sideways, and the chosen part takes the width. */
+@media (max-width: 700px) {
+  .settings-split { flex-direction: column; }
+  .settings-tabs {
+    flex-direction: row;
+    gap: var(--s-2);
+    width: auto;
+    padding: 0 var(--s-6) var(--s-3);
+    overflow-x: auto;
+    overflow-y: hidden;
+  }
+  .settings-tab {
+    min-height: var(--touch-min);
+    border-radius: var(--r-full);
+    background: var(--surface-1);
+    white-space: nowrap;
+  }
+  .screen-body.settings-pane { padding-left: var(--s-6); }
+  .settings-cols { column-count: 1; }
+}

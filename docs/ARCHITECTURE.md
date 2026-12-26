@@ -701,7 +701,7 @@ exceeding its allowance is *terminated*, not slowed -- but publishes no
 figure, and says it varies by device and with current load
 (`docs/ROOMOS.md` §2). It is about RUNTIME MEMORY. Nothing Cisco publishes
 constrains bundle size. The panel reports the engine's own
-`jsHeapSizeLimit` in Settings -> Device, which is the only honest way to
+`jsHeapSizeLimit` in Settings -> Status -> Device, which is the only honest way to
 learn the number for a given device.
 
 **The bundle budget** is ours, not Cisco's. On a 4 GB Navigator a ~90 KB

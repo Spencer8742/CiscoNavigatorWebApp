@@ -12,7 +12,7 @@ import { Arrange, tagFlow } from '~/layout/Arrange.tsx';
  * The playback devices: each Apple TV in `controls.appleTvs`.
  *
  * One page, one item in the navigation, showing one device at a time. Which
- * devices are on it is the panel's own list (Settings › Playback devices),
+ * devices are on it is the panel's own list (Settings › Devices),
  * so a panel given one room has that room's remote and nothing to choose,
  * and a panel given several has a row of tabs across the top.
  *
@@ -57,7 +57,7 @@ export function AppleTv() {
     <div class="screen-body device-body scroll">
       {tv ? <AppleTvRemote tv={tv} /> : playbackDevices.value.length ? (
         <Empty icon="tv" title="No device on this panel">
-          Turn one on under <strong>Settings › Playback devices</strong>.
+          Turn one on under <strong>Settings › Devices</strong>.
         </Empty>
       ) : (
         <Empty icon="tv" title="No Apple TVs configured">

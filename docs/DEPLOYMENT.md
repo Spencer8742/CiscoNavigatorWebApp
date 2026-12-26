@@ -322,7 +322,7 @@ them. It is the first thing to check if nothing appears.
 
 ### Did it work?
 
-*Settings* on the panel, under **Connection**:
+*Settings → Status* on the panel, under **Connection**:
 
 | Row says | Meaning |
 |---|---|
@@ -477,7 +477,7 @@ whatever Plex is playing in each room.
   the panel has and the other Plex players that are open, such as Plex
   HTPC.
 - **Which devices a panel has: a panel for each room.** The Apple TVs share
-  one page in the navigation, with a tab for each. Settings › Playback devices has a switch per device, kept
+  one page in the navigation, with a tab for each. Settings › Devices has a switch per device, kept
   per panel, and a device switched off there is gone from that panel
   altogether: it has no tab, Plex does not offer it under *Play on* or
   *Move to*, it is not in the row of rooms along the foot of the Plex page,
@@ -669,7 +669,7 @@ macro page Controls was showing.
 That is per panel too, which is the main reason to give each one an id: with
 no id they share the shared block, and the last panel to be touched decides
 where all of them come back to. Turn it off per panel under
-Settings → Remember page.
+Settings → Pages → Remember page.
 
 Two things are deliberately never restored. **Settings**, because a panel that
 reboots into its own configuration screen looks broken — and on a finished
@@ -983,7 +983,7 @@ so. Delete the icon and add it again from the full URL.
 
 ### Notifications
 
-In the home-screen app, open **Settings → Notifications → Turn on
+In the home-screen app, open **Settings → Voice & alerts → Turn on
 notifications** and allow the prompt. **Send a test** confirms the whole path,
 device to Apple and back. Each device chooses its own categories; a device
 provisioned with `&panel=` is remembered under that id.
@@ -1045,7 +1045,7 @@ Two kinds of notification need no Home Assistant automation: the backend
 works them out from state it already holds. Both are configured under
 `notifications:` in `dashboard.yaml` (the example file documents every key),
 and each device turns **Meetings** and **Nobody home** on or off in its own
-Settings → Notifications. A device that subscribed before these existed has
+Settings → Voice & alerts. A device that subscribed before these existed has
 them off until it turns them on.
 
 ```yaml
@@ -1177,16 +1177,16 @@ worth taking literally:
 | "This panel token is not accepted" | `PANEL_TOKEN` was changed on the server | Re-open with the current token |
 | "Live connection blocked" | HTTP works, WebSocket does not | A reverse proxy is not forwarding `Upgrade`/`Connection` — see [§2](#2-tls) |
 | Home-screen app on iPhone says "No panel token" | It was added after the token had been stripped from the URL | Delete the icon; open the full `?t=` URL in Safari and Add to Home Screen again — see [§3b](#3b-iphone-and-ipad--the-home-screen-app-and-notifications) |
-| Settings → Notifications says it needs HTTPS | Served over `http://` | Service workers need HTTPS and a trusted certificate — see [§2](#2-tls) |
+| Settings → Voice & alerts says it needs HTTPS | Served over `http://` | Service workers need HTTPS and a trusted certificate — see [§2](#2-tls) |
 | Test notification never arrives | The backend cannot reach the push service, or the key changed | The backend log names the push service's reply. Check outbound HTTPS to `web.push.apple.com` |
 | Connection dot amber, never green | Backend cannot reach Home Assistant | `docker compose logs`; check `HA_URL` and `HA_TOKEN` |
 | Dot green but no entities | Entities not in `dashboard.yaml` | Only configured entities are sent — that is the allow-list working |
 | Panel re-downloads everything daily | `RoomCleanup` still on | `xConfiguration RoomCleanup AutoRun ContentType WebData: Off` |
-| Home screen side card shows the wrong thing | It is a per-installation setting, not YAML | Settings → Home screen. Stored in `panel-prefs.json` beside `dashboard.yaml` |
+| Home screen side card shows the wrong thing | It is a per-installation setting, not YAML | Settings → Home & idle. Stored in `panel-prefs.json` beside `dashboard.yaml` |
 | A setting reverts overnight | Should not happen — preferences are stored on the server, not in the browser | If it does, check the appdata volume is writable; the log warns when it cannot persist |
-| Speakers missing from the Media screen | Sonos not reachable, or UPnP off | Settings → Connection names the reason. See [Sonos](#1b-sonos) |
+| Speakers missing from the Media screen | Sonos not reachable, or UPnP off | Settings → Status names the reason. See [Sonos](#1b-sonos) |
 | Grouping does nothing | The join was refused | Check the log: every zone id is validated against the household the backend actually read |
-| No Sonos rooms at all | Several possible causes | Settings → Connection names the actual one in the **Sonos says** row. Start there, not here |
+| No Sonos rooms at all | Several possible causes | Settings → Status names the actual one in the **Sonos says** row. Start there, not here |
 | Sonos: "refused the connection" | `SONOS_HOST` is wrong, or the speaker moved | Re-read the address in the Sonos app (Settings → System → About My System) and give it a DHCP reservation |
 | Sonos: connected, then empty later | The speaker's DHCP lease changed | Same fix: a reservation. Any speaker's address works, so pick one that is never unplugged |
 | Sonos rooms appear but volumes never change | Events are not reaching the backend | Almost always Docker bridge networking — see [Networking](#networking--read-this-if-volumes-look-stale). The Settings screen names the callback address it handed out |

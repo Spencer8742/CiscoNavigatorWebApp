@@ -804,7 +804,7 @@ updating. Subscriptions were being accepted while nothing came back —
 `SUBSCRIBE` is outbound and succeeds, `NOTIFY` is inbound and on a Docker
 bridge network never arrives. The store now polls every five seconds while
 events are absent, retries subscribing every minute, and recovers to push on
-its own. `Settings → Sonos updates` says which mode is live, because the
+its own. `Settings → Status → Sonos updates` says which mode is live, because the
 symptom is otherwise impossible to attribute.
 
 **The URI registry generalised the artwork one.** Sonos plays whatever URI it
