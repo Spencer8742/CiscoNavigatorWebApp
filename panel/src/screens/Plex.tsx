@@ -1,5 +1,8 @@
+import { useEffect } from 'preact/hooks';
 import { PlexBrowser } from '~/components/PlexBrowser.tsx';
-import { PlexRooms } from '~/components/PlexRemote.tsx';
+import { PlexRemoteSheet, PlexRooms } from '~/components/PlexRemote.tsx';
+import { plexPlayersById, plexRemote } from '~/state/plex.ts';
+import { screensaverActive } from '~/state/ui.ts';
 
 /**
  * Plex, as its own destination.
@@ -11,14 +14,46 @@ import { PlexRooms } from '~/components/PlexRemote.tsx';
  * page; that is the point of their being outside it.
  *
  * Where Play sends things is this panel's room (state/plex.ts `plexHome`).
+ *
+ * The remote is a sheet over all of it, opened from a room in that row or by
+ * pressing Play anywhere in the library (`plexRemote`): once something is
+ * on, what the panel is for is controlling it, and the library is still
+ * there underneath when the sheet is closed.
  */
 export function Plex() {
+  const remote = plexRemote.value;
+  /*
+   * The page goes away for two reasons, and the remote outlives one of them.
+   * Idling is not leaving: the idle screen takes the panel while the film
+   * plays, and the touch that wakes it should find the remote where it was.
+   * Going to another page is leaving, and a remote left open then would be
+   * the first thing seen on coming back an hour later. Either way, one kept
+   * for a player that has since stopped is put away on the way back in.
+   */
+  useEffect(() => {
+    const kept = plexRemote.peek();
+    if (kept && !plexPlayersById.peek().get(kept)?.playing) plexRemote.value = null;
+    return () => {
+      if (!screensaverActive.peek()) plexRemote.value = null;
+    };
+  }, []);
+
   return (
     <div class="screen screen-enter">
       <div class="plex-stage">
         <PlexBrowser />
       </div>
       <PlexRooms />
+      {remote ? (
+        <PlexRemoteSheet
+          key={remote}
+          id={remote}
+          onClose={() => {
+            // Only its own: one opened for another player in the meantime stays.
+            if (plexRemote.peek() === remote) plexRemote.value = null;
+          }}
+        />
+      ) : null}
     </div>
   );
 }

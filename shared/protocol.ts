@@ -808,6 +808,12 @@ export interface PlexItem {
    * into; null when Plex has none, and for music and libraries.
    */
   backdrop: string | null;
+  /**
+   * An episode's own frame, on this origin like `art`. An episode's `art` is
+   * its show's poster, which is right on a shelf and says nothing down a
+   * season, where every row would carry the same one. Episodes only.
+   */
+  still?: string | null;
   /** What it is about, in Plex's words, cut to a paragraph. */
   summary: string | null;
   /** Has children to open — a library, a show, a season, an album. */
@@ -894,6 +900,13 @@ export interface PlexDetails {
   next: PlexItem | null;
 }
 
+/** A letter of a library listed by title: "#" for digits and symbols, then A to Z. */
+export interface PlexLetter {
+  letter: string;
+  /** How many titles come before its first one. */
+  offset: number;
+}
+
 /** How a library is ordered. Plex has dozens of these; a wall panel has four. */
 export type PlexSort = 'title' | 'added' | 'released' | 'rating';
 
@@ -908,18 +921,18 @@ export interface PlexFilter {
 /** Something a player can be asked to do right now — a button to draw. */
 export type PlexControl =
   | 'play' | 'pause' | 'stop' | 'seek' | 'back' | 'forward'
-  | 'next' | 'previous' | 'audio' | 'subtitles';
+  | 'next' | 'previous' | 'audio' | 'subtitles' | 'volume';
 
 /**
  * What a panel asks of a player.
  *
- * `value` is seconds for `seek`, and a `PlexStream.id` for `audio` and
- * `subtitles`. `skip` jumps past whichever marker is on screen; `up_next`
- * goes to the episode being offered.
+ * `value` is seconds for `seek`, a `PlexStream.id` for `audio` and
+ * `subtitles`, and a level from 0 to 100 for `volume`. `skip` jumps past
+ * whichever marker is on screen; `up_next` goes to the episode being offered.
  */
 export type PlexControlOp =
   | 'play' | 'pause' | 'play_pause' | 'stop' | 'seek' | 'back' | 'forward'
-  | 'next' | 'previous' | 'skip' | 'up_next' | 'audio' | 'subtitles';
+  | 'next' | 'previous' | 'skip' | 'up_next' | 'audio' | 'subtitles' | 'volume';
 
 /** How far `back` and `forward` move, in seconds. */
 export const PLEX_STEP_BACK = 10;
@@ -1011,6 +1024,12 @@ export interface PlexPlaying {
   next: { id: string; title: string; art: string | null } | null;
   /** "Direct Play", "Transcoding to 1080p"; null when the server does not say. */
   delivery: string | null;
+  /**
+   * The player's own volume, 0–100, when it reports one and takes a new one
+   * (`can` then has `volume`). Null for a player that leaves sound to the
+   * television — an Apple TV, whose volume keys are the Apple TV's.
+   */
+  volume: number | null;
 }
 
 /**
@@ -1099,6 +1118,12 @@ export type PlexRequest =
   | { kind: 'open'; id: string; of: PlexKind; view?: 'collections'; offset?: number; filter?: PlexFilter }
   /** The genres a library has anything in, for the filter. */
   | { kind: 'genres'; id: string }
+  /**
+   * Where each letter starts in a library listed by title, under the same
+   * `filter` as the listing — for the rail down its side. Only by title: the
+   * order of any other sort has no letters in it.
+   */
+  | { kind: 'letters'; id: string; filter?: PlexFilter }
   | { kind: 'search'; query: string }
   /** A title's own page. */
   | { kind: 'details'; id: string }
@@ -1155,9 +1180,23 @@ export type PlexResult =
       /** Server name, for the header. */
       server: string;
       sections: { title: string; items: PlexItem[] }[];
+      /**
+       * The one to carry on with: the first of Continue Watching, which is
+       * also still the first item of the first section. Null when nothing
+       * is part-way through or next in line.
+       */
+      hero: PlexItem | null;
     }
-  | { kind: 'list'; items: PlexItem[]; offset: number; more: boolean }
+  /** `total` is how many there are in all, of which `items` is one page from `offset`. */
+  | { kind: 'list'; items: PlexItem[]; offset: number; more: boolean; total: number }
   | { kind: 'genres'; genres: { id: string; title: string }[] }
+  /**
+   * Each letter that has titles under it, in the library's own order, with
+   * how far into the listing it starts. `total` is how many titles the
+   * letters cover between them — the same number as the listing's, or the
+   * two were not counting the same thing and the offsets are not to be used.
+   */
+  | { kind: 'letters'; letters: PlexLetter[]; total: number }
   | { kind: 'search'; sections: { title: string; items: PlexItem[] }[] }
   | { kind: 'details'; details: PlexDetails }
   | { kind: 'targets'; targets: PlexTarget[] }
@@ -1428,6 +1467,8 @@ export type ClientMessage =
   | { t: 'pref'; id: number; key: 'shownDevices'; value: string[] | null }
   /** Which Apple TV is this panel's, for Plex. Null to let the panel work it out. */
   | { t: 'pref'; id: number; key: 'plexRoom'; value: string | null }
+  /** The speaker this panel's television plays through. Null for none. */
+  | { t: 'pref'; id: number; key: 'plexSound'; value: string | null }
   /**
    * Rearrange the player list.
    *
@@ -1753,6 +1794,23 @@ export interface PanelPrefs {
    * room's and nothing else.
    */
   plexOtherPlayers: boolean;
+  /**
+   * Whether the Plex page shows what the server is doing: its name as the
+   * page's heading, the list of everything being watched from it and by
+   * whom, and how each film is being delivered ("Direct Play", "Transcoding
+   * to 1080p"). On, as it always was, for the panel of whoever runs the
+   * server; off for a panel in a room where people come to watch something.
+   */
+  plexServerDetails: boolean;
+  /**
+   * The speaker the television in this panel's room plays through — a Sonos
+   * player's id — so that the Plex remote's volume is that speaker's: a
+   * slider that shows the level, and a mute key. Null, the default, leaves
+   * volume to the player itself: an Apple TV's volume keys, or the level of
+   * a Plex player that reports one. An id out of the household, so — like
+   * `plexRoom` — it is checked for shape here and for meaning by the panel.
+   */
+  plexSound: string | null;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -1935,6 +1993,8 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexAutoSkip: false,
   plexScreensaver: true,
   plexOtherPlayers: true,
+  plexServerDetails: true,
+  plexSound: null,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -1988,6 +2048,7 @@ export const BOOLEAN_PREFS = [
   'plexAutoSkip',
   'plexScreensaver',
   'plexOtherPlayers',
+  'plexServerDetails',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

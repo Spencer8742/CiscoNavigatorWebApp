@@ -1,5 +1,5 @@
 import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
-import type { PlexDetails, PlexFilter, PlexItem, PlexKind, PlexResult, PlexSort } from '@shared/protocol.ts';
+import type { PlexDetails, PlexFilter, PlexItem, PlexKind, PlexLetter, PlexResult, PlexSort } from '@shared/protocol.ts';
 import { logger } from '~/lib/log.ts';
 import { ID_RE } from '~/plex/server.ts';
 import type { PlexServer } from '~/plex/server.ts';
@@ -23,6 +23,10 @@ const log = logger('plex');
 const LIBRARY_TYPES = new Set(['movie', 'show']);
 /** How many a shelf on the front page holds. */
 const SHELF = 20;
+/** A rail is the alphabet and a few more; a library in another script has more first characters than fit one. */
+const LETTERS_MAX = 64;
+/** One character, or a pair that is one (a surrogate, a digraph Plex groups by). */
+const LETTER_MAX = 4;
 /** How many of each kind a search shows. A wall panel is not a results page. */
 const SEARCH_EACH = 12;
 
@@ -82,7 +86,9 @@ export class PlexLibrary {
       .filter((dir) => typeof dir.key === 'string' && ID_RE.test(dir.key) && LIBRARY_TYPES.has(dir.type ?? ''))
       .map((dir) => libraryOf(dir, this.#art));
     out.push({ title: 'Libraries', items: libraries });
-    return { kind: 'home', server: this.#server.name, sections: out };
+    // The one to carry on with gets the top of the page to itself. It is
+    // still first on its shelf here; the panel decides whether to say it twice.
+    return { kind: 'home', server: this.#server.name, sections: out, hero: deck[0] ?? null };
   }
 
   /**
@@ -124,7 +130,32 @@ export class PlexLibrary {
     const body = await this.#server.get(path, query);
     const items = itemsOf(body.Metadata, this.#art);
     const total = typeof body.totalSize === 'number' ? body.totalSize : offset + items.length;
-    return { kind: 'list', items, offset, more: offset + items.length < total && items.length > 0 };
+    return { kind: 'list', items, offset, more: offset + items.length < total && items.length > 0, total };
+  }
+
+  /**
+   * Where each letter starts in a library listed by title.
+   *
+   * Plex counts the titles under each first character of the sort title —
+   * "The Abyss" under A, digits and symbols under "#" — in the order it
+   * lists them, so running totals are how far in each letter begins. It is
+   * asked under the listing's own filter, less the sort: with any other
+   * order there are no letters to find, and the panel does not ask.
+   */
+  async letters(section: string, filter: PlexFilter): Promise<PlexResult> {
+    const query = await this.#filterQuery(section, { ...filter, sort: undefined });
+    const body = await this.#server.get(`/library/sections/${section}/firstCharacter`, query);
+    const letters: PlexLetter[] = [];
+    let offset = 0;
+    for (const dir of body.Directory ?? []) {
+      const size = Number(dir.size);
+      const letter = typeof dir.title === 'string' ? dir.title.trim().slice(0, LETTER_MAX) : '';
+      if (!letter || !Number.isInteger(size) || size <= 0) continue;
+      letters.push({ letter, offset });
+      offset += size;
+      if (letters.length >= LETTERS_MAX) break;
+    }
+    return { kind: 'letters', letters, total: offset };
   }
 
   /**

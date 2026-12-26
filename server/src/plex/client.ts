@@ -65,7 +65,7 @@ const KINDS: readonly PlexKind[] = [
 ];
 const OPS: readonly PlexControlOp[] = [
   'play', 'pause', 'play_pause', 'stop', 'seek', 'back', 'forward',
-  'next', 'previous', 'skip', 'up_next', 'audio', 'subtitles',
+  'next', 'previous', 'skip', 'up_next', 'audio', 'subtitles', 'volume',
 ];
 /** A stream id as Plex writes one. `0` is "no subtitles". */
 const STREAM_ID_RE = /^\d{1,12}$/;
@@ -189,6 +189,8 @@ export class PlexClient {
       }
       case 'genres':
         return this.#library.genres(idOf(req.id));
+      case 'letters':
+        return this.#library.letters(idOf(req.id), filterOf(req.filter));
       case 'search':
         if (typeof req.query !== 'string') throw new Error('Nothing to search for');
         return this.#library.search(req.query);

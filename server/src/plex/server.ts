@@ -162,6 +162,8 @@ export interface PlexDirectory {
   type?: string;
   thumb?: string;
   composite?: string;
+  /** How many titles are under it, in `firstCharacter`. */
+  size?: number | string;
 }
 
 export interface MediaContainer {

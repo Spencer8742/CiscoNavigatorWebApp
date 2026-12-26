@@ -282,6 +282,20 @@ export class PrefsStore {
       return null;
     }
 
+    /*
+     * The speaker this panel's television plays through, for the volume on
+     * the Plex remote. Chosen in Settings and announced, like `plexRoom`.
+     */
+    if (key === 'plexSound') {
+      const id = rememberedIdOf(value);
+      if (id === undefined) return `"${String(value)}" is not a valid plexSound (expected an id or null)`;
+      if (current.plexSound === id) return null;
+
+      this.#apply(panelId, { plexSound: id });
+      log.info(`Preference plexSound = ${id ?? 'the player'} (${who})`);
+      return null;
+    }
+
     if ((BOOLEAN_PREFS as readonly string[]).includes(key)) {
       if (typeof value !== 'boolean') {
         return `"${value}" is not valid for ${key} (expected true or false)`;
@@ -445,7 +459,7 @@ function readScope(
     if (lastPage) scope.lastPage = lastPage;
   }
 
-  for (const key of ['lastRoom', 'lastControlPage', 'lastDevice', 'plexRoom'] as const) {
+  for (const key of ['lastRoom', 'lastControlPage', 'lastDevice', 'plexRoom', 'plexSound'] as const) {
     if (stored[key] === null || stored[key] === undefined) continue;
     const id = rememberedIdOf(stored[key]);
     if (id) scope[key] = id;

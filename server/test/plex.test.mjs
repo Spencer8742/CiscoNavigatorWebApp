@@ -36,8 +36,10 @@ let player;
 let realPlayer;
 const seen = {
   queues: [], commands: [], relayed: [], reports: [], metaQueries: [], atPlayers: [], realCommands: [],
-  listings: [], parts: [], searches: [], frames: [], subtitleSearches: [], subtitleFetches: [],
+  listings: [], parts: [], searches: [], frames: [], subtitleSearches: [], subtitleFetches: [], letters: [],
 };
+/** Whether anything is part-watched. Changed per test. */
+let deckEmpty = false;
 /** Whether the server has fetched the subtitle that was asked for: the pilot then lists one more. */
 let fetchedSubtitle = false;
 let pmsUrl;
@@ -153,9 +155,11 @@ before(async () => {
           { key: '4', title: 'Music', type: 'artist' },
         ] } });
       case '/library/onDeck':
+        if (deckEmpty) return json(res, { MediaContainer: { size: 0 } });
         return json(res, { MediaContainer: { Metadata: [
           { ratingKey: '50', type: 'episode', title: 'Pilot', grandparentTitle: 'Some Show', parentIndex: 1, index: 1,
             duration: 1_800_000, viewOffset: 600_000, grandparentThumb: '/library/metadata/40/thumb/1',
+            thumb: '/library/metadata/50/thumb/3',
             grandparentArt: '/library/metadata/40/art/1', summary: `  It begins.\n\n${'A long evening follows. '.repeat(40)}` },
         ] } });
       case '/library/recentlyAdded':
@@ -219,6 +223,18 @@ before(async () => {
       case '/library/sections/2/all':
         seen.listings.push(Object.fromEntries(url.searchParams));
         return json(res, { MediaContainer: { totalSize: 1, Metadata: [{ ratingKey: '40', type: 'show', title: "Bob's Show" }] } });
+      case '/library/sections/1/firstCharacter':
+      case '/library/sections/2/firstCharacter':
+        seen.letters.push({ path: url.pathname, query: Object.fromEntries(url.searchParams) });
+        // As Plex lists them: symbols and digits first, sizes as it counts them.
+        return json(res, { MediaContainer: { Directory: [
+          { key: '%23', title: '#', size: 2 },
+          { key: 'A', title: 'A', size: 10 },
+          { key: 'B', title: 'B', size: 0 },
+          { key: 'C', title: 'C', size: '49' },
+          { key: 'D', size: 3 },
+          { key: 'E', title: 'E', size: 'lots' },
+        ] } });
       case '/library/sections/1/genre':
         return json(res, { MediaContainer: { Directory: [{ key: '5', title: 'Drama' }, { key: '../x', title: 'Bad' }, { key: '6', title: 'Mystery' }] } });
       case '/library/sections/1/collections':
@@ -371,6 +387,61 @@ describe('browsing', () => {
     // A library is a list, not a title.
     assert.equal(result.sections[2].items[0].backdrop, null);
     assert.equal(result.sections[2].items[0].summary, null);
+  });
+
+  test('the one to carry on with leads the front page, and is nobody when nothing is part-watched', async () => {
+    const result = await client().handle({ kind: 'home' });
+    // The first of Continue Watching, as it is on its shelf: the panel
+    // decides whether to say it twice.
+    assert.deepEqual(result.hero, result.sections[0].items[0]);
+    assert.equal(result.hero.id, '50');
+    assert.equal(result.hero.resume, 600);
+    deckEmpty = true;
+    try {
+      const bare = await client().handle({ kind: 'home' });
+      assert.equal(bare.hero, null);
+      assert.ok(!bare.sections.some((section) => section.title === 'Continue Watching'));
+    } finally { deckEmpty = false; }
+  });
+
+  test("an episode carries its own frame as well as its show's poster; nothing else does", async () => {
+    const result = await client().handle({ kind: 'home' });
+    const deck = result.sections[0].items[0];
+    assert.match(deck.still, /^\/img\/art\?k=[0-9a-f]{16}$/);
+    assert.notEqual(deck.still, deck.art, 'the frame is the episode, the poster the show');
+    assert.notEqual(deck.still, deck.backdrop);
+    // An episode Plex has no frame for says so, and the panel draws the poster.
+    const list = await client().handle({ kind: 'open', id: '90', of: 'playlist' });
+    assert.deepEqual(list.items.map((item) => [item.kind, 'still' in item, item.still ?? null]),
+      [['movie', false, null], ['episode', true, null]]);
+  });
+
+  test('a library says how many it holds, and where each letter starts in it', async () => {
+    seen.letters.length = 0;
+    const list = await client().handle({ kind: 'open', id: '1', of: 'library' });
+    assert.equal(list.total, 61);
+    const result = await client().handle({ kind: 'letters', id: '1' });
+    // Running totals of what Plex counts. A letter with nothing under it, one
+    // with no name and one with no count are not letters to jump to — and
+    // they move nobody else.
+    assert.deepEqual(result, {
+      kind: 'letters',
+      letters: [{ letter: '#', offset: 0 }, { letter: 'A', offset: 2 }, { letter: 'C', offset: 12 }],
+      total: 61,
+    });
+    assert.deepEqual(seen.letters, [{ path: '/library/sections/1/firstCharacter', query: {} }]);
+  });
+
+  test("the letters are counted under the listing's own filter, and never under a sort", async () => {
+    seen.letters.length = 0;
+    await client().handle({ kind: 'letters', id: '1', filter: { unwatched: true, genre: '5', sort: 'added' } });
+    await client().handle({ kind: 'letters', id: '2', filter: { unwatched: true, genre: '../x' } });
+    assert.deepEqual(seen.letters, [
+      { path: '/library/sections/1/firstCharacter', query: { unwatched: '1', genre: '5' } },
+      // A show is unwatched while any of its episodes is; a genre the panel made up is dropped.
+      { path: '/library/sections/2/firstCharacter', query: { unwatchedLeaves: '1' } },
+    ]);
+    await assert.rejects(client().handle({ kind: 'letters', id: '../../clients' }), /Not a Plex item/);
   });
 
   test('a library pages, and says there is more', async () => {
@@ -640,6 +711,19 @@ describe('reading a timeline', () => {
     assert.equal(video.ratingKey, '50');
     assert.ok(video.controllable.has('seekTo'));
     assert.equal(video.subtitleStreamID, '77');
+    // This one does not say how loud it is.
+    assert.equal(video.volume, null);
+  });
+
+  test("a player's volume is a level from 0 to 100, or it is not one", () => {
+    const volumeOf = (volume) => parseTimelines(timelineXml({ ...PILOT, volume }))[1].volume;
+    assert.equal(volumeOf('38'), 38);
+    assert.equal(volumeOf('0'), 0);
+    assert.equal(volumeOf('100'), 100);
+    assert.equal(volumeOf('37.6'), 38);
+    assert.equal(volumeOf('140'), null);
+    assert.equal(volumeOf('-1'), null);
+    assert.equal(volumeOf('loud'), null);
   });
 
   test('JSON, from a player that answers that way, with the key standing in for the ratingKey', () => {
@@ -826,6 +910,65 @@ describe('the remote', () => {
       assert.equal(plex.live.sessions[0].state, 'paused');
       await plex.handle({ kind: 'control', target: 'atv:living', op: 'play_pause' });
       assert.equal(seen.commands[1].path, '/player/playback/play');
+    } finally { done(); }
+  });
+
+  test('a Plex player that says how loud it is can be turned up and down, and shows it at once', async () => {
+    const loud = { ...PILOT, controllable: `${PILOT.controllable},volume`, volume: '38' };
+    playing.video = loud;
+    sessions = [];
+    try {
+      const plex = client();
+      const live = await settle(plex);
+      const room = live.players.find((p) => p.id === 'plex:shield-id');
+      assert.equal(room.playing.volume, 38);
+      assert.ok(room.playing.can.includes('volume'));
+
+      seen.commands.length = 0;
+      assert.deepEqual(await plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume', value: 61.4 }), { kind: 'ok' });
+      const [command] = seen.commands;
+      assert.equal(command.path, '/player/playback/setParameters');
+      assert.equal(command.query.volume, '61');
+      assert.equal(command.query.type, 'video');
+      // Not waiting to hear it back.
+      assert.equal(plex.live.players.find((p) => p.id === 'plex:shield-id').playing.volume, 61);
+
+      // Mute is a volume of nothing; past either end is the end.
+      await plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume', value: 0 });
+      await plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume', value: 250 });
+      assert.deepEqual(seen.commands.slice(1).map((c) => c.query.volume), ['0', '100']);
+      await assert.rejects(plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume' }), /Not a volume/);
+      await assert.rejects(plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume', value: 'up' }), /Not a volume/);
+    } finally { done(); }
+  });
+
+  test('a player that takes a volume but does not say what it is gets no slider to guess with', async () => {
+    playing.video = { ...PILOT, controllable: `${PILOT.controllable},volume` };
+    sessions = [];
+    try {
+      const plex = client();
+      const live = await settle(plex);
+      const now = live.players.find((p) => p.id === 'plex:shield-id').playing;
+      assert.equal(now.volume, null);
+      assert.ok(!now.can.includes('volume'));
+      seen.commands.length = 0;
+      await assert.rejects(plex.handle({ kind: 'control', target: 'plex:shield-id', op: 'volume', value: 40 }), /does not take a volume/);
+      assert.equal(seen.commands.length, 0);
+    } finally { done(); }
+  });
+
+  test("an Apple TV's sound is the television's: Plex there is never offered a volume", async () => {
+    const plex = await watching();
+    try {
+      // Even when its Plex says it takes one.
+      playing.video = { ...PILOT, controllable: `${PILOT.controllable},volume`, volume: '80' };
+      const live = await settle(plex);
+      const now = live.players.find((p) => p.id === 'atv:living').playing;
+      assert.equal(now.volume, null);
+      assert.ok(!now.can.includes('volume'));
+      seen.commands.length = 0;
+      await assert.rejects(plex.handle({ kind: 'control', target: 'atv:living', op: 'volume', value: 40 }), /does not take a volume/);
+      assert.equal(seen.commands.length, 0);
     } finally { done(); }
   });
 

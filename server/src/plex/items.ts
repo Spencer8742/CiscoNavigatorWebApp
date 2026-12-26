@@ -80,6 +80,9 @@ export function itemOf(meta: PlexMetadata, art: ArtOf): PlexItem | null {
     // Music has no page of its own to open into, so no picture is fetched
     // for one.
     backdrop: AUDIO.has(kind) ? null : art(meta.art ?? meta.grandparentArt ?? meta.parentArt, 'wide'),
+    // An episode's own picture, beside its show's poster above: the poster is
+    // what a shelf of mixed things wants, the frame what a season's list does.
+    ...(kind === 'episode' ? { still: art(meta.thumb, 'still') } : {}),
     summary: summaryOf(meta),
     browsable: BROWSABLE.has(kind),
     playable: PLAYABLE.has(kind),

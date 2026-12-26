@@ -54,8 +54,23 @@ let disposeEffect: (() => void) | undefined;
 
 const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const;
 
-function onActivity(): void {
+/**
+ * A touch, a key, a wheel: somebody is here.
+ *
+ * With one exception. The idle screen has a few keys of its own while a film
+ * plays (screens/Screensaver.tsx) — pause it, play the next episode — and
+ * pressing one is using the idle screen, not leaving it. Anything under
+ * `data-idle-keys` is therefore let through without waking the panel. It is
+ * only looked for while the screensaver is up, so a touch on the dashboard
+ * costs what it always did: a timestamp.
+ */
+function onActivity(event: Event): void {
+  if (screensaverActive.peek() && onIdleKey(event.target)) return;
   markActivity();
+}
+
+function onIdleKey(target: EventTarget | null): boolean {
+  return typeof Element !== 'undefined' && target instanceof Element && target.closest('[data-idle-keys]') !== null;
 }
 
 export function startIdleMonitor(): void {

@@ -220,22 +220,46 @@ else — its page is then simply called *Living Room* — and the one in the off
 all of them.
 
 While something plays in a panel's room, that panel idles on it: the poster,
-the title and how far in it is when the screensaver is set to **Music**, the
-title in the corner when it is set to **Both**. **Settings → Plex → Show on
-the idle screen** turns that off for a panel. A panel's room is an Apple TV
+the title, how far in it is and when it ends when the screensaver is set to
+**Music**, the title in the corner when it is set to **Both**. Under the
+title are a **Pause** key and, from the credits on, the **next episode** —
+the only things on an idle screen that are pressed rather than woken; a touch
+anywhere else wakes the panel as before. A film paused there keeps the idle
+screen for five minutes, with Play where Pause was. **Settings → Plex → Show
+on the idle screen** turns all of it off for a panel. A panel's room is an Apple TV
 or, chosen under **Settings → Plex → This panel's room**, another Plex
 player such as Plex HTPC on the computer beside it; Macs play through Plex
 HTPC, since playing in IINA was removed.
 
-On the Plex page, pressing a title opens it: the poster grows out of the card
-that was pressed, the title's own wide art takes the place of the landscape
-behind the whole panel, and the places it can be played are on the page.
+The Plex page leads with the one to carry on with: the top of Continue
+Watching as a banner across the page, with a single **Resume** key that
+starts it in this panel's room. Pressing a title anywhere else opens it: the
+poster grows out of the card that was pressed, the title's own wide art takes
+the place of the landscape behind the whole panel, and the places it can be
+played are on the page. A season lists its episodes by their own frames, with
+a line of what happens in each. A library sorted by title has the alphabet
+down its side: hold it, slide to a letter, let go.
+
 Each panel has a room: Play starts a title on that room's Apple TV without
-asking where, and while Plex is playing the panel is its remote — a scrub
-bar that shows the frame under your finger, chapters, Skip Intro (pressed
-for you, if you like), audio and subtitles — including fetching a subtitle
-the file does not have — a sleep timer, and *Move to* another room. A strip
-along the foot of the page shows what every room has on.
+asking where, and the panel then *is* its remote — it opens by itself, over
+the library. On it: a scrub bar that shows the frame under your finger, how
+much is left and when that is (*42 min left · Ends at 9:42 PM*), chapters,
+Skip Intro (pressed for you, if you like), audio and subtitles — including
+fetching a subtitle the file does not have — a sleep timer, *Move to* another
+room, and volume. A strip along the foot of the page shows what every room
+has on.
+
+Volume is whatever makes the sound in the room. **Settings → Plex → Sound in
+this room** names a Sonos speaker — a soundbar the television plays through —
+and the remote gets its volume bar and a mute key. With none chosen it has the
+player's own: Plex HTPC's volume bar and mute, or an Apple TV's volume up and
+down keys. An Apple TV has no mute and does not say how loud it is, so neither
+is drawn for one.
+
+**Settings → Plex → Show server details** is for the panel that is only for
+watching: off, the server's name is not the page's heading, the Server
+activity list (who is watching what, and whether it is being converted) is
+gone, and the remote does not say "Direct play" or "Transcoding".
 
 ## Controls: the macro pages
 

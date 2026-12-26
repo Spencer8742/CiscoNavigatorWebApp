@@ -10,7 +10,7 @@ import { installKineticScroll, prefersNativeTouchScroll } from '~/lib/kinetic.ts
 import { resyncClock, startClock } from '~/state/clock.ts';
 import { startIdleMonitor } from '~/state/idle.ts';
 import { startPlaceMemory } from '~/state/place.ts';
-import { startPlexAutoSkip } from '~/state/plex.ts';
+import { startPlexAutoSkip, startPlexPauseHold } from '~/state/plex.ts';
 import { startTheme } from '~/state/theme.ts';
 import { startTimers } from '~/state/timers.ts';
 import { assistWakePaused, openAssistAndListen, prefs } from '~/state/ui.ts';
@@ -64,6 +64,8 @@ startPlaceMemory();
 startPlexAutoSkip((target, seconds) => {
   plex({ kind: 'control', target, op: 'seek', value: seconds }).catch(() => undefined);
 });
+// A film paused in this panel's room keeps the idle screen for a few minutes.
+startPlexPauseHold();
 connect();
 // After connect(): registering the worker is the least urgent thing at boot.
 startPush();

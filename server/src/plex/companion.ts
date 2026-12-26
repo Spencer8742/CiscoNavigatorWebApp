@@ -38,6 +38,8 @@ export interface Timeline {
   controllable: Set<string> | null;
   audioStreamID: string | null;
   subtitleStreamID: string | null;
+  /** The player's own volume, 0 to 100, when it says. */
+  volume: number | null;
 }
 
 export class Companion {
@@ -215,7 +217,13 @@ function timelineOf(attrs: Record<string, string>): Timeline {
     controllable: controllable === null ? null : new Set(controllable.split(',').map((s) => s.trim()).filter(Boolean)),
     audioStreamID: text('audioStreamID'),
     subtitleStreamID: text('subtitleStreamID'),
+    volume: volumeOf(number('volume')),
   };
+}
+
+/** A volume as a level from 0 to 100, or null for anything that is not one. */
+function volumeOf(value: number | null): number | null {
+  return value !== null && value >= 0 && value <= 100 ? Math.round(value) : null;
 }
 
 /** `/library/metadata/123` → `123`, for a player that sends the key and not the ratingKey. */
