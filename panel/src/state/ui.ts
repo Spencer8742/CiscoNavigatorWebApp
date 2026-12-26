@@ -10,6 +10,7 @@ import {
 } from '@shared/protocol.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
 import { deviceInfo } from '~/lib/device.ts';
+import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
 
 /**
  * UI-level state: which screen is showing, how healthy the link is, whether
@@ -214,12 +215,104 @@ export const revealed = signal(false);
  */
 export const stageArt = signal<string | null>(null);
 
+/* ── Playback devices ────────────────────────────────────────────────────
+   Every Apple TV, and every Mac with IINA, is somewhere something plays.
+   They share ONE page — one item in the navigation — and which of them that
+   page is showing is `selectedAppleTv`: a place within a page, as a room is
+   within Rooms.
+
+   Which of them a panel has at all is `prefs.shownDevices`, and that list is
+   the whole answer. A device a panel does not show is not a tab on that
+   page, not somewhere Plex on that panel offers to play or to move to, not
+   a room in its row, and never the panel's own room. It is what lets a
+   panel on a bedroom wall be the bedroom's and nothing else. */
+
+export interface PlaybackDevice {
+  /** An Apple TV's config id, or `iina:<id>` for a Mac. */
+  key: string;
+  name: string;
+  kind: 'apple-tv' | 'mac';
+  /** Reachable, for an Apple TV; playing something, for a Mac. */
+  live: boolean;
+}
+
+/** Every playback device in the config: the Apple TVs, then the Macs. */
+export const playbackDevices = computed<PlaybackDevice[]>(() => [
+  ...appleTvs.value.map((tv) => ({ key: tv.id, name: tv.name, kind: 'apple-tv' as const, live: tv.reachable })),
+  ...iinaPlayers.value.map((mac) => ({ key: `iina:${mac.id}`, name: mac.name, kind: 'mac' as const, live: mac.active })),
+]);
+
+/**
+ * Whether this panel has a device at all. No list is every device.
+ *
+ * Not the same question as whether the page is in the navigation: a panel
+ * can leave the page off and still be somewhere Plex plays to the room.
+ */
+export function deviceShown(key: string): boolean {
+  const chosen = prefs.value.shownDevices;
+  return chosen === null || chosen.includes(key);
+}
+
+/**
+ * What to store when one device is switched on or off in Settings.
+ *
+ * Every device on is stored as "no list", so that a device added to the
+ * config later arrives switched on, as it does on a panel nobody set up; a
+ * list is exactly that list. Ids no longer in the config drop out here.
+ */
+export function shownDevicesAfter(
+  chosen: readonly string[] | null,
+  all: readonly string[],
+  key: string,
+): string[] | null {
+  const shown = all.filter((id) => chosen === null || chosen.includes(id));
+  const next = shown.includes(key)
+    ? shown.filter((id) => id !== key)
+    : all.filter((id) => id === key || shown.includes(id));
+  return next.length === all.length ? null : next;
+}
+
+/** The devices this panel has, in config order. */
+export const panelDevices = computed<PlaybackDevice[]>(() =>
+  playbackDevices.value.filter((device) => deviceShown(device.key)),
+);
+
+/**
+ * The device the page is showing: the one last opened, while this panel
+ * still has it, and otherwise the first it has.
+ */
+export const activeDevice = computed<PlaybackDevice | null>(() => {
+  const devices = panelDevices.value;
+  return devices.find((device) => device.key === selectedAppleTv.value) ?? devices[0] ?? null;
+});
+
+/**
+ * What the device page is called in the navigation and in Settings.
+ *
+ * A panel with one device has, in effect, a page for that device, so it is
+ * named after it — "Living Room", with a television or a Mac for its icon.
+ * With several it is what they are: Apple TVs, or players when a Mac is
+ * among them.
+ */
+export const devicePage = computed<{ label: string; icon: string }>(() => {
+  const devices = panelDevices.value;
+  const only = devices.length === 1 ? devices[0] : undefined;
+  if (only) return { label: only.name, icon: only.kind === 'mac' ? 'desktop' : 'tv' };
+  return { label: devices.some((device) => device.kind === 'mac') ? 'Players' : 'Apple TV', icon: 'tv' };
+});
+
 export const visibleRoutes = computed<readonly Route[]>(() => {
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.
   const plexEnabled = health.value?.plex === true;
+  // The device page is one only while this panel has a device to put on it.
+  // With no device in the config at all it stays, to say what to add.
+  const devices = playbackDevices.value.length === 0 || panelDevices.value.length > 0;
   const pages = PANEL_PAGES.filter(
-    (page) => prefs.value.visiblePages.includes(page) && (page !== 'plex' || plexEnabled),
+    (page) =>
+      prefs.value.visiblePages.includes(page) &&
+      (page !== 'plex' || plexEnabled) &&
+      (page !== 'apple-tv' || devices),
   );
   const routes: Route[] =
     prefs.value.showSettings || revealed.value ? [...pages, 'settings'] : [...pages];

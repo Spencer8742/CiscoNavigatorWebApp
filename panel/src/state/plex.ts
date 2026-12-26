@@ -7,11 +7,12 @@ import {
   type PlexMarker,
   type PlexPlayerState,
   type PlexPlaying,
+  type PlexSession,
   type PlexSleep,
 } from '@shared/protocol.ts';
 import { getPanelId } from '~/net/auth.ts';
 import { appleTvs, iinaPlayers, selectedAppleTv } from '~/state/controls.ts';
-import { prefs } from '~/state/ui.ts';
+import { deviceShown, panelDevices, prefs, type PlaybackDevice } from '~/state/ui.ts';
 
 /**
  * Plex as it is right now: every place it plays and what each is doing.
@@ -32,31 +33,87 @@ export function plexOnAppleTv(id: string): PlexPlayerState | null {
 }
 
 /**
+ * Whether a place Plex plays belongs on this panel — a `PlexTarget.id`.
+ *
+ * A configured Apple TV or Mac is there when Settings has it switched on
+ * for this panel; anything else Plex knows about (a phone, a television's
+ * own app) goes by the one switch for all of those. Everything a panel
+ * lists goes through this, so a device switched off is off everywhere.
+ */
+export function plexTargetShown(id: string): boolean {
+  if (id.startsWith('atv:')) return deviceShown(id.slice(4));
+  if (id.startsWith('mac:')) return deviceShown(`iina:${id.slice(4)}`);
+  return prefs.value.plexOtherPlayers;
+}
+
+/** The players this panel shows, in the order the backend lists them. */
+export const plexPlayersHere = computed<PlexPlayerState[]>(() =>
+  plexLive.value.players.filter((player) => plexTargetShown(player.id)),
+);
+
+/**
+ * What is being watched, as far as this panel is concerned: on a device it
+ * shows, or — while other players are allowed — on anything else.
+ */
+export const plexSessionsHere = computed<PlexSession[]>(() =>
+  plexLive.value.sessions.filter((session) =>
+    session.target ? plexTargetShown(session.target) : prefs.value.plexOtherPlayers,
+  ),
+);
+
+/**
  * Where this panel plays when somebody presses Play without choosing — a
  * `PlexTarget.id`, or null when there is nowhere.
  *
- * In order: the Apple TV chosen in Settings; the one named like this panel
+ * Only ever a device this panel has (`shownDevices`). Among those, in
+ * order: the Apple TV chosen in Settings; the one named like this panel
  * (`?panel=office` and an Apple TV with the id `office`), which is how two
  * panels in two rooms each find their own without anybody setting anything;
- * whatever was last looked at on the Apple TV screen, which may be a Mac
- * running IINA; the first Apple TV.
+ * the only device the panel has, when it was given one — a panel set up
+ * with the Living Room alone is the Living Room's; whatever was last looked
+ * at on the device page, which may be a Mac running IINA; the first Apple
+ * TV.
  */
 export const plexHome = computed<string | null>(() => {
-  const tvs = appleTvs.value;
+  const devices = panelDevices.value;
+  const tvs = devices.filter((device) => device.kind === 'apple-tv');
   const tvCalled = (id: string | null): string | null =>
-    id === null ? null : (tvs.find((tv) => tv.id.toLowerCase() === id.toLowerCase())?.id ?? null);
+    id === null ? null : (tvs.find((tv) => tv.key.toLowerCase() === id.toLowerCase())?.key ?? null);
+  const targetOf = (device: PlaybackDevice): string =>
+    device.kind === 'mac' ? `mac:${device.key.slice(5)}` : `atv:${device.key}`;
 
   const chosen = tvCalled(prefs.value.plexRoom) ?? tvCalled(getPanelId());
   if (chosen) return `atv:${chosen}`;
 
+  const only = devices.length === 1 ? devices[0] : undefined;
+  if (only) return targetOf(only);
+
   const selected = selectedAppleTv.value;
-  if (selected?.startsWith('iina:')) {
-    const mac = selected.slice(5);
-    if (iinaPlayers.value.some((player) => player.id === mac)) return `mac:${mac}`;
-  }
-  const looked = tvCalled(selected) ?? tvs[0]?.id ?? null;
-  return looked ? `atv:${looked}` : null;
+  const looked = devices.find((device) => device.key === selected && device.kind === 'mac');
+  if (looked) return targetOf(looked);
+  const tv = tvCalled(selected) ?? tvs[0]?.key ?? null;
+  return tv ? `atv:${tv}` : null;
 });
+
+/**
+ * What Plex puts on the idle screen: this panel's room, while something is
+ * playing there. Null when the panel has that switched off, when the room is
+ * idle, and when it is paused — a paused film is a television nobody is
+ * watching, and the photographs are the better thing to look at meanwhile.
+ * Buffering counts as playing: it is a second or two in the middle of it.
+ */
+export const plexIdle = computed<PlexPlayerState | null>(() => {
+  if (!prefs.value.plexScreensaver) return null;
+  const home = plexHome.value;
+  const player = home ? plexPlayersById.value.get(home) : undefined;
+  if (!player?.playing || player.playing.state === 'paused') return null;
+  return player;
+});
+
+/** One line for a playing title: "Who Is Alive? — Severance · S2 E3". */
+export function plexLine(playing: PlexPlaying): string {
+  return playing.item.subtitle ? `${playing.item.title} — ${playing.item.subtitle}` : playing.item.title;
+}
 
 /** The name of a place Plex plays, for "Play on Living Room". */
 export function plexTargetName(id: string | null): string | null {

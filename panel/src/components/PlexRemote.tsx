@@ -13,10 +13,13 @@ import {
   plexLive,
   plexMarkerOf,
   plexPlayersById,
+  plexPlayersHere,
   plexPositionOf,
   plexPreviewAt,
+  plexSessionsHere,
   plexSleepLabel,
   plexStateLabel,
+  plexTargetShown,
 } from '~/state/plex.ts';
 import { markActivity, showToast } from '~/state/ui.ts';
 import {
@@ -133,6 +136,16 @@ export function PlexNow({ player, playing, inline = false }: {
           return { src: frame ? artUrl(frame) : null, label: plexChapterAt(playing, seconds)?.title ?? null };
         }
       : undefined;
+
+  // How many keys the last row holds, counted here because the row is laid
+  // out by that number: see `pickColumns`.
+  const picks =
+    (can('subtitles') ? 1 : 0) +
+    (can('audio') && playing.audio.length > 1 ? 1 : 0) +
+    (chapters.length ? 1 : 0) +
+    (can('stop') ? 1 : 0) +
+    direct.length +
+    (more ? 1 : 0);
 
   const streams = picker === 'audio' ? playing.audio : playing.subtitles;
   const choice =
@@ -258,7 +271,7 @@ export function PlexNow({ player, playing, inline = false }: {
           {can('stop') ? <Key icon="stop" label="Stop" onPress={() => send('stop')} /> : null}
         </div>
 
-        <div class="iina-pickers">
+        <div class="iina-pickers" style={{ '--n': pickColumns(picks) }}>
           {can('subtitles') ? (
             <Pressable
               class={picker === 'subtitles' || picker === 'find' ? 'iina-pick is-open' : 'iina-pick'}
@@ -382,6 +395,17 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
       ) : null}
     </div>
   );
+}
+
+/**
+ * How many columns a row of keys is laid out in, so that it comes out as
+ * whole rows: up to four keys are one row, five or six are two rows of
+ * three, seven or eight two rows of four. A short last row stretches to the
+ * same edges, so the block is a rectangle whatever the film offers.
+ */
+function pickColumns(count: number): number {
+  if (count <= 4) return Math.max(1, count);
+  return Math.ceil(count / Math.ceil(count / 4));
 }
 
 const PICKER_TITLE: Record<Picker, string> = {
@@ -552,14 +576,20 @@ function Key({ icon, label, onPress, primary = false }: {
   );
 }
 
-/** Everywhere else this could be carried on: the other Apple TVs first, then anything else. */
+/**
+ * Everywhere else this could be carried on: the other Apple TVs first, then
+ * anything else — of the places this panel has. A panel given one room has
+ * nowhere to move things to, and offers nowhere.
+ */
 function destinationsFrom(id: string): Destination[] {
-  const players = plexLive.value.players.filter((player) => player.id !== id);
+  const players = plexPlayersHere.value.filter((player) => player.id !== id);
   return [
     ...players
       .filter((player) => player.appleTv !== null)
       .map((player) => ({ id: player.id, name: player.name, appleTv: true })),
-    ...iinaPlayers.value.map((mac) => ({ id: `mac:${mac.id}`, name: mac.name, appleTv: false })),
+    ...iinaPlayers.value
+      .filter((mac) => plexTargetShown(`mac:${mac.id}`))
+      .map((mac) => ({ id: `mac:${mac.id}`, name: mac.name, appleTv: false })),
     ...players
       .filter((player) => player.appleTv === null && player.ready)
       .map((player) => ({ id: player.id, name: player.name, appleTv: false })),
@@ -596,12 +626,13 @@ export function PlexRemoteSheet({ id, onClose }: { id: string; onClose: () => vo
  *
  * Only there while something is playing somewhere: a row of rooms all doing
  * nothing is a row of posters the library does not get. While it is there it
- * lists every room, so "the office is free" is as readable as "the living
- * room is on episode four".
+ * lists every room this panel has, so "the office is free" is as readable as
+ * "the living room is on episode four" — and a panel given one room has a
+ * row of one.
  */
 export function PlexRooms() {
   const [open, setOpen] = useState<string | null>(null);
-  const players = plexLive.value.players;
+  const players = plexPlayersHere.value;
   if (!players.some((player) => player.playing)) return null;
   const home = plexHome.value;
 
@@ -703,23 +734,31 @@ function useSlowTick(running: boolean): void {
 /* ── Who is watching ────────────────────────────────────────────────────── */
 
 /**
- * Everything being watched from this server, by anyone, anywhere.
+ * Everything being watched from this server, by anyone, anywhere — or, on a
+ * panel that was given some of the house, on the devices it was given.
  *
  * The line under each says how it is getting there — played as it is, or
  * converted on the way — which is the answer to "why is the server's fan on"
  * and "why is it buffering in the bedroom" alike.
  */
 export function PlexActivity() {
-  const sessions = plexLive.value.sessions;
+  const sessions = plexSessionsHere.value;
+  // Only some of it is this panel's to show: say so, rather than claim the
+  // server is idle while the office is half-way through a film.
+  const contained = sessions.length < plexLive.value.sessions.length;
   return (
     <div class="plex-section">
-      <div class="group-section">Server activity</div>
+      <div class="group-section">{contained ? 'Playing here' : 'Server activity'}</div>
       {sessions.length ? (
         <div class="plex-libraries">
           {sessions.map((session) => <SessionRow key={session.id} session={session} />)}
         </div>
       ) : (
-        <p class="browse-note">Nothing is being watched from this server right now.</p>
+        <p class="browse-note">
+          {contained
+            ? 'Nothing is being watched on this panel\'s devices right now.'
+            : 'Nothing is being watched from this server right now.'}
+        </p>
       )}
     </div>
   );

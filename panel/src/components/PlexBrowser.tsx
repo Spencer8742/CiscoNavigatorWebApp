@@ -7,7 +7,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
 import { plex } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
-import { plexHome, plexPlayersById, plexTargetName } from '~/state/plex.ts';
+import { plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
 import { markActivity, prefs, showToast, stageArt } from '~/state/ui.ts';
 import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
 import type {
@@ -1035,7 +1035,9 @@ function PlayTargets({
     choices.push({ key: 'subtitles', value: picked(details.subtitles, subtitles) ?? 'None' });
   }
 
-  const others = targets?.filter((target) => target.id !== home) ?? null;
+  // Only the places this panel has: a device switched off for it in Settings
+  // is not somewhere it offers to play.
+  const others = targets?.filter((target) => target.id !== home && plexTargetShown(target.id)) ?? null;
   const homeIsAppleTv = home?.startsWith('atv:') === true;
 
   return (

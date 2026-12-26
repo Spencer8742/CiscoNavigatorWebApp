@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'preact/hooks';
 import { config, ui } from '~/config/index.ts';
-import { health, linkStatus, prefs, socketState } from '~/state/ui.ts';
+import {
+  devicePage,
+  deviceShown,
+  health,
+  linkStatus,
+  playbackDevices,
+  prefs,
+  shownDevicesAfter,
+  socketState,
+  type PlaybackDevice,
+} from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
@@ -74,6 +84,7 @@ export function Settings() {
 
   const cfg = config.value;
   const h = health.value;
+  const devices = playbackDevices.value;
   const dev = deviceInfo();
 
   /*
@@ -218,7 +229,14 @@ export function Settings() {
           <strong>Both</strong> keeps the slideshow up and puts the track in a
           corner while it plays. <strong>Landscape</strong> is the drawn scene
           chosen under Appearance and nothing else: no photos and no track, and
-          a row of panels idles as one view.
+          a row of panels idles as one view.{' '}
+          {h?.plex === true ? (
+            <>
+              A film or a show playing in this panel's room counts as something playing, and
+              comes before music: its poster in <strong>Music</strong>, its title in the corner
+              in <strong>Both</strong>. The switch for that is under Plex below.
+            </>
+          ) : null}
         </p>
 
         <div class="section-head">
@@ -317,6 +335,45 @@ export function Settings() {
           Choose which pages appear in the navigation bar. Leaving one page visible
           hides the bar entirely and gives its space back to the screen.
         </p>
+
+        {devices.length > 0 ? (
+          <>
+            <div class="section-head">
+              <h2 class="section-title">Playback devices</h2>
+            </div>
+            <div class="settings-page-grid" role="group" aria-label="Playback devices">
+              {devices.map((device) => (
+                <DeviceShownToggle key={device.key} device={device} all={devices.map((d) => d.key)} />
+              ))}
+              {h?.plex === true ? (
+                <Pressable
+                  class={prefs.value.plexOtherPlayers ? 'settings-page is-active' : 'settings-page'}
+                  onPress={() => setPref('plexOtherPlayers', !prefs.value.plexOtherPlayers)}
+                  ariaPressed={prefs.value.plexOtherPlayers}
+                  ariaLabel={`Other Plex players ${prefs.value.plexOtherPlayers ? 'shown' : 'hidden'}`}
+                >
+                  <span class="truncate">Other Plex players</span>
+                  <span class="settings-page-state">{prefs.value.plexOtherPlayers ? 'On' : 'Off'}</span>
+                </Pressable>
+              ) : null}
+            </div>
+            <p class="settings-note">
+              Which Apple TVs and Macs this panel has. They share one page in the navigation
+              {' '}— named after the device when there is only one — and a device switched off
+              here is gone from this panel altogether: off that page, and not somewhere Plex
+              offers to play, move things to, or show as a room. So a panel in the living room
+              can be given the Living Room and nothing else, and one in the office all of them.
+              Each panel keeps its own choice.
+              {h?.plex === true ? (
+                <>
+                  {' '}<strong>Other Plex players</strong> is everything not listed here — a
+                  phone, a tablet, a television's own Plex app; switch it off as well to keep a
+                  room's panel to that room.
+                </>
+              ) : null}
+            </p>
+          </>
+        ) : null}
 
         <div class="settings-page-grid" role="group" aria-label="Page memory">
           <OverlayToggle pref="rememberPage" what="last place" label="Remember page" />
@@ -524,6 +581,9 @@ const PAGE_LABELS: Record<PanelPage, string> = {
 
 function PageToggle({ page }: { page: PanelPage }) {
   const active = prefs.value.visiblePages.includes(page);
+  // The device page goes by the name it has in the navigation, which is the
+  // device's own on a panel that was given one.
+  const label = page === 'apple-tv' ? devicePage.value.label : PAGE_LABELS[page];
   const toggle = () => {
     const visiblePages = active
       ? prefs.value.visiblePages.filter((item) => item !== page)
@@ -536,9 +596,25 @@ function PageToggle({ page }: { page: PanelPage }) {
       class={active ? 'settings-page is-active' : 'settings-page'}
       onPress={toggle}
       ariaPressed={active}
-      ariaLabel={`${PAGE_LABELS[page]} ${active ? 'visible' : 'hidden'}`}
+      ariaLabel={`${label} ${active ? 'visible' : 'hidden'}`}
     >
-      <span>{PAGE_LABELS[page]}</span>
+      <span class="truncate">{label}</span>
+      <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
+    </Pressable>
+  );
+}
+
+/** Whether this panel has one playback device. */
+function DeviceShownToggle({ device, all }: { device: PlaybackDevice; all: string[] }) {
+  const active = deviceShown(device.key);
+  return (
+    <Pressable
+      class={active ? 'settings-page is-active' : 'settings-page'}
+      onPress={() => setPref('shownDevices', shownDevicesAfter(prefs.value.shownDevices, all, device.key))}
+      ariaPressed={active}
+      ariaLabel={`${device.name} ${active ? 'shown' : 'hidden'}`}
+    >
+      <span class="truncate">{device.name}</span>
       <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
     </Pressable>
   );

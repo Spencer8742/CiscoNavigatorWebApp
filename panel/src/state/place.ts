@@ -1,6 +1,7 @@
 import { effect } from '@preact/signals';
 import { controlPages, roomsById } from '~/config/index.ts';
 import { setPref } from '~/net/socket.ts';
+import { selectedAppleTv } from '~/state/controls.ts';
 import {
   activeRoom,
   controlPage,
@@ -159,6 +160,13 @@ function applyStored(): void {
     controlPage.value = stored.lastControlPage;
   }
 
+  // Which playback device's tab, like the macro page above: set whether or
+  // not the panel comes back to that page, so that going there later opens
+  // the device it was left on. Not checked against the config — a device
+  // that is gone, or that this panel no longer has, simply is not found and
+  // the first one it does have is shown.
+  if (stored.lastDevice) selectedAppleTv.value = stored.lastDevice;
+
   const target = stored.lastPage;
   if (!target || !isRouteVisible(target)) return;
 
@@ -181,6 +189,9 @@ function resync(): void {
 
   const page = controlPage.peek();
   if (page && stored.lastControlPage !== page) setPref('lastControlPage', page);
+
+  const device = selectedAppleTv.peek();
+  if (device && stored.lastDevice !== device) setPref('lastDevice', device);
 }
 
 export function startPlaceMemory(): void {
@@ -252,5 +263,13 @@ export function startPlaceMemory(): void {
     const stored = prefs.peek();
     if (!stored.rememberPage || stored.lastControlPage === page) return;
     setPref('lastControlPage', page);
+  });
+
+  effect(() => {
+    const device = selectedAppleTv.value;
+    if (!restored || !device) return;
+    const stored = prefs.peek();
+    if (!stored.rememberPage || stored.lastDevice === device) return;
+    setPref('lastDevice', device);
   });
 }

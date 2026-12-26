@@ -1500,7 +1500,12 @@ export type ClientMessage =
    * schedule, and `null` only to clear it.
    */
   | { t: 'pref'; id: number; key: 'lastPage'; value: PanelPage | null }
-  | { t: 'pref'; id: number; key: 'lastRoom' | 'lastControlPage'; value: string | null }
+  | { t: 'pref'; id: number; key: 'lastRoom' | 'lastControlPage' | 'lastDevice'; value: string | null }
+  /**
+   * Which playback devices this panel has: the whole list, like
+   * `visiblePages`, or null for every one of them.
+   */
+  | { t: 'pref'; id: number; key: 'shownDevices'; value: string[] | null }
   /** Which Apple TV is this panel's, for Plex. Null to let the panel work it out. */
   | { t: 'pref'; id: number; key: 'plexRoom'; value: string | null }
   /**
@@ -1752,6 +1757,35 @@ export interface PanelPrefs {
    */
   lastControlPage: string | null;
   /**
+   * The playback device this panel's device page was on — see `shownDevices`
+   * for what names one. Remembered for the same reason as the two above: a
+   * panel left on the Office Apple TV should come back to the Office, not to
+   * whichever device is listed first.
+   */
+  lastDevice: string | null;
+  /**
+   * Which playback devices this panel has.
+   *
+   * Every Apple TV in `controls.appleTvs`, and every Mac with IINA, is a
+   * place something plays. This is which of them exist as far as this panel
+   * is concerned: a panel on the living room wall lists the living room and
+   * nothing else; one on a desk can list them all. A device left out is not
+   * on the panel's device page, is not offered by Plex there as somewhere
+   * to play or move to, and is not shown in Plex's row of rooms.
+   *
+   * A device is named as the Plex page already names it when it remembers
+   * the one last looked at: an Apple TV by its config id, a Mac as
+   * `iina:<id>`. Ids out of the user's YAML, so — like `lastRoom` — they are
+   * checked for shape here and for meaning by the panel.
+   *
+   * `null`, the default, is every device, including ones added to the
+   * config later. A list is exactly that list: a panel somebody set to the
+   * living room does not grow an Office because an Office Apple TV was
+   * bought. Whether the device page is in the navigation at all is the
+   * `apple-tv` entry of `visiblePages`, separately.
+   */
+  shownDevices: string[] | null;
+  /**
    * The Apple TV in the room this panel is in, by its `controls.appleTvs`
    * id — where Plex plays when somebody presses Play without choosing, and
    * whose controls the Plex page shows first.
@@ -1774,6 +1808,24 @@ export interface PanelPrefs {
    * while this panel is on.
    */
   plexAutoSkip: boolean;
+  /**
+   * Let Plex take the idle screen while it is playing in this panel's room:
+   * the poster, the title and how far in it is, as the track does for music.
+   * It follows `screensaverMode` exactly as music does — the whole screen in
+   * `music`, a line in the corner in `both`, never in `photos` or
+   * `landscape` — so this is only for a panel that wants one and not the
+   * other.
+   */
+  plexScreensaver: boolean;
+  /**
+   * Whether Plex on this panel knows about players that are not in the
+   * config: a phone, a tablet, a television's own Plex app — anything that
+   * is not one of the devices `shownDevices` chooses among. Off, they are
+   * not offered as somewhere to play or move to, and what they are watching
+   * is left out of the activity list, so a panel given one room is that
+   * room's and nothing else.
+   */
+  plexOtherPlayers: boolean;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -1949,14 +2001,21 @@ export const DEFAULT_PREFS: PanelPrefs = {
   lastPage: null,
   lastRoom: null,
   lastControlPage: null,
+  lastDevice: null,
+  shownDevices: null,
   plexRoom: null,
   plexShowOnTv: true,
   plexAutoSkip: false,
+  plexScreensaver: true,
+  plexOtherPlayers: true,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
   pageButtons: {},
 };
+
+/** How many device screens a panel may name. A house has a handful of televisions. */
+export const SHOWN_DEVICES_MAX = 32;
 
 /** Caps, so a compromised panel cannot write unbounded data to disk. */
 export const LAYOUT_LIMITS = { sections: 12, playersPerSection: 100, hidden: 200 } as const;
@@ -2000,6 +2059,8 @@ export const BOOLEAN_PREFS = [
   'layoutEditing',
   'plexShowOnTv',
   'plexAutoSkip',
+  'plexScreensaver',
+  'plexOtherPlayers',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

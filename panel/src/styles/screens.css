@@ -1110,8 +1110,37 @@
   background: rgba(255, 255, 255, 0.92);
 }
 
+/*
+ * A film where the album was. A poster is two wide by three tall, so its
+ * size comes from the HEIGHT the screen has rather than a share of the
+ * width — at the album's width it would be taller than the panel — and the
+ * column is whatever that makes it.
+ */
+.saver-plex .saver-np-layout {
+  grid-template-columns: auto minmax(18rem, 1fr);
+}
+.saver-np-poster {
+  width: auto;
+  height: min(72vh, 36rem);
+  aspect-ratio: 2 / 3;
+}
+
 @media (max-width: 48rem) {
   .saver-now-playing { padding: var(--s-6); }
+
+  .saver-plex .saver-np-layout { grid-template-columns: auto minmax(0, 1fr); }
+  .saver-np-poster { height: min(60vh, 22rem); }
+}
+
+/* A phone held upright has no width for a poster AND a clock beside it:
+   the poster, then everything else under it. */
+@media (max-width: 48rem) and (orientation: portrait) {
+  .saver-plex .saver-np-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s-6);
+  }
+  .saver-np-poster { height: min(38vh, 20rem); }
+  .saver-plex .saver-np-track { margin-top: var(--s-6); }
 
   .saver-np-layout {
     grid-template-columns: minmax(12rem, 42vh) minmax(0, 1fr);
@@ -1836,47 +1865,67 @@
 
    No :has(), no container queries, no nesting: Chromium 102. */
 
+/*
+ * ── A playback device's screen ───────────────────────────────────────────
+ *
+ * screens/AppleTv.tsx. One device, and one rule for where things go: the
+ * screen is two columns — what is playing, and the remote — and everything
+ * in a column runs from the column's left edge to its right. A row of keys
+ * is a row of EQUAL keys across that width, never a few small ones at one
+ * end. The columns start on the same line and end on the same line: the
+ * touchpad is the part that stretches to make that true.
+ *
+ * The device's name, state and power key are the screen's head, in line
+ * with the card's edges, rather than a header inside the card.
+ */
+.device-head { align-items: center; }
+.device-status[data-live] { color: var(--ok); }
+.device-power {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  margin-left: auto;
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+.device-power[aria-pressed='true'] { color: var(--accent); border-color: var(--accent-dim); background: var(--accent-soft); }
+
+/* The card takes the height the screen has left, so the columns have a
+   bottom to line up on and a short card does not float in an empty page. */
+.screen-body.device-body {
+  display: flex;
+  flex-direction: column;
+}
+
 .apple-tv-card {
   box-sizing: border-box;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
   max-width: 100%;
   overflow: hidden;
   padding: var(--s-5);
-  margin-bottom: var(--s-5);
   border: 1px solid var(--border-subtle);
   border-radius: var(--r-xl);
   background: var(--surface-1);
 }
 
-.apple-tv-head,
-.apple-tv-identity,
-.apple-tv-content,
-.apple-tv-transport,
-.apple-tv-keys,
 .apple-tv-pair {
   display: flex;
   align-items: center;
 }
 
-.apple-tv-head { justify-content: flex-start; gap: var(--s-4); margin-bottom: var(--s-4); }
-.apple-tv-identity { gap: var(--s-3); min-width: 0; }
-.apple-tv-identity h2 { margin: 0 0 0.15rem; font-size: 1.25rem; }
-.apple-tv-logo,
-.apple-tv-power {
-  display: grid;
-  place-items: center;
-  width: 3.25rem;
-  height: 3.25rem;
-  border-radius: var(--r-lg);
-  background: var(--surface-3);
-  border: 1px solid var(--border-subtle);
-}
-.apple-tv-status { color: var(--text-dim); font-size: 0.85rem; }
-.apple-tv-status[data-live] { color: var(--ok); }
-
 .apple-tv-content {
+  flex: 1 1 auto;
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(26rem, 36rem);
-  align-items: center;
+  /* Stretch, so both columns are as tall as the taller one: each then puts
+     its first row at the top and its last row at the bottom. */
+  align-items: stretch;
   gap: clamp(var(--s-5), 4vw, var(--s-8));
   /*
    * A floor, not a reservation. It used to be 62vh, which on a 10" panel
@@ -1933,6 +1982,7 @@
   display: grid;
   align-items: center;
   gap: clamp(var(--s-5), 3vw, var(--s-8));
+  min-width: 0;
 }
 .apple-tv-content[data-remote='closed'] .apple-tv-media {
   /*
@@ -1952,8 +2002,11 @@
  * for. One narrow column gives the whole remainder to the remote.
  */
 .apple-tv-content[data-remote='open'] .apple-tv-media {
+  /* The artwork at the top, level with the touchpad; the text under it; the
+     transport row at the bottom, level with the remote's last row. */
   grid-template-columns: minmax(0, 1fr);
-  align-content: center;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-items: stretch;
   gap: var(--s-4);
 }
 .apple-tv-content[data-remote='closed'] .apple-tv-art {
@@ -1984,15 +2037,35 @@
 .apple-tv-art img { width: 100%; height: 100%; object-fit: cover; }
 .apple-tv-art[data-empty] { background: linear-gradient(145deg, var(--surface-3), var(--surface-1)); }
 .apple-tv-art .apple-tv-art-logo { width: 42%; height: 42%; object-fit: contain; }
-.apple-tv-now { flex: 0 0 auto; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.apple-tv-now { min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.apple-tv-now-text { display: flex; flex-direction: column; min-width: 0; }
 .apple-tv-app { color: var(--accent); font-size: 0.78rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
-.apple-tv-now strong { margin-top: var(--s-2); font-size: clamp(1.4rem, 2.4vw, 2.1rem); }
-.apple-tv-now > span:last-of-type { margin-top: var(--s-1); color: var(--text-dim); }
-.apple-tv-now .np-progress { margin-top: var(--s-4); }
-.apple-tv-transport { gap: var(--s-3); margin-top: var(--s-4); }
+.apple-tv-now strong { margin-top: var(--s-2); font-size: clamp(1.4rem, 2.4vw, 2.1rem); line-height: 1.15; }
+.apple-tv-now-sub { margin-top: var(--s-1); color: var(--text-dim); }
+.apple-tv-now .np-progress { margin: var(--s-4) 0 0; }
+/* Open, the text sits under the artwork and the keys go to the foot of the
+   column, where the remote's own last row is. */
+.apple-tv-content[data-remote='open'] .apple-tv-now { justify-content: flex-start; }
+.apple-tv-content[data-remote='open'] .apple-tv-now > .apple-tv-transport { margin-top: auto; padding-top: var(--s-4); }
+
+/*
+ * A row of keys: as many equal columns as there are keys, edge to edge.
+ * Used for every transport row on this screen, so three keys under an Apple
+ * TV's artwork and six under a film's scrub bar are the same row.
+ */
+.apple-tv-transport {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s-2);
+  margin-top: var(--s-4);
+}
 
 .apple-tv-remote {
   box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   width: 100%;
   /*
    * No cap. It used to be 30rem, which is why widening the remote's COLUMN
@@ -2004,13 +2077,21 @@
   padding-left: clamp(var(--s-4), 3vw, var(--s-7));
   border-left: 1px solid var(--border-subtle);
 }
-.apple-tv-touch-wrap { margin: 0 auto var(--s-4); }
+/* The touchpad is what gives: it takes whatever height the rows above and
+   below leave, so the remote ends where the other column ends. */
+.apple-tv-touch-wrap {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 0 var(--s-3);
+}
 .apple-tv-touchpad {
   position: relative;
+  flex: 1 1 auto;
   width: 100%;
-  /* Taller now that the remote is the wide half while it is open: a touchpad
-     you swipe on wants area, and this is the control being used. */
-  height: clamp(12rem, 32vh, 26rem);
+  /* A floor, for a touchpad you swipe on wants area; the column sets the rest. */
+  min-height: clamp(9rem, 24vh, 18rem);
   overflow: hidden;
   border-radius: var(--r-xl);
   border: 1px solid var(--border);
@@ -2059,12 +2140,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: var(--touch-min);
-  min-height: var(--touch-min);
+  min-width: 0;
+  min-height: 3.5rem;
   border-radius: var(--r-full);
   background: var(--surface-3);
   border: 1px solid var(--border-subtle);
 }
+/* A key that stands alone beside a slider keeps its own width. */
+.iina-volume .apple-tv-key { flex: 0 0 auto; min-width: 3.5rem; }
 .apple-tv-key.is-primary { color: var(--accent); background: var(--accent-soft); border-color: var(--accent-dim); }
 /*
  * A grid, not a wrapping flex row. Four 4.5rem buttons need 18rem, and the
@@ -2082,7 +2165,6 @@
   gap: var(--s-2);
   /* The grid decides the width; the floor is the touch target, not the label. */
   min-width: 0;
-  min-height: 4.5rem;
   padding: 0 var(--s-2);
   font-size: 1.05rem;
 }
@@ -2090,7 +2172,7 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(max(4.5rem, (100% - 3 * var(--s-2)) / 4), 1fr));
   gap: var(--s-2);
-  margin-top: var(--s-4);
+  margin-top: var(--s-2);
 }
 .apple-tv-shortcut {
   display: grid;
@@ -2109,7 +2191,7 @@
 .apple-tv-pair {
   gap: var(--s-3);
   flex-wrap: wrap;
-  margin: calc(-1 * var(--s-1)) 0 var(--s-4);
+  margin: 0 0 var(--s-4);
   padding: var(--s-3);
   border-radius: var(--r-lg);
   background: var(--accent-soft);
@@ -2135,58 +2217,79 @@
  * IINA has no artwork to show and no remote to unfold, so its card is the
  * now-playing column with a small square, and a volume row under the keys.
  */
-.apple-tv-content.iina-content { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+/* A Mac's card is as tall as what it holds, from the top: it has no
+   touchpad to stretch, and stretched it only spread its rows apart. */
+.apple-tv-card.is-mac { flex: 0 0 auto; }
+.apple-tv-content.iina-content { grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 0; }
 .apple-tv-content.iina-content .apple-tv-media { grid-template-columns: minmax(7rem, 12rem) minmax(0, 1fr); }
-/* Plex art is a one-sheet, so the frame is too; the icon sits in the same shape. */
+/* Plex art is a one-sheet, so the frame is too. */
 .apple-tv-content.iina-content .apple-tv-art { aspect-ratio: 2 / 3; }
+/* With nothing playing there is no poster, and a poster-sized blank beside
+   one line of text was most of the card: the Mac is a small tile and the
+   line beside it, and what to pick up comes straight under. */
+.apple-tv-content.iina-content[data-idle] .apple-tv-media {
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  gap: var(--s-4);
+}
+.apple-tv-content.iina-content[data-idle] .apple-tv-art { aspect-ratio: 1; border-radius: var(--r-lg); }
+.apple-tv-content.iina-content[data-idle] .apple-tv-art svg { width: 1.75rem; height: 1.75rem; }
+.apple-tv-content.iina-content[data-idle] .apple-tv-now strong { margin-top: var(--s-1); font-size: 1.35rem; }
 .iina-volume {
   display: flex;
-  align-items: center;
+  /* On the bar's line, not half-way up its label: the key is the bar's own. */
+  align-items: flex-end;
   gap: var(--s-3);
-  margin-top: var(--s-4);
-  max-width: 28rem;
+  margin-top: var(--s-2);
 }
 .iina-volume .slider { flex: 1 1 auto; min-width: 0; }
 
-/* Buttons and pickers, with the volumes in the space beside them. Wraps
-   rather than squeezing: below ~18rem a slider is too short to aim at, so a
-   narrow card puts the volumes back underneath. */
-.iina-controls {
+/*
+ * The keys, then the volumes: each a row the width of the column, like the
+ * scrub bar above them. Two volumes sit side by side when there is room for
+ * two sliders worth aiming at, and one above the other when there is not.
+ */
+.iina-controls { display: flex; flex-direction: column; min-width: 0; }
+.iina-buttons { min-width: 0; }
+.iina-volumes {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  column-gap: clamp(var(--s-5), 4vw, var(--s-8));
+  column-gap: var(--s-4);
+  min-width: 0;
+  margin-top: var(--s-2);
 }
-.iina-buttons { flex: 0 0 auto; min-width: 0; max-width: 100%; }
-.iina-volumes { flex: 1 1 18rem; min-width: 0; max-width: 34rem; }
-.iina-volumes .iina-volume { max-width: none; }
+.iina-volumes .iina-volume { flex: 1 1 16rem; min-width: 0; }
 
 /* Skip Intro / Skip Credits, and the next episode beside it. Big targets:
    they are pressed from the sofa, mid-sentence, at the moment they appear. */
+/* One row, edge to edge: Skip keeps the width of its words and the next
+   episode takes the rest; alone, either takes it all. The same height and
+   the same corners, so they read as two keys of one row. */
 .iina-skip-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: stretch;
-  gap: var(--s-3);
+  gap: var(--s-2);
   margin-top: var(--s-4);
 }
 .iina-skip {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: var(--s-2);
   min-height: var(--touch);
   padding: 0 var(--s-5);
-  border-radius: var(--r-full);
+  border-radius: var(--r-lg);
   background: var(--accent);
   color: var(--on-accent, #fff);
   font-weight: 650;
 }
+.iina-skip:only-child { flex: 1 1 auto; }
 .iina-next {
+  flex: 1 1 0;
   display: flex;
   align-items: center;
   gap: var(--s-3);
   min-height: var(--touch);
-  max-width: 24rem;
   padding: var(--s-2) var(--s-4) var(--s-2) var(--s-2);
   border-radius: var(--r-lg);
   border: 1px solid var(--accent-dim);
@@ -2195,23 +2298,31 @@
   min-width: 0;
 }
 .iina-next .browse-cover { width: 2.6rem; height: 3.9rem; }
-.iina-next-text { display: flex; flex-direction: column; min-width: 0; text-align: left; }
+.iina-next-text { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; text-align: left; }
 .iina-next-label { color: var(--accent); font-size: 0.75rem; font-weight: 650; text-transform: uppercase; letter-spacing: 0.06em; }
 
 /* Subtitles, audio, speed and display: what is chosen now, tap to change. */
+/*
+ * The keys fill their rows. `--n` is how many columns make whole rows of
+ * however many keys there are (set where they are counted; four when
+ * nobody counted), and each key starts at that share of the width and
+ * grows, so a short last row reaches the same two edges as a full one.
+ */
 .iina-pickers {
+  --cols: var(--n, 4);
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
-  margin-top: var(--s-4);
+  margin-top: var(--s-2);
 }
 .iina-pick {
+  /* A pixel under the exact share: at the exact one, rounding wraps the last key. */
+  flex: 1 1 calc((100% - (var(--cols) - 1) * var(--s-2)) / var(--cols) - 1px);
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  min-height: var(--touch);
-  max-width: 14rem;
+  min-height: 3.5rem;
   padding: var(--s-1) var(--s-4);
   border-radius: var(--r-lg);
   border: 1px solid var(--border-subtle);
@@ -2348,7 +2459,7 @@
     max-width: min(100%, 22vh);
   }
   .apple-tv-touchpad {
-    height: clamp(8rem, 26vh, 14rem);
+    min-height: clamp(7rem, 20vh, 12rem);
   }
   .apple-tv-keys > button {
     min-height: var(--touch-min);
@@ -2357,9 +2468,6 @@
      gap under the device row are ~40px that the content can use instead. */
   .apple-tv-card {
     padding: var(--s-4);
-  }
-  .apple-tv-head {
-    margin-bottom: var(--s-3);
   }
 }
 
@@ -3983,6 +4091,17 @@ html[data-theme='light'] .joinprompt {
 }
 .plex-search .browse-input,
 .plex-search .browse-go { min-height: var(--touch-min); }
+/* The magnifier is IN the field, where a search field's is: beside it, it
+   was one more thing in the row that lined up with nothing. */
+.plex-search { position: relative; }
+.plex-search > svg {
+  position: absolute;
+  top: 50%;
+  left: var(--s-3);
+  margin-top: -0.55rem;
+  pointer-events: none;
+}
+.plex-search .browse-input { padding-left: calc(var(--s-3) + 1.1rem + var(--s-2)); }
 
 .plex-tools {
   display: flex;
@@ -4063,23 +4182,17 @@ html[data-theme='light'] .joinprompt {
 }
 
 .plex-now-sub { margin-top: var(--s-1); color: var(--text-dim); }
-.plex-now-controls .np-progress { margin-top: var(--s-4); }
-.plex-now-transport { flex-wrap: wrap; }
-
-/* The next episode takes what Skip Intro leaves, on the same line, rather
-   than dropping under it the moment the column narrows. */
-.plex-now .iina-next { flex: 1 1 11rem; }
-/*
- * Six keys where there were three: in columns of one width, so that they
- * fill a row evenly and a second row lines up under the first instead of
- * wrapping wherever each label happened to end. `auto-fill`, not `auto-fit`:
- * two keys stay two keys wide rather than stretching across the card.
- */
-.plex-now .iina-pickers {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(7.5rem, 1fr));
-}
-.plex-now .iina-pick { max-width: none; }
+/* Every row of the controls is the column's full width: the scrub bar with
+   its two times, Skip and Up Next, the transport keys, the pickers. Their
+   gaps are one size, so the rows read as a block. */
+.plex-now-controls .np-progress { margin: var(--s-4) 0 0; }
+.plex-now-controls .iina-skip-row,
+.plex-now-controls .apple-tv-transport { margin-top: var(--s-2); }
+.plex-now-controls .np-progress + .iina-skip-row,
+.plex-now-controls .np-progress + .apple-tv-transport { margin-top: var(--s-3); }
+/* In a sheet the column is narrow enough that four keys abreast are all
+   ellipsis: three at most. */
+.sheet .plex-now .iina-pickers { --cols: min(var(--n, 3), 3); }
 
 .plex-move-name {
   display: flex;
@@ -4177,8 +4290,13 @@ html[data-theme='light'] .joinprompt {
   grid-template-areas:
     'art head'
     'controls controls';
+  /* The poster and title at the top, level with the touchpad; the keys at
+     the bottom, level with the remote's last row; the slack between them. */
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
   column-gap: var(--s-4);
 }
+.apple-tv-content[data-plex][data-remote='open'] .plex-now-controls { align-self: end; }
 .apple-tv-content[data-plex][data-remote='open'] .plex-now-head { align-self: center; }
 .apple-tv-content[data-plex][data-remote='open'] .plex-now-art { border-radius: var(--r-md); }
 .apple-tv-content[data-plex][data-remote='open'] .plex-now-title { font-size: clamp(1.2rem, 1.9vw, 1.6rem); }
@@ -4387,6 +4505,10 @@ html[data-theme='light'] .joinprompt {
     column-gap: var(--s-3);
   }
   .plex-now-head { align-self: center; }
+
+  /* Two keys abreast is what a phone has room for, in a sheet or out of one. */
+  .iina-pickers,
+  .sheet .plex-now .iina-pickers { --cols: 2; }
 }
 
 /* A long track name ends in an ellipsis inside its key, not across the next one. */

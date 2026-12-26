@@ -75,7 +75,10 @@ export function Progress({
             max={Math.round(duration)}
             step={1}
             ariaLabel="Track position"
-            readout={formatDuration(Math.round(position))}
+            // No readout over the bar: the time on its left is this number
+            // already, and follows the finger while it drags. A second copy
+            // floated above the far end, and its row pushed the bar down out
+            // of line with the two times beside it.
             onChange={(v, final) => {
               if (final) {
                 setScrubbing(null);

@@ -396,7 +396,7 @@ whatever Plex is playing in each room.
   other player listed under it. A film with a saved position offers *Resume*
   or *Start over*.
 - **The remote.** While Plex plays on an Apple TV, that Apple TV's card on
-  the Apple TV page becomes Plex's: the poster, a scrub bar you can drag,
+  the device page becomes Plex's: the poster, a scrub bar you can drag,
   back 10 s / play-pause / forward 30 s / previous / next / stop, **Skip
   Intro** and **Skip Credits** while Plex's markers are on screen, **Up
   Next** for an episode, and **audio** and **subtitle** pickers. The swipe
@@ -415,6 +415,13 @@ whatever Plex is playing in each room.
   with it on, the panel presses Skip Intro for its own room a moment after
   an intro starts, once per episode — wind back into the intro and it
   plays. The panel does the pressing, so it happens while that panel is on.
+- **On the idle screen.** While something plays in a panel's room, that
+  panel idles on it instead of on music: the poster, the title, how far in
+  it is and the clock when the screensaver is set to *Music*, and the title
+  in the corner of the slideshow when it is set to *Both*. *Photos* and
+  *Landscape* never show it, and a paused film gives the screen back to
+  whatever the panel idles on otherwise. Settings › Plex › *Show on the idle
+  screen* turns it off for a panel.
 - **Find subtitles.** *Subtitles* › *Find subtitles…* asks your server what
   it can fetch for what is playing, in the panel's language, and a tap
   fetches one: the server downloads it, keeps it with the file and chooses
@@ -464,8 +471,27 @@ whatever Plex is playing in each room.
   answer.
 - **Which room a panel is in.** By default a panel takes the Apple TV whose
   `id` matches its own — a panel opened as `…/?panel=office` and an Apple TV
-  with `id: office` — and otherwise the one last opened on the Apple TV
-  page. Settings › Plex › *This panel's room* sets it by hand.
+  with `id: office` — then the only device the panel has, when Settings ›
+  Playback devices leaves it one, and otherwise the one last opened.
+  Settings › Plex › *This panel's room* sets it by hand, among the devices
+  the panel has.
+- **Which devices a panel has: a panel for each room.** The Apple TVs, and
+  the Macs that play through IINA, share one page in the navigation, with a
+  tab for each. Settings › Playback devices has a switch per device, kept
+  per panel, and a device switched off there is gone from that panel
+  altogether: it has no tab, Plex does not offer it under *Play on* or
+  *Move to*, it is not in the row of rooms along the foot of the Plex page,
+  what is playing on it is left out of the activity list, and it is never
+  the panel's own room. *Other Plex players* is the same switch for
+  everything that is not in `dashboard.yaml` — a phone, a tablet, a
+  television's own Plex app. So a panel on the living-room wall can be
+  given the Living Room and nothing else: its page is then called *Living
+  Room*, has no tabs, and Play starts things there without asking. A panel
+  in the office can keep all of them. With every device on — the default —
+  one added to `dashboard.yaml` later appears by itself; once a panel has a
+  list of its own, a new device is off there until it is switched on. The
+  page itself can still be left out of the navigation under *Visible pages*
+  without taking the devices away from Plex.
 - **Settings › Plex › Check Plex players** asks, for each Apple TV, the
   things that have to answer for it to be a Plex player, and says what came
   back: whether the Apple TV is on and showing Plex, whether Plex answers
@@ -504,7 +530,7 @@ whatever Plex is playing in each room.
     player would: resume points follow what you watched, the film shows
     under Now Playing on the Plex dashboard as *IINA* on your Mac, and at
     90% it is marked watched.
-  - **The Apple TV page gets a card for the Mac**, beside the Apple TVs:
+  - **The Mac gets a tab on the device page**, beside the Apple TVs:
     the poster and title, a seek bar, back 10 s / play-pause / forward
     30 s / stop / fullscreen, and two volumes — IINA's own, and the Mac's
     output (hidden when the output has none, as over HDMI).
@@ -788,7 +814,8 @@ xConfiguration Standby Control: On
 
 With `idle.timeoutSeconds: 180` (3 minutes) in `dashboard.yaml`, the panel
 enters its screensaver after 3 minutes. It shows Now Playing while Sonos is
-active and photos otherwise. The display itself sleeps at 120 minutes.
+active — or the film, while Plex is playing in the panel's room — and photos
+otherwise. The display itself sleeps at 120 minutes.
 
 ---
 

@@ -848,6 +848,69 @@ describe('panel preferences', () => {
     await second.stop();
   });
 
+  test('each panel keeps its own playback devices, and they outlive the backend', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+
+    const living = new PhotoPanel(first.panel.port, 'living-room');
+    const office = new PhotoPanel(first.panel.port, 'office');
+    await living.connect();
+    await office.connect();
+
+    assert.equal(living.prefs.shownDevices, null, 'a panel starts with every device');
+    assert.equal(living.prefs.plexScreensaver, true, 'with Plex allowed onto its idle screen');
+    assert.equal(living.prefs.plexOtherPlayers, true, 'and with players from outside the config listed');
+
+    // The living-room panel is given the Living Room and nothing else.
+    living.send({ t: 'pref', id: 1, key: 'shownDevices', value: ['living-room'] });
+    living.send({ t: 'pref', id: 2, key: 'lastDevice', value: 'living-room' });
+    living.send({ t: 'pref', id: 5, key: 'plexOtherPlayers', value: false });
+    office.send({ t: 'pref', id: 1, key: 'plexScreensaver', value: false });
+    await sleep(300);
+
+    assert.deepEqual(living.prefs.shownDevices, ['living-room'], 'the panel that chose is told it took');
+    assert.equal(office.prefs.shownDevices, null, 'and the office still shows everything');
+
+    living.close();
+    office.close();
+    await first.stop();
+
+    const second = await isolated();
+    const livingAgain = new PhotoPanel(second.panel.port, 'living-room');
+    const officeAgain = new PhotoPanel(second.panel.port, 'office');
+    await livingAgain.connect();
+    await officeAgain.connect();
+
+    assert.deepEqual(livingAgain.prefs.shownDevices, ['living-room'], 'still only the Living Room');
+    assert.equal(livingAgain.prefs.lastDevice, 'living-room', 'and still on the device it was left on');
+    assert.equal(livingAgain.prefs.plexScreensaver, true);
+    assert.equal(livingAgain.prefs.plexOtherPlayers, false, 'with nothing from outside the room');
+    assert.equal(officeAgain.prefs.shownDevices, null);
+    assert.equal(officeAgain.prefs.plexOtherPlayers, true, 'while the office still lists everything');
+    assert.equal(officeAgain.prefs.plexScreensaver, false, 'the office keeps Plex off its idle screen');
+
+    // None at all is a choice, and not the same one as "all of them".
+    livingAgain.send({ t: 'pref', id: 3, key: 'shownDevices', value: [] });
+    await sleep(300);
+    assert.deepEqual(livingAgain.prefs.shownDevices, []);
+    livingAgain.close();
+    officeAgain.close();
+    await second.stop();
+
+    const third = await isolated();
+    const livingThird = new PhotoPanel(third.panel.port, 'living-room');
+    await livingThird.connect();
+    assert.deepEqual(livingThird.prefs.shownDevices, [], 'an empty list comes back empty, not as everything');
+
+    // And null puts every device back, future ones included.
+    livingThird.send({ t: 'pref', id: 4, key: 'shownDevices', value: null });
+    await sleep(300);
+    assert.equal(livingThird.prefs.shownDevices, null);
+
+    livingThird.close();
+    await third.stop();
+  });
+
   test('each panel keeps its own room for Plex, and it outlives the backend', async () => {
     rmSync(PREFS_FILE, { force: true });
     const first = await isolated();
@@ -1294,6 +1357,21 @@ media:
       ['plexShowOnTv', 'false'],
       ['plexAutoSkip', 'true'],
       ['plexAutoSkip', 1],
+      ['plexScreensaver', 'false'],
+      ['plexOtherPlayers', 'false'],
+      ['plexOtherPlayers', 0],
+      // Which device was open: an id out of the YAML, like a room's.
+      ['lastDevice', 42],
+      ['lastDevice', ''],
+      ['lastDevice', 'x'.repeat(65)],
+      // Which devices a panel has: a short list of such ids and nothing else.
+      ['shownDevices', 'living-room'],
+      ['shownDevices', { 0: 'living-room' }],
+      ['shownDevices', ['living-room', 'living-room']],
+      ['shownDevices', ['living-room', 42]],
+      ['shownDevices', ['']],
+      ['shownDevices', ['y'.repeat(65)]],
+      ['shownDevices', Array.from({ length: 33 }, (_, i) => `tv-${i}`)],
       ['__proto__', 'polluted'],
       ['haToken', 'stolen'],
     ]) {
@@ -1320,6 +1398,7 @@ media:
         'homeTime',
         'homeWeather',
         'lastControlPage',
+        'lastDevice',
         'lastPage',
         'lastRoom',
         'layoutEditing',
@@ -1334,11 +1413,14 @@ media:
         'photoScreensaverWeather',
         'players',
         'plexAutoSkip',
+        'plexOtherPlayers',
         'plexRoom',
+        'plexScreensaver',
         'plexShowOnTv',
         'rememberPage',
         'screensaverMode',
         'showSettings',
+        'shownDevices',
         'theme',
         'visiblePages',
       ],
@@ -1350,6 +1432,10 @@ media:
     assert.equal(t.panel.prefs.plexRoom, null, 'nor an Apple TV id that is not one');
     assert.equal(t.panel.prefs.plexShowOnTv, true, 'and the string "false" did not turn it off');
     assert.equal(t.panel.prefs.plexAutoSkip, false, 'nor did anything but a real true start skipping intros');
+    assert.equal(t.panel.prefs.plexScreensaver, true, 'nor did a string take Plex off the idle screen');
+    assert.equal(t.panel.prefs.plexOtherPlayers, true, 'or hide the players that are not in the config');
+    assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');
+    assert.equal(t.panel.prefs.shownDevices, null, 'and the panel still has every device');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');
     await t.stop();
   });

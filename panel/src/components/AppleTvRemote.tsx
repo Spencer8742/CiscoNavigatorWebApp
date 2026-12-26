@@ -13,6 +13,20 @@ import { plexOnAppleTv, plexStateLabel } from '~/state/plex.ts';
 import type { AppleTvCommand, AppleTvState } from '@shared/protocol.ts';
 
 /**
+ * What an Apple TV is doing, in a few words, for the head of its screen —
+ * and whether that is something to draw as live.
+ */
+export function appleTvStatus(tv: AppleTvState): { text: string; live: boolean } {
+  if (tv.pairing === 'pin') return { text: 'Enter the PIN from the TV', live: false };
+  if (!tv.reachable) return { text: 'Unavailable', live: false };
+  if (tv.power === 'off') return { text: 'Off', live: false };
+  const plexPlaying = plexOnAppleTv(tv.id)?.playing ?? null;
+  if (plexPlaying) return { text: `${plexStateLabel(plexPlaying.state)} in Plex`, live: true };
+  if (tv.playback === 'playing' && tv.app) return { text: `Playing in ${tv.app}`, live: true };
+  return { text: tv.app ? `On · ${tv.app}` : 'On', live: true };
+}
+
+/**
  * How long the remote sits untouched before it folds away.
  *
  * Long enough to read what is on screen and press again without it closing
@@ -67,27 +81,14 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
    */
   const plexPlayer = plexOnAppleTv(tv.id);
   const plexPlaying = plexPlayer?.playing ?? null;
-  const status = tv.pairing === 'pin' ? 'Enter PIN from TV' : tv.reachable ?
-    (tv.power === 'off' ? 'Off' : plexPlaying ? `${plexStateLabel(plexPlaying.state)} in Plex` : 'Connected') : 'Unavailable';
 
+  /*
+   * No header of its own: the name, the state and the power key are the head
+   * of the screen (screens/AppleTv.tsx), because the screen is this device's
+   * and saying so twice cost a row the controls can use.
+   */
   return (
     <section class="apple-tv-card">
-      <header class="apple-tv-head">
-        <div class="apple-tv-identity">
-          <span class="apple-tv-logo"><Icon name="tv" size="1.5rem" /></span>
-          <div>
-            <h2>{tv.name}</h2>
-            <span class="apple-tv-status" data-live={tv.reachable ? '' : undefined}>{status}</span>
-          </div>
-        </div>
-        <Pressable
-          class="apple-tv-power"
-          tone={tv.power === 'on' ? 'accent' : undefined}
-          onPress={() => send(tv.power === 'on' ? 'power_off' : 'power_on')}
-          ariaLabel={tv.power === 'on' ? `Turn off ${tv.name}` : `Turn on ${tv.name}`}
-        ><Icon name="power" size="1.35rem" /></Pressable>
-      </header>
-
       {!tv.paired || tv.pairing === 'pin' || tv.pairing === 'starting' || tv.pairing === 'error' ? (
         <Pairing tv={tv} pin={pin} setPin={setPin} />
       ) : null}
@@ -119,9 +120,11 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
             ) : <Icon name={tv.mediaType === 'music' ? 'media' : 'tv'} size="3rem" />}
           </div>
           <div class="apple-tv-now">
-            <span class="apple-tv-app">{tv.app ?? (tv.mediaType === 'unknown' ? 'Apple TV' : tv.mediaType)}</span>
-            <strong>{tv.title ?? (tv.power === 'off' ? 'Apple TV is off' : 'Nothing playing')}</strong>
-            <span>{tv.artist ?? tv.album ?? 'Use the remote to choose something to watch.'}</span>
+            <div class="apple-tv-now-text">
+              <span class="apple-tv-app">{tv.app ?? (tv.mediaType === 'unknown' ? 'Apple TV' : tv.mediaType)}</span>
+              <strong>{tv.title ?? (tv.power === 'off' ? 'Apple TV is off' : 'Nothing playing')}</strong>
+              <span class="apple-tv-now-sub">{tv.artist ?? tv.album ?? 'Use the remote to choose something to watch.'}</span>
+            </div>
             {tv.duration && tv.duration > 0 ? (
               <Progress
                 elapsed={tv.elapsed}

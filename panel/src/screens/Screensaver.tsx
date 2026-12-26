@@ -26,16 +26,21 @@ import {
   weather,
   type SpeakerInfo,
 } from '~/state/selectors.ts';
+import { artUrl as proxiedArt } from '~/components/Artwork.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { Scene } from '~/components/Backdrop.tsx';
 import { getToken } from '~/net/auth.ts';
+import { plexIdle, plexLine } from '~/state/plex.ts';
 import { theme } from '~/state/theme.ts';
 import { prefs, screensaverAsk } from '~/state/ui.ts';
-import type { PhotoRef } from '@shared/protocol.ts';
+import type { PhotoRef, PlexPlayerState } from '@shared/protocol.ts';
 
 /**
- * The screensaver: photographs, the track that is playing, or the landscape.
+ * The screensaver: photographs, what is playing, or the landscape.
+ *
+ * "What is playing" is the film in this panel's room when there is one, and
+ * otherwise the track on the speakers — see `Screensaver` for the order.
  *
  * ## Crossfade
  *
@@ -91,11 +96,22 @@ export function Screensaver() {
     all.find((speaker) => speaker.state === 'playing' && !speaker.syncedTo && speaker.media) ??
     all.find((speaker) => speaker.state === 'playing' && speaker.media);
 
+  /*
+   * A film in this panel's room is "something playing" too, and gone idle by
+   * itself it comes first: the room's television is on, and its sound may
+   * well be coming out of a speaker that therefore also says it is playing.
+   * Asked for by hand it is the other way round — "Now Playing" is a button
+   * on the music page, so it means the track when there is one.
+   */
+  const room = plexIdle.value;
+  if (room && mode === 'music' && ask === null) return <PlexScreensaver player={room} />;
+
   // `both` keeps the slideshow and lets PhotoScreensaver overlay the track;
   // only `music`, or having asked for it, gives the whole screen over.
   if ((mode === 'music' || ask === 'music') && player?.media) {
     return <PlayingScreensaver player={player} />;
   }
+  if (room && ask === 'music') return <PlexScreensaver player={room} />;
   // Nothing playing, so the idle screen falls back to what it shows without
   // music. It is never blank.
   return mode === 'landscape' ? <LandscapeScreensaver /> : <PhotoScreensaver />;
@@ -213,6 +229,102 @@ function PlayingScreensaver({ player }: { player: SpeakerInfo }) {
 
           <div class="saver-np-room">
             <Icon name="speaker" size="1.1rem" weight={1.7} />
+            <span class="truncate">Playing on {player.name}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * A film or an episode takes over the idle screen while it plays in this
+ * panel's room: the poster, what it is, and how far in.
+ *
+ * The music screen's layout with a poster where the album was — the same
+ * blurred picture behind, the same clock, the same slow shuffle against
+ * burn-in — because it is the same answer to the same question. Nothing here
+ * can be pressed: a touch anywhere wakes the panel, onto the remote.
+ */
+function PlexScreensaver({ player }: { player: PlexPlayerState }) {
+  const playing = player.playing;
+  const d = now.value;
+  const t = timeOpts.value;
+  const item = playing?.item;
+  const poster = item?.art ?? null;
+  // Behind it, the wide still when Plex has one: blurred, a still is colour
+  // and light where a poster is mostly its title's lettering.
+  const behind = item?.backdrop ?? poster;
+  const [posterFailed, setPosterFailed] = useState(false);
+  const [behindFailed, setBehindFailed] = useState(false);
+  useEffect(() => setPosterFailed(false), [poster]);
+  useEffect(() => setBehindFailed(false), [behind]);
+
+  const drift = idleConfig.value.burnInProtection
+    ? Math.floor(d.getTime() / 600_000) % 5
+    : 0;
+
+  if (!playing || !item) return null;
+  const shown = poster && !posterFailed;
+
+  return (
+    <div class="saver saver-now-playing saver-plex">
+      {behind && !behindFailed ? (
+        <img
+          class="saver-np-backdrop"
+          src={proxiedArt(behind)}
+          alt=""
+          aria-hidden="true"
+          onError={() => setBehindFailed(true)}
+        />
+      ) : null}
+      <div class="saver-np-shade" />
+
+      <div class="saver-np-layout" data-drift={drift}>
+        <div class="saver-np-art saver-np-poster" data-empty={shown ? undefined : ''}>
+          {shown ? (
+            <img
+              key={poster}
+              src={proxiedArt(poster)}
+              alt={item.title}
+              decoding="async"
+              onError={() => setPosterFailed(true)}
+            />
+          ) : (
+            <Icon name="tv" size="6rem" weight={1.1} />
+          )}
+        </div>
+
+        <div class="saver-np-info">
+          {prefs.value.nowPlayingScreensaverTime ? (
+            <div class="saver-np-clock tnum">
+              {formatTime(d, t)}
+              {ui.value.clock === '12h' ? (
+                <span class="saver-np-meridiem">{formatMeridiem(d, t)}</span>
+              ) : null}
+            </div>
+          ) : null}
+          {prefs.value.nowPlayingScreensaverDate ? (
+            <div class="saver-np-date">{formatDate(d, t)}</div>
+          ) : null}
+
+          <div class="saver-np-track">
+            <div class="saver-np-title">{item.title}</div>
+            {item.subtitle ? <div class="saver-np-artist">{item.subtitle}</div> : null}
+          </div>
+
+          {playing.duration !== null && playing.duration > 0 ? (
+            <Progress
+              class="saver-np-progress"
+              elapsed={playing.position}
+              elapsedAt={playing.positionAt}
+              duration={playing.duration}
+              running={playing.state === 'playing'}
+            />
+          ) : null}
+
+          <div class="saver-np-room">
+            <Icon name="tv" size="1.1rem" weight={1.7} />
             <span class="truncate">Playing on {player.name}</span>
           </div>
         </div>
@@ -381,7 +493,10 @@ function SaverClock({
   big?: boolean;
 }) {
   const wx = weather.value;
-  const playing = nowPlaying.value;
+  // The film in this room before the track on the speakers, as on the
+  // full-screen view: see `Screensaver`.
+  const film = plexIdle.value?.playing ?? null;
+  const playing = film ? plexLine(film) : nowPlaying.value;
 
   return (
     <div
@@ -415,7 +530,7 @@ function SaverClock({
             renders photos when nothing is playing. */}
         {prefs.value.screensaverMode === 'both' && playing ? (
           <span class="saver-chip truncate">
-            <Icon name="media" size="1.1rem" weight={1.6} />
+            <Icon name={film ? 'tv' : 'media'} size="1.1rem" weight={1.6} />
             {playing}
           </span>
         ) : null}

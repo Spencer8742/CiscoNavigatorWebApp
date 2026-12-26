@@ -5,6 +5,7 @@ import { controlPages, ui } from '~/config/index.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import {
   controlPage,
+  devicePage,
   linkStatus,
   markActivity,
   narrow,
@@ -67,19 +68,25 @@ export function Nav() {
 
   return (
     <nav class="nav" data-pos={pos} aria-label="Primary">
-      {visibleRoutes.value.map((r) => (
-        <Pressable
-          key={r}
-          class={r === active ? 'nav-item is-active' : 'nav-item'}
-          onPress={() => navigate(r)}
-          ariaLabel={LABELS[r]}
-          ariaPressed={r === active}
-        >
-          <span class="nav-item-marker" />
-          <Icon name={ICONS[r]} size="1.55rem" weight={r === active ? 2 : 1.7} />
-          <span class="nav-item-label">{LABELS[r]}</span>
-        </Pressable>
-      ))}
+      {visibleRoutes.value.map((r) => {
+        // The playback devices are one item, named for what this panel has:
+        // the one device it was given, or the set.
+        const label = r === 'apple-tv' ? devicePage.value.label : LABELS[r];
+        const icon = r === 'apple-tv' ? devicePage.value.icon : ICONS[r];
+        return (
+          <Pressable
+            key={r}
+            class={r === active ? 'nav-item is-active' : 'nav-item'}
+            onPress={() => navigate(r)}
+            ariaLabel={label}
+            ariaPressed={r === active}
+          >
+            <span class="nav-item-marker" />
+            <Icon name={icon} size="1.55rem" weight={r === active ? 2 : 1.7} />
+            <span class="nav-item-label">{label}</span>
+          </Pressable>
+        );
+      })}
 
       {!deviceInfo().isRoomNavigator ? (
         // Disabled, not hidden, when the microphone is off in Settings: a
