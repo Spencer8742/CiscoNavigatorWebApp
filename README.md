@@ -532,10 +532,13 @@ list before launching it. Pairing credentials are stored in
 
 **The pad is the remote's touch surface.** A swipe is sent to the Apple TV
 while the finger is still down, so the television follows the finger and coasts
-from a flick the way it does under Apple's own remote. About 50 mm of travel
-crosses the whole surface — the same across and down, on a wall panel or a
-phone — and a finger that runs off its edge lifts there, still moving. A touch
-that never moves is a press of Select.
+from a flick the way it does under Apple's own remote. The pad *is* the
+surface: its longer side is the whole of the Apple TV's, travel counts the same
+across and down, and a finger on the pad is one touch from the moment it moves
+to the moment it lifts, however long the swipe. A finger that slows and lets go
+lifts at rest — the roll of a fingertip leaving the glass is not passed on as a
+flick — while one that leaves at speed still coasts. A touch that never moves
+is a press of Select.
 
 A major tvOS update can leave those stored credentials in place while the
 Apple TV stops honouring them, so the device still answers a scan and still

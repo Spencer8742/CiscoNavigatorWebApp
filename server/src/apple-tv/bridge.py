@@ -92,8 +92,12 @@ TOUCH_IDLE = seconds("APPLE_TV_TOUCH_IDLE", 3.0)
 # How far behind the clock a finger's first event is stamped, in nanoseconds.
 # Its later events are stamped by how long after the first the finger made
 # them, and none may be stamped ahead of the clock; this is the room for one
-# that crossed the network quicker than the first did. See touch_send().
-TOUCH_SLACK = 50_000_000
+# that reached here quicker than the first did. The network is a few
+# milliseconds of that. The panel is sixty: it keeps a slow finger's travel
+# back that long before sending it, in case it is the finger lifting, and
+# sends a quick one's at once, so a touch that begins slowly has its later
+# steps arrive that much sooner after they were made. See touch_send().
+TOUCH_SLACK = 120_000_000
 # Without Companion there is no touch surface to send to, only the direction
 # buttons. This much travel, of the surface's 1000, is one press of one.
 TOUCH_STEP = 200
@@ -384,6 +388,10 @@ class Device:
     # Set when a touch could not be started or was cut off, so the rest of it
     # is not sent as if it were a new one. The next start clears it.
     touch_dead: bool = False
+    # The stamp on the last touch event sent, and the Companion connection
+    # whose clock it was read from. One finger's events are stamped in order;
+    # this is what keeps the next finger's after them. See touch_down().
+    touch_stamped: tuple[Any, int] = (None, 0)
 
 
 @dataclass
@@ -1145,12 +1153,17 @@ class Bridge:
             finger.api = touch_api(atv)
             if finger.api is not None:
                 # What the Apple TV's touch clock read when the finger's read zero.
-                finger.origin = (
-                    time.time_ns()
-                    - finger.api._base_timestamp
-                    - int(step.at * 1_000_000)
-                    - TOUCH_SLACK
-                )
+                started = int(step.at * 1_000_000)
+                finger.origin = time.time_ns() - finger.api._base_timestamp - started - TOUCH_SLACK
+                # A finger that comes down as the last one lifts would be
+                # stamped, slack and all, before that one's lift: a touch that
+                # begins before the one in front of it has ended. It is put
+                # after it instead, and all of its events with it, so the
+                # speed between them is still the finger's own.
+                api, stamped = device.touch_stamped
+                if api is finger.api:
+                    finger.stamp = stamped
+                    finger.origin = max(finger.origin, stamped + 1_000_000 - started)
             try:
                 await self.touch_send(device, finger, step.x, step.y, step.at, TouchAction.Press)
             except exceptions.NotSupportedError:
@@ -1203,6 +1216,7 @@ class Bridge:
                     COMMAND_TIMEOUT,
                 )
                 finger.stamp = stamp
+                device.touch_stamped = (finger.api, stamp)
         except Exception as exc:
             if is_dropped_connection(exc):
                 await self.drop(device, atv, exc)
