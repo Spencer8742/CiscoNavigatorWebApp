@@ -759,6 +759,29 @@ describe('Apple TV bridge: a finger on the pad', () => {
     assert.ok((stamps[2] - stamps[0]) / 1e6 < 400, `stamped ${(stamps[2] - stamps[0]) / 1e6} ms apart`);
   });
 
+  it('never stamps a finger before the one that lifted ahead of it', async () => {
+    const bridge = await connected();
+
+    // One swipe lifts and the next comes down in the same breath. Each begins
+    // a little behind the clock, so the second would be stamped as starting
+    // before the first had ended: two touches the wrong way round in time.
+    await bridge.send(touch('start', 100, 500, 0));
+    bridge.post(touch('move', 300, 500, 30));
+    bridge.post(touch('end', 500, 500, 60));
+    await bridge.send(touch('start', 600, 500, 0));
+    bridge.post(touch('move', 500, 500, 16));
+    bridge.post(touch('end', 400, 500, 32));
+    await bridge.untilCalls((call) => call.event === 'touch' && call.phase === 'Release', 2);
+
+    const stamps = bridge.touches.map((call) => call.ns);
+    assert.deepEqual(bridge.touches.map((call) => call.phase), ['Press', 'Hold', 'Release', 'Press', 'Hold', 'Release']);
+    for (let index = 1; index < stamps.length; index += 1) {
+      assert.ok(stamps[index] > stamps[index - 1], `event ${index} is stamped after the one before it`);
+    }
+    // Moved later as a whole: the second finger's speed is still its own.
+    assert.deepEqual(stamps.slice(4).map((ns, index) => (ns - stamps[3 + index]) / 1e6), [16, 16]);
+  });
+
   it('gets by on the public call when pyatv has no clock to stamp through', async () => {
     const bridge = await connected({ touchClock: false });
 

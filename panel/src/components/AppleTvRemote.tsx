@@ -36,6 +36,14 @@ export function appleTvStatus(tv: AppleTvState): { text: string; live: boolean }
  */
 const REMOTE_IDLE_MS = 30_000;
 
+/**
+ * How soon after a swipe lifts a tap is too soon to have been meant.
+ *
+ * Nobody lifts from a swipe and taps again inside a tenth of a second; a
+ * fingertip that skips on the glass as it leaves does exactly that.
+ */
+const BOUNCE_MS = 100;
+
 export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
   const [pin, setPin] = useState('');
 
@@ -235,6 +243,8 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
   // RoomOS does not promise the order of touch events, so the finger is
   // followed by its pointer id (docs/ROOMOS.md §6), as Slider follows its own.
   const finger = useRef<{ id: number; rect: DOMRect; touch: PadTouch } | null>(null);
+  /** When the last swipe lifted, by the page's clock. */
+  const swiped = useRef(-Infinity);
 
   // A pad that goes away with a finger on it — the remote folds, the screen
   // changes — lifts that finger on the Apple TV too.
@@ -258,8 +268,11 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
     pad.removeAttribute('data-dragging');
     if (pad.hasPointerCapture(event.pointerId)) pad.releasePointerCapture(event.pointerId);
     const tap = held.touch.end(event.clientX, event.clientY, when(event));
+    if (!tap) swiped.current = performance.now();
     // A touch the browser took away was not a press, however still it was.
-    if (tap && event.type === 'pointerup') send('select');
+    // Nor is one that lands as a swipe is leaving: a finger that skips on the
+    // glass on its way up touches twice, and the second touch is not a choice.
+    if (tap && event.type === 'pointerup' && performance.now() - swiped.current > BOUNCE_MS) send('select');
     else markActivity();
   };
   const keyboard = (event: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
@@ -311,6 +324,8 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
         }}
         onPointerUp={finish}
         onPointerCancel={finish}
+        // The finger was taken from the pad some other way. It is not left down.
+        onLostPointerCapture={finish}
       >
         <span class="apple-tv-touch-glow" ref={glow} />
         <span class="apple-tv-touch-mark"><Icon name="tv" size="2rem" /></span>
