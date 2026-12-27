@@ -11,6 +11,11 @@ import { build } from 'esbuild';
  * put down again: focus flew, and came back. A finger let go after a slow
  * drag used to have the roll of its tip passed on as a flick. Both were the
  * pad inventing movement the finger never made.
+ *
+ * A finger that does run off the pad's surface has lifted, there and then,
+ * with the speed it had. It used to be held at the edge until the real one
+ * lifted, which told the Apple TV of a swipe that stopped dead; and the edge
+ * of its surface is where an Apple TV sends focus back the way it came.
  */
 
 const bundle = await build({
@@ -20,7 +25,7 @@ const bundle = await build({
   format: 'esm',
   platform: 'neutral',
 });
-const { padTouch, HOLD_MS, HOOK_PX, MIN_SURFACE_PX, SLOW_PX_S, TAP_SLOP_PX } = await import(
+const { padTouch, BACK_PX, HOLD_MS, HOOK_PX, MIN_SURFACE_PX, SLOW_PX_S, TAP_SLOP_PX } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 );
 
@@ -207,23 +212,112 @@ describe('Apple TV pad', () => {
       assert.equal(xs.at(-1), 980, 'all of its travel counted');
       assert.equal(pad.sent.at(-1).at, 324, 'and it lifts when the finger does');
     });
+  });
 
-    it('holds a finger dragged off the pad at the edge of the surface', () => {
+  describe('a finger that runs off the surface', () => {
+    const RIGHT = WIDE.left + WIDE.width;
+
+    /** A quick swipe to the right, 40 px a frame, that leaves the pad between two reports. */
+    function swipeOff() {
+      const pad = finger(WIDE, 410, MID.y);
+      for (const [x, time] of [[450, 16], [490, 32], [530, 48], [570, 64], [610, 80]]) pad.move(x, MID.y, time);
+      return pad;
+    }
+
+    it('lifts where it crossed the edge, when it crossed, with the speed it had', () => {
+      const pad = swipeOff();
+
+      assert.deepEqual(plain(pad.sent), [
+        { phase: 'start', x: 700, y: 500, at: 16 },
+        { phase: 'move', x: 780, y: 500, at: 32 },
+        { phase: 'move', x: 860, y: 500, at: 48 },
+        { phase: 'move', x: 940, y: 500, at: 64 },
+        // Three quarters of the way from one report to the next.
+        { phase: 'end', x: 1000, y: 500, at: 76 },
+      ]);
+      const [before, lifted] = pad.sent.slice(-2);
+      assert.equal((lifted.x - before.x) / (lifted.at - before.at), 5, 'as fast over its last stretch as over the rest');
+      assert.equal(lifted.sentAt, 80, 'and told as soon as it was known');
+    });
+
+    it('is not held at the edge until the real finger lifts', () => {
+      const pad = swipeOff();
+      const told = pad.sent.length;
+
+      pad.move(RIGHT + 60, MID.y, 96);
+      pad.move(RIGHT + 90, MID.y - 10, 112);
+      assert.equal(pad.end(RIGHT + 90, MID.y - 10, 130), false, 'and what it did was not a tap');
+
+      assert.equal(pad.sent.length, told, 'nothing is sent of a finger that is off the surface');
+      assert.equal(pad.waiting(), 0);
+    });
+
+    it('is a new touch when it comes back, once it is properly back', () => {
+      const pad = swipeOff();
+      const told = pad.sent.length;
+
+      pad.move(RIGHT + 50, MID.y, 96);
+      pad.move(RIGHT + 20, MID.y, 112);
+      pad.move(RIGHT - 2, MID.y, 128);
+      assert.equal(pad.sent.length, told, `not until it is ${BACK_PX} px back on`);
+
+      pad.move(RIGHT - 20, MID.y, 144);
+      pad.move(RIGHT - 40, MID.y, 160);
+      pad.end(RIGHT - 40, MID.y, 166);
+
+      assert.deepEqual(plain(pad.sent.slice(told)), [
+        { phase: 'start', x: 960, y: 500, at: 144 },
+        { phase: 'move', x: 920, y: 500, at: 160 },
+        { phase: 'end', x: 920, y: 500, at: 166 },
+      ]);
+    });
+
+    it('is one touch, not a string of them, when it runs along the edge', () => {
+      // Down the right-hand side of the pad, wandering over its edge and back.
+      const pad = finger(WIDE, RIGHT - 10, WIDE.top + 20);
+      const drift = [-4, 2, -1, 3, -3, 4, -2, 3];
+      drift.forEach((dx, index) => pad.move(RIGHT + dx, WIDE.top + 20 + (index + 1) * 30, (index + 1) * FRAME));
+      pad.end(RIGHT + 3, WIDE.top + 260, 8 * FRAME + 6);
+
+      assert.deepEqual(phases(pad.sent), ['start', 'end']);
+      assert.ok(pad.sent[1].y > pad.sent[0].y, 'and it left going the way the finger was going');
+    });
+
+    it('lifts at rest when the finger was only wandering', () => {
+      const pad = finger(WIDE, RIGHT - 40, MID.y);
+      // 2 px a frame: it reaches the edge at 320 ms and is past it a frame on.
+      pad.drag(RIGHT - 40, MID.y, SLOW_PX_S / 2, 0, 400);
+      pad.end(RIGHT + 10, MID.y, 406);
+
+      const [before, lifted] = pad.sent.slice(-2);
+      assert.deepEqual(phases(pad.sent).filter((phase) => phase !== 'move'), ['start', 'end']);
+      assert.deepEqual([lifted.x, lifted.y], [before.x, before.y], 'from where it last stood');
+      assert.ok(lifted.x < 1000, 'which is short of the edge: what it had kept back was the leaving');
+      assert.equal(lifted.at, 320, 'when it left');
+      assert.equal(pad.waiting(), 0);
+    });
+
+    it('still has the surface under it past the shorter side of the pad', () => {
+      // A wide pad is a band through the middle of the surface. A finger that
+      // slides off the top of it is off the pad and still on the surface.
       const pad = finger(WIDE, MID.x, MID.y);
-      const right = WIDE.left + WIDE.width;
-      pad.move(right - 40, MID.y, 16);
-      pad.move(right + 60, MID.y - 20, 32);
-      pad.move(right + 140, MID.y - 400, 48);
-      pad.move(right - 30, MID.y, 64);
-      pad.end(right - 30, MID.y, 70);
+      pad.move(MID.x + 30, WIDE.top - 20, 16);
+      pad.move(MID.x + 60, WIDE.top - 80, 32);
+      assert.deepEqual(pad.sent.map((step) => [step.phase, step.y]), [['start', 160], ['move', 40]]);
 
-      assert.deepEqual(phases(pad.sent), ['start', 'move', 'move', 'move', 'end'], 'never lifted, never put down again');
-      assert.deepEqual(pad.sent.map((step) => [step.x, step.y]), [
-        [920, 500],
-        [1000, 460],
-        [1000, 0],
-        [940, 500],
-        [940, 500],
+      pad.move(MID.x + 90, WIDE.top - 140, 48);
+      assert.deepEqual(phases(pad.sent), ['start', 'move', 'end'], 'until it has run off that too');
+      assert.equal(pad.sent.at(-1).y, 0);
+    });
+
+    it('is still a flick when it was over before anything had been sent', () => {
+      const pad = finger(WIDE, MID.x, MID.y);
+      pad.move(MID.x + 6, MID.y, 8);
+      assert.equal(pad.end(MID.x + 40, MID.y, 16), false);
+
+      assert.deepEqual(plain(pad.sent), [
+        { phase: 'start', x: 512, y: 500, at: 8 },
+        { phase: 'end', x: 580, y: 500, at: 16 },
       ]);
     });
   });

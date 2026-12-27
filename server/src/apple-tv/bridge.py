@@ -58,6 +58,15 @@ def seconds(name: str, default: float) -> float:
     return value if value > 0 else default
 
 
+def whole(name: str, default: int, least: int, most: int) -> int:
+    """An override for a whole number that only makes sense within a range."""
+    try:
+        value = int(os.environ.get(name, ""))
+    except ValueError:
+        return default
+    return value if least <= value <= most else default
+
+
 # APPLE_TV_CONNECT_TIMEOUT raises this for a set that answers even more slowly
 # than the default allows, without rebuilding the image.
 CONNECT_TIMEOUT = seconds("APPLE_TV_CONNECT_TIMEOUT", 30.0)
@@ -98,8 +107,22 @@ TOUCH_IDLE = seconds("APPLE_TV_TOUCH_IDLE", 3.0)
 # sends a quick one's at once, so a touch that begins slowly has its later
 # steps arrive that much sooner after they were made. See touch_send().
 TOUCH_SLACK = 120_000_000
+# The Apple TV's touch surface is 1000 across and 1000 down, and a finger must
+# never be reported at its edge. pyatv's notes on the protocol say what
+# happens there: "when reaching the edge of the touch area, a release event
+# should be sent with a new press event otherwise the cursor will move in the
+# opposite way". A swipe that ran the width of the pad did exactly that: focus
+# followed it across and then flew back to where it began. So the pad is not
+# laid over the whole surface but over the middle of it, this far in from
+# every edge, and nothing sent can reach one. See on_surface().
+#
+# How near the edge is too near is not written down anywhere. A twentieth of
+# the surface costs a tenth of the pad's travel; APPLE_TV_TOUCH_EDGE keeps it
+# further in, for an Apple TV that still turns back.
+TOUCH_SURFACE = 1000
+TOUCH_EDGE = whole("APPLE_TV_TOUCH_EDGE", 50, 1, 400)
 # Without Companion there is no touch surface to send to, only the direction
-# buttons. This much travel, of the surface's 1000, is one press of one.
+# buttons. This much travel, of the pad's 1000, is one press of one.
 TOUCH_STEP = 200
 
 # Who the bridge says it is when it introduces itself over Companion. pyatv's
@@ -312,6 +335,18 @@ def is_dropped_connection(exc: BaseException) -> bool:
     reconnect is what surfaces the real state of the credentials.
     """
     return isinstance(exc, CREDENTIAL_ERRORS + DROPPED_ERRORS)
+
+
+def on_surface(place: int) -> int:
+    """Where on the Apple TV's touch surface a place on the pad is.
+
+    The pad runs from 0 to 1000 and so does the surface, but the pad's ends
+    are TOUCH_EDGE short of the surface's: its middle is the surface's middle,
+    and travel on it is that much less travel on the Apple TV.
+    """
+    span = TOUCH_SURFACE - 2 * TOUCH_EDGE
+    inside = TOUCH_EDGE + round(place * span / TOUCH_SURFACE)
+    return max(TOUCH_EDGE, min(TOUCH_SURFACE - TOUCH_EDGE, inside))
 
 
 def touch_api(atv: Any) -> Any:
@@ -1193,9 +1228,12 @@ class Bridge:
             # The connection this finger came down on has gone. Its events are
             # not sent on another: to the Apple TV that is a different remote.
             raise RuntimeError(self.unavailable(device))
+        # The finger is kept as the pad gave it. Only what is sent is moved in
+        # from the edge of the Apple TV's surface.
+        cx, cy = on_surface(x), on_surface(y)
         try:
             if finger.api is None:
-                await asyncio.wait_for(atv.touch.action(x, y, mode), COMMAND_TIMEOUT)
+                await asyncio.wait_for(atv.touch.action(cx, cy, mode), COMMAND_TIMEOUT)
             else:
                 now = time.time_ns() - finger.api._base_timestamp
                 stamp = now if at is None else finger.origin + int(at * 1_000_000)
@@ -1211,7 +1249,7 @@ class Bridge:
                 await asyncio.wait_for(
                     finger.api._send_event(
                         "_hidT",
-                        {"_ns": stamp, "_tFg": 1, "_cx": x, "_tPh": mode.value, "_cy": y},
+                        {"_ns": stamp, "_tFg": 1, "_cx": cx, "_tPh": mode.value, "_cy": cy},
                     ),
                     COMMAND_TIMEOUT,
                 )
