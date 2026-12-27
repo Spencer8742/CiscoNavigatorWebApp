@@ -384,6 +384,21 @@ export function mediaPlayPause(playerId: string): void {
   music({ verb: 'playPause', player: playerId });
 }
 
+/**
+ * Play or pause, said outright rather than toggled.
+ *
+ * `mediaPlayPause` is the key on a remote: whoever presses it is looking at
+ * the state it flips. This is for a press that means one thing whatever the
+ * panel last heard, like "Everything off": if the speaker was paused from a
+ * phone a moment ago, a toggle sent on stale state would start the music it
+ * was asked to stop.
+ */
+export function mediaSetPlaying(playerId: string, playing: boolean): void {
+  if (!player(playerId)) return;
+  patchPlayer(playerId, { state: playing ? 'playing' : 'paused' });
+  music({ verb: playing ? 'play' : 'pause', player: playerId });
+}
+
 export function mediaNext(playerId: string): void {
   music({ verb: 'next', player: playerId });
 }

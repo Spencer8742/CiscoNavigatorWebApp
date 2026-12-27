@@ -160,8 +160,8 @@ fully documented reference.
 ## Settings
 
 Everything a panel can be told by tapping is under **Settings**, one part at a
-time: *Appearance*, *Home & idle*, *Pages*, *Devices*, *Plex*, *Voice &
-alerts* and *Status* are named down the side (across the top on a phone), and
+time: *Appearance*, *Home & idle*, *Pages*, *Room mode*, *Devices*, *Plex*,
+*Voice & alerts* and *Status* are named down the side (across the top on a phone), and
 only the chosen part is shown, each about a screen long. A group of switches
 says what it is; what it means is behind the **ⓘ** key at the end of its
 heading. *Status* is the diagnostics — what is connected, which build is
@@ -198,6 +198,65 @@ address to put into the device. Panels with no name in their address all use
 the *Shared settings*, which are set up the same way — so give each panel a
 name to set it up on its own. See
 [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md#panel--giving-a-panel-its-own-settings).
+
+### Room mode: a panel that belongs to one room
+
+A panel on the wall of the living room does not need a page for every room in
+the house, and the person standing at it does not want to learn which page
+the television is on. **Settings → Room mode** gives the panel to one room.
+Its pages are replaced by a single screen that asks one thing — **Watch** or
+**Listen** — and keeps the room's own controls along the bottom whatever the
+answer:
+
+- **Watch** is the television, all of it in one place: your Plex library on
+  the left, and the Apple TV's remote beside it, always there. Start a film
+  and the library gives way to what is playing; open another app with the
+  remote and the same space shows that instead. *Library* brings the shelves
+  back without stopping anything.
+- **Listen** is the room's speaker: what is on it, and *Find music*,
+  *Recently played* and *Up next*.
+- **Along the bottom**, always: the room's lights (one key that opens every
+  light and control in the room as tiles), the scenes you chose, the blinds,
+  the heating, and **Everything off** — lights, music and television,
+  pressed twice so that a sleeve does not do it. Blinds and heating are left
+  as they are.
+
+The panel does not ask when it does not have to. With a film on it opens on
+Watch; with music on, Listen; with both idle, the question, each door with a
+*Carry on* key for what was last on. Left alone until the idle screen comes
+up, it forgets where the last person left it and starts from what the room
+is doing. A room with only a television, or only a speaker, never asks at
+all, and a room with neither is its lights.
+
+**Setting it up is a handful of questions, one per screen**, and most are
+already answered:
+
+1. **Which room** — a panel named `?panel=living-room` opens on *Living Room*.
+2. **Which TV** — the Apple TV with the room's name is chosen for you, and
+   says so. *No TV in this room* is an answer too.
+3. **What it listens on** — the same, for the Sonos speaker; and whether the
+   TV is heard through that speaker, which is what makes the remote's volume
+   keys turn the speaker up and down.
+4. **Which scenes go on the bar** — the room's own to begin with, the
+   house's offered after them. Up to eight.
+5. **What to show when idle** — what is playing, photos, both, or the
+   landscape.
+6. **Finish** — everything it is about to do, on one screen. Press a line to
+   go back and change it.
+
+A question the house has no answers to is not asked: with no Apple TV set up
+there is no TV step, and the last screen says how to get Watch later. Nothing
+is changed until the last step — *Cancel*, or walking away, leaves the panel
+exactly as it was — and the same setup can be run again at any time, opening
+on the answers it was given rather than fresh guesses. It works from a
+computer as well ([above](#setting-a-panel-up-from-your-computer)), where the
+room is drawn in the browser and reaches the panel on **Save to panel**.
+
+The last screen offers to **hide Settings**, and for a panel in a hallway
+that is the right answer: the rail goes with it, and the room is the whole
+screen. Holding the top right corner for two seconds brings Settings back
+until the panel next goes idle. **Turn room mode off** there returns every
+page as it was; nothing about the ordinary panel is lost by trying it.
 
 ## The look
 

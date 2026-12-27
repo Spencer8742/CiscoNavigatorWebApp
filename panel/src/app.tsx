@@ -13,6 +13,7 @@ import { TimerSheet } from '~/components/TimerSheet.tsx';
 import { TimerAlerts } from '~/components/TimerAlerts.tsx';
 import { Photos } from '~/screens/Photos.tsx';
 import { Settings } from '~/screens/Settings.tsx';
+import { Room } from '~/screens/Room.tsx';
 import { ConnectionHelp } from '~/screens/ConnectionHelp.tsx';
 import { Screensaver } from '~/screens/Screensaver.tsx';
 import { Cast } from '~/screens/Cast.tsx';
@@ -31,6 +32,7 @@ import {
   navHidden,
   prefs,
   ready,
+  roomModeRoom,
   route,
   screensaverActive,
 } from '~/state/ui.ts';
@@ -197,6 +199,10 @@ function Screen() {
       </div>
     );
   }
+
+  // A panel in room mode is one screen, the room, standing where Home does
+  // (state/ui.ts `visibleRoutes`). Settings is the only other place there is.
+  if (roomModeRoom.value && route.value !== 'settings') return <Room />;
 
   switch (route.value) {
     case 'home':

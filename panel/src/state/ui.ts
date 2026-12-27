@@ -8,7 +8,9 @@ import {
   type PanelPage,
   type PanelPrefs,
 } from '@shared/protocol.ts';
+import type { RoomConfig } from '@shared/config.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
+import { roomsById } from '~/config/index.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import { isSetup } from '~/net/auth.ts';
 import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
@@ -299,7 +301,39 @@ export const devicePage = computed<{ label: string; icon: string }>(() => {
   return { label: only ? only.name : 'Apple TV', icon: 'tv' };
 });
 
+/**
+ * Room mode: the room this panel has been given over to, or null.
+ *
+ * Null on an ordinary panel, and also on one whose room has since been taken
+ * out of dashboard.yaml. The setting names a room; only the config can say
+ * the room exists, and a panel pointed at one that does not is better off as
+ * the panel it was than as an empty screen titled "Room".
+ *
+ * Here rather than with the rest of room mode (state/room.ts) because the
+ * navigation below depends on it, and that file depends on nearly
+ * everything.
+ */
+export const roomModeRoom = computed<RoomConfig | null>(() => {
+  const id = prefs.value.roomMode;
+  return id === null ? null : (roomsById.value.get(id) ?? null);
+});
+
 export const visibleRoutes = computed<readonly Route[]>(() => {
+  // Somebody setting the panel up always has Settings, whatever the panel
+  // shows: it is what they came for, and the panel's own switch is one of
+  // the things they may be turning off.
+  const settings = prefs.value.showSettings || revealed.value || isSetup();
+
+  /*
+   * A panel in room mode has one screen, the room (screens/Room.tsx), and it
+   * stands where Home does: `home` is the route every panel can always
+   * fall back to, so everything that already works for a one-page panel
+   * works for this one. The nav collapses, the corner brings Settings back,
+   * and a reload lands on the room. `visiblePages` is left exactly as it
+   * was, for the day the mode is turned off.
+   */
+  if (roomModeRoom.value) return settings ? ['home', 'settings'] : ['home'];
+
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.
   const plexEnabled = health.value?.plex === true;
@@ -312,11 +346,7 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
       (page !== 'plex' || plexEnabled) &&
       (page !== 'apple-tv' || devices),
   );
-  // Somebody setting the panel up always has Settings, whatever the panel
-  // shows: it is what they came for, and the panel's own switch is one of
-  // the things they may be turning off.
-  const routes: Route[] =
-    prefs.value.showSettings || revealed.value || isSetup() ? [...pages, 'settings'] : [...pages];
+  const routes: Route[] = settings ? [...pages, 'settings'] : [...pages];
 
   /*
    * Never nothing. Hiding every page AND Settings would leave a panel with no

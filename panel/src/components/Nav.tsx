@@ -14,6 +14,7 @@ import {
   navigate,
   openAssistAndListen,
   prefs,
+  roomModeRoom,
   route,
   visibleRoutes,
   type Route,
@@ -72,8 +73,13 @@ export function Nav() {
       {visibleRoutes.value.map((r) => {
         // The playback devices are one item, named for what this panel has:
         // the one device it was given, or the set.
-        const label = r === 'apple-tv' ? devicePage.value.label : LABELS[r];
-        const icon = r === 'apple-tv' ? devicePage.value.icon : ICONS[r];
+        // And in room mode the first item is the room: it is the screen
+        // that stands where Home does, and "Home" is not what it is.
+        const room = r === 'home' ? roomModeRoom.value : null;
+        const label = room ? room.name : r === 'apple-tv' ? devicePage.value.label : LABELS[r];
+        const icon = room
+          ? hasIcon(room.icon) ? room.icon : 'rooms'
+          : r === 'apple-tv' ? devicePage.value.icon : ICONS[r];
         return (
           <Pressable
             key={r}

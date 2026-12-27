@@ -8,6 +8,7 @@ import {
   linkStatus,
   playbackDevices,
   prefs,
+  roomModeRoom,
   shownDevicesAfter,
   socketState,
   type PlaybackDevice,
@@ -21,6 +22,7 @@ import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { PanelSettings } from '~/components/PanelSettings.tsx';
+import { RoomSettings, RoomSetup, roomSetupStep } from '~/components/RoomSetup.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, isSetup, reloadPanel } from '~/net/auth.ts';
 import { panelLabel, panelList } from '~/state/setup.ts';
@@ -66,7 +68,7 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * behind the key at the end of its heading (`SettingsSection`).
  */
 
-type SettingsTab = 'look' | 'idle' | 'pages' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
+type SettingsTab = 'look' | 'idle' | 'pages' | 'room' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
 
 interface TabSpec {
   id: SettingsTab;
@@ -139,6 +141,8 @@ export function Settings() {
     { id: 'look', label: 'Appearance', icon: 'sun' },
     { id: 'idle', label: 'Home & idle', icon: 'clock' },
     { id: 'pages', label: 'Pages', icon: 'grid' },
+    // One room's panel rather than a set of pages; see components/RoomSetup.tsx.
+    { id: 'room', label: 'Room mode', icon: 'sofa' },
     { id: 'devices', label: 'Devices', icon: 'tv' },
     ...(plex ? [{ id: 'plex' as const, label: 'Plex', icon: 'plex' }] : []),
     ...(voice ? [{ id: 'voice' as const, label: 'Voice & alerts', icon: 'mic' }] : []),
@@ -168,6 +172,10 @@ export function Settings() {
   useEffect(() => {
     strip.current?.querySelector('.is-active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }, [tab]);
+
+  // The room setup is a question at a time, and takes the whole screen while
+  // it is open: the other parts of Settings are not what is being asked.
+  if (roomSetupStep.value !== null) return <RoomSetup />;
 
   return (
     <div class="screen screen-enter">
@@ -203,6 +211,8 @@ export function Settings() {
             <IdlePane plex={plex} />
           ) : tab === 'pages' ? (
             <PagesPane plex={plex} />
+          ) : tab === 'room' ? (
+            <RoomSettings />
           ) : tab === 'devices' ? (
             <DevicesPane plex={plex} />
           ) : tab === 'plex' ? (
@@ -416,9 +426,19 @@ function IdlePane({ plex }: { plex: boolean }) {
 function PagesPane({ plex }: { plex: boolean }) {
   const arranged = Object.keys(prefs.value.pageLayouts).length;
   const panel = getPanelId();
+  const room = roomModeRoom.value;
 
   return (
     <>
+      {/* The switches below still work and are still kept; they are just not
+          what the panel is showing, and a switch that appears to do nothing
+          needs saying. */}
+      {room ? (
+        <div class="settings-note">
+          This panel is in room mode, so it shows <strong>{room.name}</strong> in place of these
+          pages. They are kept as they are, for when room mode is turned off.
+        </div>
+      ) : null}
       <Section
         title="Visible pages"
         help={
