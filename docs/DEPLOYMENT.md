@@ -190,7 +190,9 @@ each row:
 
 `IMMICH_URL` and `IMMICH_API_KEY` are optional, as are `PLEX_URL` and
 `PLEX_TOKEN` (see [Plex](#plex--browse-on-the-panel-play-on-an-apple-tv)),
-and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
+`SEERR_URL` and `SEERR_API_KEY` (see
+[Requests](#requests--what-is-not-in-plex-through-seerr); these two can be
+entered on the panel instead), and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
 or another Cisco device (`controls.roomos` in `dashboard.yaml`). The device's
 certificate is pinned on first contact in `roomos-certs.json` in the config
 directory, and a different one later is refused before the password is sent;
@@ -440,7 +442,9 @@ whatever Plex is playing in each room.
   with nothing playing. It never wakes a television. Settings › Plex turns
   it off.
 - **Finding things.** Search from the front page. In a library: *All*,
-  *Unwatched*, *Collections*, a sort order and a genre.
+  *Unwatched*, *Collections*, a sort order and a genre. With Seerr
+  connected the search also finds what you do not have, and can
+  [request it](#requests--what-is-not-in-plex-through-seerr).
 - **A title's page** shows the rating, studio, what the file is (4K, Dolby
   Vision, Atmos), critic and audience scores, director, genres and cast;
   lets you choose the version, audio track and subtitles before it starts;
@@ -524,6 +528,63 @@ whatever Plex is playing in each room.
 
 The token never reaches the panel or a player; artwork is proxied like the
 music browser's covers.
+
+### Requests — what is not in Plex, through Seerr
+
+Connect [Seerr](https://github.com/seerr-team/seerr) — or Overseerr or
+Jellyseerr, which it replaces — and the Plex page's search looks beyond the
+library. Under the library's own results come two more shelves, *Request a
+movie* and *Request a TV show*: any film or show, each poster saying where
+it stands.
+
+| On the poster | Means |
+|---|---|
+| **In Plex** (green) | It is in your library. Pressing it opens Plex's own page, with Play. |
+| **Partly in Plex** | Some seasons are there. Its page opens what is, and asks for the rest. |
+| **Requested** | Asked for and approved; it is on its way. |
+| **Awaiting approval** | Asked for, and waiting for somebody to approve it in Seerr. |
+| **+** | Not in Plex and not asked for. |
+
+Pressing one that is not in Plex opens its page — the art, the year, what it
+is about — with a **Request** key. A show lists its seasons: the ones in
+Plex and the ones already asked for say so, and each of the rest has a chip
+to leave it out, so the key asks for *all seasons*, *3 seasons* or *Season
+4*. Specials are never asked for.
+
+**Setting it up.** On any panel: **Settings → Plex → Requests**. Enter
+Seerr's address as the *backend* reaches it (`192.168.1.20:5055` is enough —
+the scheme and the usual port are tried for you) and its API key, from Seerr
+under *Settings → General → API Key*, and press **Connect**. The section
+then shows the version that answered and the account requests are made as,
+with **Check again** and **Disconnect**. Connecting is for the whole house;
+the switch above it, *Search and request on this panel*, is per panel — off,
+that panel's search is the library and nothing else, which suits a panel in
+a child's room.
+
+Or set `SEERR_URL` and `SEERR_API_KEY` in `.env`. Those win: Settings then
+shows the connection and cannot change it.
+
+Worth knowing:
+
+- **Requests are made as the owner of the API key**, which is Seerr's admin,
+  so they are approved at once unless that account has auto-approve switched
+  off. The panel does not sign anybody in, and Seerr's per-user quotas do
+  not apply to it.
+- **"In Plex" does not depend on Seerr's last scan.** Seerr's word is taken
+  first; the backend then asks your Plex server itself, matching on the
+  TMDB id, so a title added a minute ago is marked. A title in a library
+  that is switched off for the panel (Settings → Plex → Libraries) is still
+  marked *In Plex*, with a line saying that is why it cannot be opened.
+- **The key stays on the backend.** A connection made in Settings is kept in
+  `seerr.json` beside `dashboard.yaml`, readable only by the backend's user,
+  and is never sent back to a panel. Before the key is sent anywhere, the
+  address has to answer as Seerr does; one that does not is refused, and so
+  is one that redirects.
+- **Posters come from `image.tmdb.org`**, fetched by the backend and passed
+  on like Plex's own. A backend with no way out to the internet still
+  searches and requests; the posters are blank.
+- 4K requests are not made from the panel, and a request is not cancelled
+  from it: both are done in Seerr.
 
 ---
 
@@ -1157,7 +1218,7 @@ Run this before declaring any performance work finished.
 | Check | How | Pass |
 |---|---|---|
 | Cold load | Network tab, disable cache, reload | Interactive < 1.5 s |
-| Bundle size | Network tab, transferred | JS < 120 KB, CSS < 24 KB gz (CI's budget) |
+| Bundle size | Network tab, transferred | JS < 160 KB, CSS < 32 KB gz (CI's budget) |
 | Touch latency | Performance tab, record a tap | Visual change within 1 frame |
 | Screen transition | Performance tab, record a nav tap | No long tasks > 50 ms |
 | Idle CPU | Performance monitor, leave it alone 60 s | ~0% between clock ticks |

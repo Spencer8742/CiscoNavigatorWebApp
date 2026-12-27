@@ -38,6 +38,7 @@ import { keyLightFinder, mdcFinder, webosFinder } from '~/config/finders.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
+import { SeerrClient } from '~/seerr/client.ts';
 import { ImmichImages } from '~/immich/images.ts';
 import { Playlist } from '~/immich/playlist.ts';
 import { PushNotifier, PushRequestError } from '~/push/index.ts';
@@ -121,6 +122,26 @@ async function main(): Promise<void> {
   await push.start();
   const ttsAudio = new HaTtsProxy(env.ha);
   const mediaArt = new MediaArt();
+
+  /*
+   * Seerr: requesting what the Plex library does not have. Its address and
+   * key come from .env or from Settings, and what Settings stored is read
+   * here — with the other await, before anything below starts a timer.
+   *
+   * Plex and the hub are built further down, so both are reached for when
+   * they are needed rather than now.
+   */
+  const seerr = new SeerrClient(env.seerr, {
+    art: mediaArt,
+    file: join(dirname(env.configPath), 'seerr.json'),
+    plex: {
+      locate: (wanted, query, libraries) => plexClient?.locate(wanted, query, libraries) ?? Promise.resolve(new Map()),
+      seasons: (show) => plexClient?.seasons(show) ?? Promise.resolve(new Map()),
+    },
+    // A Seerr connected on one panel turns requesting on for all of them.
+    onChange: () => hub?.broadcastHealth(getHealth()),
+  });
+  await seerr.load();
 
   /* ── Immich ──────────────────────────────────────────────────────────────
      The playlist holds the slideshow position server-side, so RoomOS wiping
@@ -244,6 +265,7 @@ async function main(): Promise<void> {
     immich: env.immich.enabled ? (immichReachable ? 'connected' : 'disconnected') : 'disconnected',
     immichError: env.immich.enabled ? (immich.lastError?.message ?? null) : null,
     plex: env.plex.enabled,
+    seerr: seerr.enabled,
     sonos: env.sonos.enabled ? sonosClient.state : 'disabled',
     // A household we can reach but whose events never arrive is a specific,
     // actionable problem, and it outranks a stale connection error.
@@ -604,6 +626,7 @@ async function main(): Promise<void> {
 
     onBrowse: (req) => sonosBrowser.browse(req),
     onPlex: (req) => plex.handle(req),
+    onSeerr: (req) => seerr.handle(req),
     getPlexLive: () => {
       // A panel connecting is the moment to look: the last reading may be
       // from before the last one left.
@@ -1162,6 +1185,7 @@ async function main(): Promise<void> {
     log.info(`Home Assistant: ${env.ha.enabled ? env.ha.url : 'not configured'}`);
     log.info(`Immich: ${env.immich.enabled ? env.immich.url : 'not configured'}`);
     log.info(`Plex: ${env.plex.enabled ? env.plex.url : 'not configured'}`);
+    log.info(`Seerr: ${seerr.url ? `${seerr.url} (${seerr.source === 'env' ? 'from .env' : 'connected in Settings'})` : 'not connected'}`);
     log.info(`Push notifications: ${push.info().enabled ? `${push.count} device(s)` : 'unavailable'}`);
     log.info(
       `Sonos: ${env.sonos.host || (env.sonos.discovery ? 'discovering' : 'not configured')}`,

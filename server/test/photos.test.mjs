@@ -1501,6 +1501,8 @@ media:
       ['plexOtherPlayers', 0],
       ['plexServerDetails', 'false'],
       ['plexServerDetails', 0],
+      ['plexRequests', 'false'],
+      ['plexRequests', 0],
       // A speaker's id, from Sonos: held to the shape of an id like the rest.
       ['plexSound', 42],
       ['plexSound', ''],
@@ -1567,6 +1569,7 @@ media:
         'plexAutoSkip',
         'plexLibraries',
         'plexOtherPlayers',
+        'plexRequests',
         'plexRoom',
         'plexScreensaver',
         'plexServerDetails',
@@ -1590,6 +1593,7 @@ media:
     assert.equal(t.panel.prefs.plexScreensaver, true, 'nor did a string take Plex off the idle screen');
     assert.equal(t.panel.prefs.plexOtherPlayers, true, 'or hide the players that are not in the config');
     assert.equal(t.panel.prefs.plexServerDetails, true, 'or take the server\'s details off the page');
+    assert.equal(t.panel.prefs.plexRequests, true, 'or turn off asking for what is not in the library');
     assert.equal(t.panel.prefs.plexSound, null, 'and nothing that is not an id became the room\'s speaker');
     assert.equal(t.panel.prefs.plexLibraries, null, 'nor did a list that is not one take a library off the page');
     assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');

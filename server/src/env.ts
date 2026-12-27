@@ -104,6 +104,18 @@ export interface Env {
   };
 
   /**
+   * Seerr, for requesting what the Plex library does not have.
+   *
+   * Optional here: it can be connected from Settings instead, and is then
+   * kept beside the config. Set here, it wins and Settings only shows it.
+   */
+  seerr: {
+    url: string;
+    apiKey: string;
+    enabled: boolean;
+  };
+
+  /**
    * Web Push to home-screen devices. Always on: with no keys given, the
    * backend makes a pair and keeps it beside the config. See push/index.ts.
    */
@@ -177,6 +189,8 @@ export function loadEnv(): Env {
   const immichKey = str('IMMICH_API_KEY');
   const plexUrl = normalizeUrl(str('PLEX_URL'));
   const plexToken = str('PLEX_TOKEN').trim();
+  const seerrUrl = normalizeUrl(str('SEERR_URL'));
+  const seerrKey = str('SEERR_API_KEY').trim();
   // A bare address, not a URL: the port and paths are fixed by Sonos.
   const sonosHost = str('SONOS_HOST').trim();
   const sonosDiscovery = bool('SONOS_DISCOVERY');
@@ -230,6 +244,12 @@ export function loadEnv(): Env {
       enabled: Boolean(plexUrl && plexToken),
     },
 
+    seerr: {
+      url: seerrUrl,
+      apiKey: seerrKey,
+      enabled: Boolean(seerrUrl && seerrKey),
+    },
+
     push: {
       subject: pushSubject(str('PUSH_SUBJECT').trim()),
       publicKey: str('VAPID_PUBLIC_KEY').trim(),
@@ -263,6 +283,13 @@ export function loadEnv(): Env {
 
   if (!env.immich.enabled) {
     log.warn('IMMICH_URL / IMMICH_API_KEY not set — photo features are disabled.');
+  }
+
+  if (Boolean(seerrUrl) !== Boolean(seerrKey)) {
+    log.warn('Only one of SEERR_URL / SEERR_API_KEY is set — ignoring it. Set both, or connect Seerr in Settings.');
+  } else if (env.seerr.enabled && !/^https?:\/\//i.test(seerrUrl)) {
+    log.warn(`SEERR_URL="${seerrUrl}" has to start with http:// or https:// — ignoring it.`);
+    env.seerr.enabled = false;
   }
 
   if (str('COMPANION_URL')) {

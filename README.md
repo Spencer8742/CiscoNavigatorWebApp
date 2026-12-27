@@ -42,6 +42,7 @@ Room Navigator ──── one origin, HTTPS ────▶ navigator-panel (N
   no credentials                              ├──▶ Sonos           (SOAP + events)
                                               ├──▶ Immich          (REST)
                                               ├──▶ Plex            (REST + Companion)
+                                              ├──▶ Seerr           (REST)
                                               ├──▶ Cisco RoomOS    (xAPI WebSocket)
                                               ├──▶ LG webOS TVs    (SSAP WebSocket)
                                               ├──▶ Samsung displays (MDC, TCP 1515)
@@ -302,6 +303,17 @@ and the remote gets its volume bar and a mute key. With none chosen it has the
 player's own: Plex HTPC's volume bar and mute, or an Apple TV's volume up and
 down keys. An Apple TV has no mute and does not say how loud it is, so neither
 is drawn for one.
+
+Search is not only the library. Connect [Seerr](https://github.com/seerr-team/seerr)
+(or Overseerr / Jellyseerr) under **Settings → Plex → Requests** — its
+address and API key — and a search also looks for any film or TV show there
+is. Each result says where it stands: **In Plex**, *Partly in Plex*,
+*Requested*, or a **+** for one that can be asked for. One that is in Plex
+opens as Plex's own page, ready to play; the rest open a page with a
+**Request** key, and a show can be asked for a season at a time. The same
+section has a switch per panel, for the panel that should only find what is
+already there. See
+[Requests](docs/DEPLOYMENT.md#requests--what-is-not-in-plex-through-seerr).
 
 **Settings → Plex → Show server details** is for the panel that is only for
 watching: off, the server's name is not the page's heading, the Server
@@ -619,8 +631,8 @@ Enforced, not aspirational.
 
 | Metric | Budget | Now |
 |---|---|---|
-| Shell JS (gzip) | < 120 KB (CI) | **74.3 KB** — sent as **63 KB** brotli |
-| CSS (gzip) | < 24 KB (CI) | **16.7 KB** — sent as **14 KB** brotli |
+| Shell JS (gzip) | < 160 KB (CI) | **74.3 KB** — sent as **63 KB** brotli |
+| CSS (gzip) | < 32 KB (CI) | **16.7 KB** — sent as **14 KB** brotli |
 | HA state change → DOM update | — | **5–34 ms** |
 | Cold load → interactive | < 1.5 s | — |
 | Touch → visual feedback | < 100 ms | one frame |

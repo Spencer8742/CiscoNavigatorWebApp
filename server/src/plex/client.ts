@@ -19,6 +19,7 @@ import { PLEX_LIBRARIES_MAX, PLEX_SLEEP_MAX_MINUTES } from '@shared/protocol.ts'
 import { Companion, videoOf } from '~/plex/companion.ts';
 import { AUDIO, PLAYABLE, hasStream, kindOf, positionAt } from '~/plex/items.ts';
 import { PlexLibrary } from '~/plex/library.ts';
+import type { PlexLocated, PlexWanted } from '~/plex/library.ts';
 import { PlexLiveWatcher } from '~/plex/live.ts';
 import { PlexPlayers } from '~/plex/players.ts';
 import { ID_RE, PlexServer, messageOf, sleep } from '~/plex/server.ts';
@@ -255,6 +256,23 @@ export class PlexClient {
       default:
         throw new Error('Unknown Plex request');
     }
+  }
+
+  /* ── For Seerr ───────────────────────────────────────────────────────── */
+
+  /**
+   * Which of some titles are on the server: what marks a Seerr result as
+   * "In Plex". `libraries` is as a panel sent it. See `PlexLibrary.locate`.
+   */
+  locate(wanted: readonly PlexWanted[], query: string | null, libraries: unknown): Promise<Map<string, PlexLocated>> {
+    if (!this.enabled) return Promise.resolve(new Map());
+    return this.#library.locate(wanted, query, shownOf(libraries));
+  }
+
+  /** How many episodes of each season of a show are on the server. */
+  seasons(show: string): Promise<Map<number, number>> {
+    if (!this.enabled) return Promise.resolve(new Map());
+    return this.#library.seasons(show);
   }
 
   /* ── Players ─────────────────────────────────────────────────────────── */
