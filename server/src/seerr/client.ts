@@ -501,16 +501,18 @@ export class SeerrClient {
   /**
    * Ask for a title.
    *
-   * A show is asked for by season. With none named Seerr is told "all", and
-   * leaves out the ones it has or has been asked for already; with some
-   * named, those are sent as they are and Seerr does the same sifting.
+   * A show is asked for by season, and the seasons are always named: a
+   * request for a show that names none is refused here, not sent as "all of
+   * it". Twenty seasons should be something somebody chose, not what one
+   * press does. Seerr leaves out, of the ones named, those it has or has
+   * been asked for already.
    *
    * Seerr says why when it will not — a quota, a duplicate, a title its
    * owner has blocked — and that is passed on as it said it.
    */
   async #request(link: Link, id: number, media: SeerrMedia, rawSeasons: unknown, libraries: unknown): Promise<SeerrResult> {
     const body: Record<string, unknown> = { mediaType: media, mediaId: id };
-    if (media === 'tv') body['seasons'] = rawSeasons === undefined ? 'all' : seasonListOf(rawSeasons);
+    if (media === 'tv') body['seasons'] = seasonListOf(rawSeasons);
 
     const res = await this.#ask(link, 'POST', '/request', body);
     if (res.status === 202) throw new Error(saidBy(res) ?? 'Every season of that is in Plex or has been requested already');

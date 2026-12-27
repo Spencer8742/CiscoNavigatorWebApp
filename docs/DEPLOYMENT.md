@@ -547,9 +547,13 @@ it stands.
 
 Pressing one that is not in Plex opens its page — the art, the year, what it
 is about — with a **Request** key. A show lists its seasons: the ones in
-Plex and the ones already asked for say so, and each of the rest has a chip
-to leave it out, so the key asks for *all seasons*, *3 seasons* or *Season
-4*. Specials are never asked for.
+Plex and the ones already asked for say so, and each of the rest is picked
+by pressing it. Nothing is picked to begin with — the key reads *Choose
+seasons* until one is, then *Request Season 4* or *Request 3 seasons* — so
+a long show is never fetched whole by one press. *Select all* is there for
+when that is what is wanted. (A show with a single season left to be had
+has it picked already; there is nothing to choose.) Specials are never
+asked for.
 
 **Setting it up.** On any panel: **Settings → Plex → Requests**. Enter
 Seerr's address as the *backend* reaches it (`192.168.1.20:5055` is enough —
