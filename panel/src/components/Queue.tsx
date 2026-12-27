@@ -3,6 +3,7 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { browse } from '~/net/socket.ts';
 import { Artwork } from '~/components/Artwork.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { queues } from '~/state/players.ts';
 import { formatDuration } from '~/lib/format.ts';
 import * as act from '~/state/actions.ts';
@@ -40,6 +41,10 @@ export function Queue({
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [confirmClear, setConfirmClear] = useState(false);
+  // Both fade out when closed (lib/leave.ts): the queue itself, and the
+  // "are you sure" that comes and goes while the queue stays.
+  const layer = useSheetLayer();
+  const confirmLayer = useSheetLayer();
 
   /*
    * Reload whenever the backend says this queue changed.
@@ -102,7 +107,7 @@ export function Queue({
   const current = page?.current ?? null;
 
   return (
-    <div class="sheet-layer">
+    <div class="sheet-layer" ref={layer}>
       <div class="sheet-scrim" onPointerDown={onClose} />
 
       <div class="sheet queue-sheet" role="dialog" aria-label="Queue" aria-modal="true">
@@ -185,7 +190,7 @@ export function Queue({
       </div>
 
       {confirmClear ? (
-        <div class="sheet-layer is-nested">
+        <div class="sheet-layer is-nested" ref={confirmLayer}>
           <div class="sheet-scrim" onPointerDown={() => setConfirmClear(false)} />
           <div class="sheet play-sheet" role="dialog" aria-label="Clear the queue" aria-modal="true">
             <div class="sheet-head">

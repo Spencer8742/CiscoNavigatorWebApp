@@ -1,12 +1,13 @@
-import { useEffect, useRef } from 'preact/hooks';
-import type { ComponentChildren } from 'preact';
+import { useCallback, useEffect, useRef } from 'preact/hooks';
+import type { ComponentChildren, RefCallback } from 'preact';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
-import { markActivity } from '~/state/ui.ts';
+import { useLeave } from '~/lib/leave.ts';
+import { markActivity, sheetsOpen } from '~/state/ui.ts';
 
 /**
- * The detail sheet: a panel that slides up over the screen with an entity's
- * full controls.
+ * The detail sheet: a card that fades in over the screen with an entity's
+ * full controls, and fades out again when it is closed.
  *
  * A sheet rather than a separate route, because the context matters — you
  * opened *this* light from *this* room, and the dashboard staying visible
@@ -14,7 +15,11 @@ import { markActivity } from '~/state/ui.ts';
  * which is far more forgiving on a wall panel than hunting for a back button.
  *
  * Notes:
- *  - Enters with `transform`/`opacity` only. No height or top animation.
+ *  - Enters and leaves with `transform`/`opacity` only. No height or top
+ *    animation.
+ *  - Leaving is not this component's doing: its parent stops rendering it,
+ *    and `useSheetLayer` keeps the node on screen for the length of the fade
+ *    (lib/leave.ts). So every caller gets the fade without knowing of it.
  *  - The scrim is a flat colour by default; blur only when `ui.blur` is on,
  *    via the `--scrim` token (docs/ROOMOS.md §2).
  *  - Any interaction inside counts as activity, so the screensaver cannot
@@ -31,6 +36,7 @@ export interface SheetProps {
 
 export function Sheet({ title, subtitle, onClose, children, actions }: SheetProps) {
   const panel = useRef<HTMLDivElement | null>(null);
+  const layer = useSheetLayer();
 
   // Escape closes it. Irrelevant on the Navigator, essential when developing
   // in a desktop browser.
@@ -43,7 +49,7 @@ export function Sheet({ title, subtitle, onClose, children, actions }: SheetProp
   }, [onClose]);
 
   return (
-    <div class="sheet-layer" onPointerDown={() => markActivity()}>
+    <div class="sheet-layer" ref={layer} onPointerDown={() => markActivity()}>
       {/* Scrim. Pointer-down (not click) so dismissal feels immediate. */}
       <div class="sheet-scrim" onPointerDown={onClose} />
 
@@ -63,6 +69,78 @@ export function Sheet({ title, subtitle, onClose, children, actions }: SheetProp
       </div>
     </div>
   );
+}
+
+/**
+ * The ref every sheet's layer carries, this component's and the hand-built
+ * ones alike (the music browser, the queue, the pickers they open).
+ *
+ * It does two things a layer cannot do for itself: fades it out after its
+ * component has gone (lib/leave.ts), and keeps `sheetsOpen` true to what is
+ * on screen, which is how the nav comes to dim with the page.
+ */
+export function useSheetLayer(): RefCallback<HTMLDivElement> {
+  const fade = useLeave<HTMLDivElement>();
+  return useCallback(
+    (node: HTMLDivElement | null) => {
+      fade(node);
+      // After the commit, and after leave() has put a closing layer back.
+      queueMicrotask(countSheets);
+    },
+    [fade],
+  );
+}
+
+/** The layers on screen that are not on their way out, in document order. */
+function openLayers(): Element[] {
+  // Counted from the document rather than kept as a tally: a tally that
+  // missed one close would leave the nav dimmed, and unusable, for good.
+  // `closest` and not a class test, because a picker inside a closing sheet
+  // is going with it and carries no mark of its own.
+  return [...document.querySelectorAll('.sheet-layer')].filter((layer) => !layer.closest('.is-leaving'));
+}
+
+function countSheets(): void {
+  sheetsOpen.value = openLayers().length;
+}
+
+/**
+ * The nav's share of the scrim.
+ *
+ * A sheet's layer is the page, and stops where the nav begins: one drawn
+ * inside a screen cannot reach past it, and the rest are held to the same
+ * box so that every card is centred in the same space. Left at that, the
+ * page dims and the bar does not, which on a light theme is a bright band
+ * along one edge of a dimmed panel.
+ *
+ * So the nav is covered separately: one of these for each sheet that is
+ * open, because each sheet dims the page again and the bar has to keep up.
+ * They fade in and out on the same clock as the scrims they stand in for.
+ *
+ * A press here is a press outside the card, and does what one anywhere else
+ * outside it does. It is handed to the scrim of the sheet on top rather
+ * than closing anything itself, so a sheet that refuses to close just now
+ * (one that is busy) refuses here too.
+ */
+export function NavScrim() {
+  const count = sheetsOpen.value;
+  const pieces = [];
+  for (let i = 0; i < count; i++) pieces.push(<NavScrimPiece key={i} />);
+  return <>{pieces}</>;
+}
+
+function NavScrimPiece() {
+  const piece = useLeave<HTMLDivElement>();
+  return <div class="nav-scrim" ref={piece} onPointerDown={pressOutside} />;
+}
+
+function pressOutside(): void {
+  markActivity();
+  const layers = openLayers();
+  const top = layers[layers.length - 1];
+  // Nothing open after all: the count was stale, and this corrects it.
+  if (!top) countSheets();
+  else top.querySelector(':scope > .sheet-scrim')?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
 }
 
 /** A labelled group inside a sheet. */

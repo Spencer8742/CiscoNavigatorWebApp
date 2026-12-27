@@ -10,6 +10,7 @@ import { AppleTv } from '~/screens/AppleTv.tsx';
 import { Plex } from '~/screens/Plex.tsx';
 import { Media } from '~/screens/Media.tsx';
 import { TimerSheet } from '~/components/TimerSheet.tsx';
+import { NavScrim } from '~/components/Sheet.tsx';
 import { TimerAlerts } from '~/components/TimerAlerts.tsx';
 import { Photos } from '~/screens/Photos.tsx';
 import { Settings } from '~/screens/Settings.tsx';
@@ -165,10 +166,10 @@ export function App() {
       {!showScreensaver && !isSetup() && (navHidden.value || !prefs.value.showSettings) ? <RevealCorner /> : null}
 
       <EntitySheet />
-      {/* Same reasoning as the entity sheet, and the same reason it is HERE:
-          `.shell-main` is `position: relative; overflow: hidden`, so a sheet
-          mounted inside a screen is laid out against that box rather than the
-          viewport and ends up fighting the nav. */}
+      {/* Same reasoning as the entity sheet, and mounted beside it. Where a
+          sheet is mounted no longer changes where it is drawn: one inside a
+          screen is laid out against that screen, one out here is held to
+          the same box (components.css, "Clear of the nav"). */}
       <SourcesSheet />
       <DeviceSourceSheet />
       <DeviceAlertsSheet />
@@ -177,6 +178,9 @@ export function App() {
       {VOICE_ENABLED && !CAST && !NATIVE_WAKE && !isSetup() ? <AssistWakeListener /> : null}
       {VOICE_ENABLED ? <AssistSheet /> : null}
       <TimerSheet />
+      {/* The nav dims with the page behind any sheet, these or a screen's
+          own. After the shell, which is how its styles find the nav. */}
+      <NavScrim />
       <TimerAlerts />
       <Toast />
     </ErrorBoundary>

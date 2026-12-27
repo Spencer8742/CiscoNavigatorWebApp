@@ -6,7 +6,7 @@ import { PlexActivity } from '~/components/PlexRemote.tsx';
 import { RequestPage, SeerrShelves } from '~/components/PlexRequests.tsx';
 import type { SeerrMarks } from '~/components/PlexRequests.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
-import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
+import { OptionRow, Sheet, SheetSection, useSheetLayer } from '~/components/Sheet.tsx';
 import { boxOf, useGrowFrom, useStageArt } from '~/components/titlePage.ts';
 import type { Box } from '~/components/titlePage.ts';
 import { isSetup } from '~/net/auth.ts';
@@ -1329,8 +1329,9 @@ function TitlePage({
  */
 function PlayOn({ item, onClose }: { item: PlexItem; onClose: () => void }) {
   const [busy, setBusy] = useState(false);
+  const layer = useSheetLayer();
   return (
-    <div class="sheet-layer is-nested" onPointerDown={() => markActivity()}>
+    <div class="sheet-layer is-nested" ref={layer} onPointerDown={() => markActivity()}>
       <div class="sheet-scrim" onPointerDown={busy ? undefined : onClose} />
       <div class="sheet play-sheet" role="dialog" aria-label={`Play ${item.title}`} aria-modal="true">
         <div class="sheet-head">

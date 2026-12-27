@@ -4,6 +4,7 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { browse } from '~/net/socket.ts';
 import { Artwork } from '~/components/Artwork.tsx';
 import { CoverFlow } from '~/components/CoverFlow.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { KIND_ICON, KIND_LABEL, isExpandable } from '~/lib/media.ts';
 import { speakers } from '~/state/selectors.ts';
 import * as act from '~/state/actions.ts';
@@ -120,6 +121,7 @@ export function Browse({
   const [loading, setLoading] = useState(true);
   const [chosen, setChosen] = useState<MediaItem | null>(null);
   const [mode, setMode] = useState<ViewMode>(savedMode);
+  const layer = useSheetLayer();
   /**
    * Search only: the covers were dismissed for this set of results, so they
    * show as a list under the search box. A new search brings them back.
@@ -268,7 +270,7 @@ export function Browse({
   }, [immersive, chosen]);
 
   return (
-    <div class={immersive ? 'sheet-layer is-immersive' : 'sheet-layer'}>
+    <div class={immersive ? 'sheet-layer is-immersive' : 'sheet-layer'} ref={layer}>
       <div class="sheet-scrim" onPointerDown={onClose} />
 
       <div
@@ -740,6 +742,7 @@ function PlayOptions({
   onDone: () => void;
   onCancel: () => void;
 }) {
+  const layer = useSheetLayer();
   const choose = (fn: () => void): void => {
     fn();
     onDone();
@@ -749,7 +752,7 @@ function PlayOptions({
   const queueable = item.k !== 'radio';
 
   return (
-    <div class="sheet-layer is-nested">
+    <div class="sheet-layer is-nested" ref={layer}>
       <div class="sheet-scrim" onPointerDown={onCancel} />
       <div class="sheet play-sheet" role="dialog" aria-label={item.n} aria-modal="true">
         <div class="sheet-head">

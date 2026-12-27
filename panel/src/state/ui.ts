@@ -108,6 +108,16 @@ export const openDeviceSource = signal<string | null>(null);
  */
 export const openDeviceAlerts = signal<string | null>(null);
 
+/**
+ * How many sheets are on screen, one inside another counted separately.
+ *
+ * Nothing opens or closes a sheet by writing this: it is a count of what
+ * is there (components/Sheet.tsx keeps it), for the one thing that has to
+ * know without having opened any of them. The nav is outside every sheet's
+ * layer, and dims itself once for each (`NavScrim`).
+ */
+export const sheetsOpen = signal(0);
+
 /** Whether the Home Assistant Assist sheet is open. */
 export const assistOpen = signal(false);
 export const timersOpen = signal(false);

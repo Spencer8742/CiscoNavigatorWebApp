@@ -574,15 +574,34 @@
   pointer-events: none;
 }
 
-/* ── Sheet ────────────────────────────────────────────────────────────────*/
+/* ── Sheet ────────────────────────────────────────────────────────────────
+   A card in the middle of the page, as tall as what is in it, that fades in
+   and fades out again.
+
+   It used to be a slab rising from the bottom edge. A wall panel is used
+   with a whole arm, at eye height, and a control that arrives at the bottom
+   of the glass is the furthest thing on it from where the hand already is.
+
+   Still `transform` and `opacity` only, and still no shadow (tokens.css):
+   the scrim is what lifts the card off the page. */
 
 .sheet-layer {
+  /* How far the card stays from the edges of the layer. */
+  --sheet-gap: var(--s-5);
+
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  /* The layer is the page, not the glass: see "Clear of the nav" below. */
+  bottom: var(--nav-b, 0px);
+  left: var(--nav-l, 0px);
   z-index: 50;
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
+  /* The `--safe-*` are a phone's notch and home indicator (mobile.css). */
+  padding: calc(var(--sheet-gap) + var(--safe-t, 0px)) calc(var(--sheet-gap) + var(--safe-r, 0px))
+    calc(var(--sheet-gap) + var(--safe-b, 0px)) calc(var(--sheet-gap) + var(--safe-l, 0px));
 }
 
 .sheet-scrim {
@@ -602,19 +621,117 @@
 .sheet {
   position: relative;
   width: min(46rem, 100%);
-  max-height: 92%;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   background: var(--surface-2);
   border: 1px solid var(--border);
-  border-bottom: none;
-  border-radius: var(--r-xl) var(--r-xl) 0 0;
-  animation: sheet-in var(--t-base) var(--ease) both;
+  border-radius: var(--r-xl);
+  /* Not `both`: a transform left on the card when the animation ends would
+     make it the box every `position: fixed` descendant is laid out against,
+     and a picker opened from inside a sheet (the Plex remote's subtitles)
+     would be drawn inside the card instead of over the page. */
+  animation: sheet-in var(--t-base) var(--ease);
 }
 
 @keyframes sheet-in {
-  from { transform: translate3d(0, 100%, 0); }
-  to { transform: translate3d(0, 0, 0); }
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* Round on every side now, so whatever is last inside has to stop at the
+   corners: a list scrolled to its end otherwise pokes its last row through
+   them. */
+.sheet:not(.is-immersive) > :last-child {
+  border-bottom-right-radius: var(--r-xl);
+  border-bottom-left-radius: var(--r-xl);
+}
+
+/* ── Leaving ──
+   A sheet that has been closed is put back for the length of this fade
+   (lib/leave.ts, which waits for every animation named `*-out`). It is a
+   picture of a sheet by then: nothing in it can be pressed.
+
+   The scrim and the card fade, not the layer around them: an element that
+   is itself part-transparent stops `backdrop-filter` inside it from seeing
+   the page, and with `ui.blur` on the blur would snap off the moment the
+   fade began. */
+.sheet-layer.is-leaving {
+  pointer-events: none;
+}
+
+.sheet-layer.is-leaving .sheet-scrim {
+  animation: overlay-out var(--t-fast) var(--ease) both;
+}
+
+.sheet-layer.is-leaving .sheet {
+  animation: sheet-out var(--t-fast) var(--ease) both;
+}
+
+@keyframes overlay-out {
+  to { opacity: 0; }
+}
+
+@keyframes sheet-out {
+  to {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+}
+
+/* ── Clear of the nav ──
+   A sheet inside a screen is laid out against that screen, which already
+   stops at the nav. One mounted beside the shell (app.tsx: a light, a
+   timer, Assist) is laid out against the whole glass, and used to sit over
+   the bar where a screen's own sheet could not. Its layer stops at the nav
+   too now, so every card is centred in the same space.
+
+   Custom properties rather than `bottom` and `left` here, because they
+   inherit: a picker opened from inside one of these sheets is its own
+   layer, laid out against the glass again, and has to stop in the same
+   place. */
+.shell[data-nav='bottom']:not([data-kiosk]):not([data-nonav]) ~ .sheet-layer {
+  --nav-b: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+}
+
+.shell[data-nav='left']:not([data-kiosk]):not([data-nonav]) ~ .sheet-layer {
+  --nav-l: calc(var(--rail-w) + env(safe-area-inset-left, 0px));
+}
+
+/* The nav's share of the scrim (Sheet.tsx `NavScrim`): the strip no layer
+   reaches, dimmed to match, one piece for each sheet that is open. Without
+   a nav on screen there is no strip, and nothing to draw. */
+.nav-scrim {
+  display: none;
+  position: fixed;
+  z-index: 50;
+  background: var(--scrim);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  animation: scrim-in var(--t-fast) var(--ease) both;
+}
+
+.shell[data-nav='bottom']:not([data-kiosk]):not([data-nonav]) ~ .nav-scrim {
+  display: block;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: calc(var(--bar-h) + env(safe-area-inset-bottom, 0px));
+}
+
+.shell[data-nav='left']:not([data-kiosk]):not([data-nonav]) ~ .nav-scrim {
+  display: block;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--rail-w) + env(safe-area-inset-left, 0px));
+}
+
+.nav-scrim.is-leaving {
+  pointer-events: none;
+  animation: overlay-out var(--t-fast) var(--ease) both;
 }
 
 .sheet-head {
@@ -1338,10 +1455,10 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
   /* Wider than the other sheets. This one is a list you scan and page
      through, and the extra width is what lets all seven tabs sit on one row. */
   width: min(58rem, 100%);
-  /* Taller too: a short window means paging through a library four rows at a
-     time. */
-  height: 92%;
-  max-height: 92%;
+  /* As tall as the layer allows too: a short window means paging through a
+     library four rows at a time. A fixed height also means the card does not
+     grow from its middle as the results arrive. */
+  height: 100%;
 }
 
 .browse-tabs {
@@ -1896,8 +2013,7 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
 
 .queue-sheet {
   width: min(58rem, 100%);
-  height: 92%;
-  max-height: 92%;
+  height: 100%;
 }
 
 .queue-row {
@@ -2366,6 +2482,11 @@ html[data-theme='light'] .forecast-symbol[data-weather="clear"] { color: #5b8fa8
    finds them as they were; one bar with one way out replaces them. The
    backdrop is a static gradient, not a blur (docs/ROOMOS.md: blur is
    opt-in and off by default). */
+
+/* Edge to edge: this one is the screen, not a card on it. */
+.sheet-layer.is-immersive {
+  padding: 0;
+}
 
 .sheet-layer.is-immersive .sheet-scrim {
   background: var(--bg);

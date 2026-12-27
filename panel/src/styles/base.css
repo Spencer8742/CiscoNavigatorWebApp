@@ -404,7 +404,12 @@ html[data-setup] body {
    shrink the type — which is why this is a height query and adjusts padding
    and optional furniture rather than the scale. */
 @media (max-height: 34rem) {
-  .shell {
+  /* A sheet's layer and the nav's scrim are siblings of the shell, not
+     inside it, and meet at the bar (components.css): they need the same
+     number to meet at it. */
+  .shell,
+  .sheet-layer,
+  .nav-scrim {
     --bar-h: 3.75rem;
   }
 
