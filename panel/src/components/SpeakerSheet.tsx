@@ -1,6 +1,7 @@
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Slider } from '~/components/Slider.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { useGroupVolume, volumeMembers } from '~/components/GroupVolume.tsx';
 import * as act from '~/state/actions.ts';
 import { speakers, type SpeakerInfo } from '~/state/selectors.ts';
@@ -55,9 +56,10 @@ export function SpeakerSheet({
   onClose: () => void;
 }) {
   const sleeping = player.sleepAt !== null && player.sleepAt > Date.now();
+  const layer = useSheetLayer();
 
   return (
-    <div class="sheet-layer">
+    <div class="sheet-layer" ref={layer}>
       <div class="sheet-scrim" onPointerDown={onClose} />
       <div class="sheet" role="dialog" aria-label={`${player.name} settings`} aria-modal="true">
         <div class="sheet-head">

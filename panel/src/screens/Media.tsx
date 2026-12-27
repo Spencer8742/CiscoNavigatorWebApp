@@ -17,6 +17,7 @@ import { PlayerPicker } from '~/components/PlayerPicker.tsx';
 import { Browse } from '~/components/Browse.tsx';
 import { Queue } from '~/components/Queue.tsx';
 import { Progress } from '~/components/Progress.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { getToken } from '~/net/auth.ts';
 import { health, startScreensaver } from '~/state/ui.ts';
 import * as act from '~/state/actions.ts';
@@ -544,8 +545,9 @@ function HandoffSheet({
 }) {
   const current = new Set(player.members.length > 0 ? player.members : [player.id]);
   const choices = speakers.value.filter((speaker) => !speaker.isGroup && speaker.available && !current.has(speaker.id));
+  const layer = useSheetLayer();
   return (
-    <div class="sheet-layer">
+    <div class="sheet-layer" ref={layer}>
       <div class="sheet-scrim" onPointerDown={onClose} />
       <div class="sheet group-sheet" role="dialog" aria-label="Move playback" aria-modal="true">
         <div class="sheet-head">

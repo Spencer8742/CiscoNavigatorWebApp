@@ -59,10 +59,24 @@ html[data-scroll='native'] .assist-exchange {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
-/* Sheets slide up from the bottom edge, so their last row would sit under
-   the indicator too. */
-.sheet {
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+/* A sheet beside the shell (app.tsx) is laid out against the glass, not
+   inside the padding above, so its card steps in from the notch and the
+   indicator itself. Inherited, so a picker opened from inside it does too.
+   A side with the bar or the rail on it needs none: the layer already stops
+   there (components.css). */
+.shell ~ .sheet-layer {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+}
+
+.shell[data-nav='bottom']:not([data-kiosk]):not([data-nonav]) ~ .sheet-layer {
+  --safe-b: 0px;
+}
+
+.shell[data-nav='left']:not([data-kiosk]):not([data-nonav]) ~ .sheet-layer {
+  --safe-l: 0px;
 }
 
 /* ── Toast ────────────────────────────────────────────────────────────────
@@ -91,6 +105,18 @@ html[data-scroll='native'] .assist-exchange {
   .toast {
     --bar-h: max(3.75rem, 52px);
     max-width: calc(100vw - 2 * var(--s-4));
+  }
+
+  /* So do a sheet, which stops at the bar, and the scrim that covers the
+     bar; and on a screen this narrow the card keeps less of it for its
+     margin. */
+  .sheet-layer,
+  .nav-scrim {
+    --bar-h: max(3.75rem, 52px);
+  }
+
+  .sheet-layer {
+    --sheet-gap: var(--s-3);
   }
 
   /* A phone's gutter. 2rem either side was 15% of a 375px screen gone to
@@ -202,7 +228,7 @@ html[data-scroll='native'] .assist-exchange {
   }
 
   /* ── Sheets ──
-     Full width already; a little less padding gives the content the room. */
+     A little less padding gives the content the room. */
   .sheet-head {
     padding: var(--s-4) var(--s-4) var(--s-3);
   }
