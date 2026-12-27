@@ -847,6 +847,27 @@ export interface AppleTvSwipe {
   durationMs: number;
 }
 
+/**
+ * One step of a finger on an Apple TV's touch surface, sent as it happens.
+ *
+ * A swipe used to be sent whole, once the finger had lifted, and replayed to
+ * the Apple TV at one even speed: nothing moved until you let go, and then it
+ * moved without the flick you had given it. These go while the finger is
+ * still down, so the Apple TV follows it, and works out for itself how far to
+ * coast from the way the finger left.
+ */
+export interface AppleTvTouch {
+  phase: 'start' | 'move' | 'end';
+  /** 0–1000 across and down the touch surface. Whole numbers. */
+  x: number;
+  y: number;
+  /**
+   * Milliseconds since the finger came down, by the panel's own clock: when
+   * the finger was there, which is not when the message arrives.
+   */
+  at: number;
+}
+
 export interface KeyLightState {
   id: string;
   name: string;
@@ -1443,7 +1464,9 @@ export type ClientMessage =
   | { t: 'music'; id: number; cmd: MusicCommand }
   /** Drive or pair a configured Apple TV. */
   | { t: 'apple-tv'; id: number; appleTv: string; op: AppleTvCommand }
+  /** A whole swipe, replayed. Only a page loaded before `apple-tv-touch` existed sends it. */
   | ({ t: 'apple-tv-swipe'; id: number; appleTv: string } & AppleTvSwipe)
+  | ({ t: 'apple-tv-touch'; id: number; appleTv: string } & AppleTvTouch)
   | { t: 'apple-tv-app'; id: number; appleTv: string; app: string }
   | { t: 'apple-tv-pair'; id: number; appleTv: string; op: 'begin' | 'pin' | 'cancel'; pin?: string }
   /** Ask for the next N slideshow photos. */

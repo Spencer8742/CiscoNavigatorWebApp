@@ -668,8 +668,8 @@ export function appleTvCommand(appleTv: string, op: import('@shared/protocol.ts'
   return send({ t: 'apple-tv', id: nextId(), appleTv, op });
 }
 
-export function appleTvSwipe(appleTv: string, gesture: import('@shared/protocol.ts').AppleTvSwipe): boolean {
-  return send({ t: 'apple-tv-swipe', id: nextId(), appleTv, ...gesture });
+export function appleTvTouch(appleTv: string, touch: import('@shared/protocol.ts').AppleTvTouch): boolean {
+  return send({ t: 'apple-tv-touch', id: nextId(), appleTv, ...touch });
 }
 
 export function launchAppleTvApp(appleTv: string, app: string): boolean {

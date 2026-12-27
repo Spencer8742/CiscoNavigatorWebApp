@@ -10,6 +10,7 @@ import type {
   BackendHealth,
   AppleTvCommand,
   AppleTvSwipe,
+  AppleTvTouch,
   AppleTvState,
   AssistResult,
   BrowseRequest,
@@ -126,6 +127,12 @@ export interface HubDeps {
   getAppleTvs: () => AppleTvState[];
   onAppleTv?: (device: string, op: AppleTvCommand) => Promise<string | null>;
   onAppleTvSwipe?: (device: string, gesture: AppleTvSwipe) => Promise<string | null>;
+  /**
+   * One step of a finger on an Apple TV's touch surface. Called in the order
+   * the steps arrived, and has to pass each on before it first waits for
+   * anything: that order is all that keeps a move behind its start.
+   */
+  onAppleTvTouch?: (device: string, touch: AppleTvTouch) => Promise<string | null>;
   onAppleTvApp?: (device: string, app: string) => Promise<string | null>;
   onAppleTvPair?: (device: string, op: 'begin' | 'pin' | 'cancel', pin?: string) => Promise<string | null>;
   /**
@@ -449,6 +456,13 @@ export class Hub {
         if (!this.#deps.onAppleTvSwipe) return;
         const problem = await this.#deps.onAppleTvSwipe(msg.appleTv, msg);
         if (problem) this.#send(panel, { t: 'error', ref: msg.id, code: 'apple_tv_swipe_failed', message: problem });
+        break;
+      }
+
+      case 'apple-tv-touch': {
+        if (!this.#deps.onAppleTvTouch) return;
+        const problem = await this.#deps.onAppleTvTouch(msg.appleTv, msg);
+        if (problem) this.#send(panel, { t: 'error', ref: msg.id, code: 'apple_tv_touch_failed', message: problem });
         break;
       }
 

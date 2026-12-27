@@ -39,3 +39,10 @@ class MediaType(Enum):
     Video = 1
     Music = 2
     TV = 3
+
+
+class TouchAction(Enum):
+    Press = 1
+    Hold = 3
+    Release = 4
+    Click = 5

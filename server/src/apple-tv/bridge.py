@@ -19,7 +19,7 @@ from typing import Any, Awaitable, Callable
 import aiohttp
 import pyatv
 from pyatv import exceptions
-from pyatv.const import PairingRequirement, Protocol
+from pyatv.const import PairingRequirement, Protocol, TouchAction
 from pyatv.storage.file_storage import FileStorage
 
 try:
@@ -70,8 +70,9 @@ MRP_TUNNEL = os.environ.get("APPLE_TV_MRP_TUNNEL", "auto").strip().lower()
 
 # Companion drives the buttons on a healthy Apple TV, but it is not the only
 # thing that can: MRP carries every direction, playback and volume command too,
-# and power with it. Only the screensaver, app shortcuts and swipe are
-# Companion's alone. So when Companion will not connect, the remote does not
+# and power with it. Only the screensaver, app shortcuts and the touch
+# surface are Companion's alone, and the pad gets by without the last: see
+# touch_keys(). So when Companion will not connect, the remote does not
 # have to go with it — pyatv fails the whole connect over one bad protocol, and
 # dropping that protocol is what keeps the rest.
 # "auto" lets the bridge drop it, "disable" never uses it, "force" keeps it
@@ -81,6 +82,21 @@ COMPANION = os.environ.get("APPLE_TV_COMPANION", "auto").strip().lower()
 # What Companion alone can do, so a button it owns fails saying that rather
 # than looking like a dead remote.
 COMPANION_ONLY = {"screensaver"}
+
+# A finger on the pad is sent as it moves, not replayed once it has lifted.
+#
+# Seconds of silence after which a finger that is still down is lifted for it.
+# The panel says when one lifts; a page that was closed mid-swipe, or a socket
+# that dropped, never will, and the Apple TV would be left holding the touch.
+TOUCH_IDLE = seconds("APPLE_TV_TOUCH_IDLE", 3.0)
+# How far behind the clock a finger's first event is stamped, in nanoseconds.
+# Its later events are stamped by how long after the first the finger made
+# them, and none may be stamped ahead of the clock; this is the room for one
+# that crossed the network quicker than the first did. See touch_send().
+TOUCH_SLACK = 50_000_000
+# Without Companion there is no touch surface to send to, only the direction
+# buttons. This much travel, of the surface's 1000, is one press of one.
+TOUCH_STEP = 200
 
 # Who the bridge says it is when it introduces itself over Companion. pyatv's
 # defaults claim an iPhone X on iOS 14.7.1 and a device id of FF:70:79:61:74:76
@@ -294,6 +310,33 @@ def is_dropped_connection(exc: BaseException) -> bool:
     return isinstance(exc, CREDENTIAL_ERRORS + DROPPED_ERRORS)
 
 
+def touch_api(atv: Any) -> Any:
+    """pyatv's Companion connection, when a touch can be stamped through it.
+
+    pyatv stamps a touch event with the moment it sends it, and that is not
+    when the finger was there: every event has crossed a browser, a WebSocket
+    and a pipe to get here, and two that left a frame apart can arrive
+    together. The Apple TV works out how fast the finger was going from those
+    stamps, so a flick that arrived in a bunch reads as a fling and one that
+    arrived late reads as a finger that stopped. The panel sends its own clock
+    with every step, and one level under pyatv's touch interface is the only
+    place it can be passed on.
+
+    That level is private to pyatv 0.18, so it is looked for and never
+    assumed. Without it the events go through the public call instead, stamped
+    as they are sent.
+    """
+    try:
+        api = atv.touch.main_instance.api
+    except Exception:
+        return None
+    if callable(getattr(api, "_send_event", None)) and isinstance(
+        getattr(api, "_base_timestamp", None), int
+    ):
+        return api
+    return None
+
+
 @dataclass
 class Device:
     id: str
@@ -332,6 +375,46 @@ class Device:
     # This device's poll round, while one is running. See poll().
     polling: Any = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # The finger on this device's touch surface, while one is down, and the
+    # steps of it that have arrived and not yet been sent. See touch().
+    finger: "Finger | None" = None
+    touches: list["TouchStep"] = field(default_factory=list)
+    touching: Any = None
+    touch_wake: asyncio.Event = field(default_factory=asyncio.Event)
+    # Set when a touch could not be started or was cut off, so the rest of it
+    # is not sent as if it were a new one. The next start clears it.
+    touch_dead: bool = False
+
+
+@dataclass
+class TouchStep:
+    """One step of a touch, as the panel sent it."""
+
+    phase: str
+    x: int
+    y: int
+    # Milliseconds since the finger came down, by the panel's clock.
+    at: float
+    # Answered when a start has been sent or refused; nothing waits on the rest.
+    done: "asyncio.Future[None] | None" = None
+
+
+@dataclass
+class Finger:
+    """A finger that is down, as far as the Apple TV has been told."""
+
+    x: int
+    y: int
+    # The connection it came down on. A touch does not outlive it.
+    atv: Any = None
+    # pyatv's Companion connection, when an event can be stamped through it,
+    # and what the Apple TV's touch clock read when this finger's own clock
+    # read zero. See touch_api().
+    api: Any = None
+    origin: int = 0
+    stamp: int = 0
+    # Companion is not carrying this one: travel is pressed as directions.
+    keys: bool = False
 
 
 class Listener:
@@ -580,8 +663,9 @@ class Bridge:
         if device.companion_disabled:
             device.error = (
                 f"{device.name} would not answer Companion, so the buttons are going "
-                "over AirPlay instead. App shortcuts, swipe and the screensaver button "
-                "are unavailable until it answers again."
+                "over AirPlay instead. App shortcuts and the screensaver button are "
+                "unavailable until it answers again, and a swipe on the pad presses "
+                "the direction buttons."
             )
         elif device.tunnel_disabled:
             routing = await off_subnet(device.host)
@@ -772,6 +856,13 @@ class Bridge:
         self.spawn(self.connect(device))
 
     async def close_device(self, device: Device) -> None:
+        if device.touching is not None:
+            device.touching.cancel()
+        device.finger = None
+        for step in device.touches:
+            if step.done is not None and not step.done.done():
+                step.done.set_exception(RuntimeError(f"{device.name} is not connected."))
+        device.touches.clear()
         await self.close_pairing(device)
         if device.atv is not None:
             device.atv.close()
@@ -953,6 +1044,225 @@ class Bridge:
             timeout=COMMAND_TIMEOUT + duration / 1000,
         )
 
+    def touch(self, device: Device, message: dict[str, Any]) -> "asyncio.Future[None] | None":
+        """Take one step of a touch, in the order it arrived.
+
+        Nothing here waits. Requests run as tasks of their own, and all that
+        keeps a touch's steps in order is that each one is queued before its
+        task first gives way; one task per device then sends them.
+        """
+        phase, x, y, at = (message.get(key) for key in ("phase", "x", "y", "at"))
+        if (
+            phase not in ("start", "move", "end")
+            or not all(type(value) is int and 0 <= value <= 1000 for value in (x, y))
+            or type(at) not in (int, float)
+            or not 0 <= at < float("inf")
+        ):
+            raise RuntimeError("Touch is invalid")
+        done = self.loop.create_future() if phase == "start" else None
+        step = TouchStep(phase, x, y, float(at), done)
+        waiting = device.touches
+        if phase == "move" and waiting and waiting[-1].phase == "move":
+            # Once a position is waiting, only the newest is worth sending.
+            waiting[-1] = step
+        else:
+            waiting.append(step)
+        device.touch_wake.set()
+        if device.touching is None or device.touching.done():
+            device.touching = self.spawn(self.touch_lane(device))
+        return done
+
+    async def touch_lane(self, device: Device) -> None:
+        """Send a device's touch steps, oldest first, until its finger is up."""
+        while True:
+            if not device.touches:
+                if device.finger is None:
+                    return
+                device.touch_wake.clear()
+                try:
+                    await asyncio.wait_for(device.touch_wake.wait(), TOUCH_IDLE)
+                except asyncio.TimeoutError:
+                    trace(f"[{device.id}] a touch went quiet without lifting; lifting it")
+                    await self.touch_lift(device)
+                continue
+            step = device.touches.pop(0)
+            try:
+                await self.touch_step(device, step)
+            except asyncio.CancelledError:
+                # The device was closed under it. Whoever asked still gets an answer.
+                if step.done is not None and not step.done.done():
+                    step.done.set_exception(RuntimeError(f"{device.name} is not connected."))
+                raise
+            except Exception as exc:
+                # One failure ends the touch. What is left of it would
+                # otherwise arrive as a touch of its own, begun mid-swipe.
+                device.finger = None
+                device.touch_dead = True
+                if step.done is not None and not step.done.done():
+                    step.done.set_exception(exc)
+                else:
+                    trace(f"[{device.id}] touch failed: {describe(exc, device)}")
+            else:
+                if step.done is not None and not step.done.done():
+                    step.done.set_result(None)
+
+    async def touch_step(self, device: Device, step: TouchStep) -> None:
+        if step.phase == "start":
+            # A finger still down from before lost its ending on the way here.
+            await self.touch_lift(device)
+            device.touch_dead = False
+        elif device.touch_dead:
+            return
+        finger = device.finger
+        if finger is None:
+            # A start; or a move from a finger that was lifted for going
+            # quiet and is still there, which begins again where it now is.
+            if step.phase != "end":
+                await self.touch_down(device, step)
+            return
+        try:
+            if finger.keys:
+                await self.touch_keys(device, finger, step)
+            else:
+                mode = TouchAction.Release if step.phase == "end" else TouchAction.Hold
+                await self.touch_send(device, finger, step.x, step.y, step.at, mode)
+        except Exception:
+            if device.atv is None:
+                # Lost mid-swipe. Have the connection back for the next one.
+                self.spawn(self.connect(device, RECONNECT_TIMEOUT, degrade=False))
+            raise
+        if step.phase == "end":
+            device.finger = None
+
+    async def touch_down(self, device: Device, step: TouchStep) -> None:
+        atv = device.atv
+        if atv is not None:
+            finger = Finger(step.x, step.y, atv)
+            if device.companion_disabled:
+                finger.keys = True
+                device.finger = finger
+                return
+            finger.api = touch_api(atv)
+            if finger.api is not None:
+                # What the Apple TV's touch clock read when the finger's read zero.
+                finger.origin = (
+                    time.time_ns()
+                    - finger.api._base_timestamp
+                    - int(step.at * 1_000_000)
+                    - TOUCH_SLACK
+                )
+            try:
+                await self.touch_send(device, finger, step.x, step.y, step.at, TouchAction.Press)
+            except exceptions.NotSupportedError:
+                # No touch surface on this connection. The buttons will do.
+                finger.keys = True
+            except Exception as exc:
+                if not is_dropped_connection(exc):
+                    raise
+                finger = None
+            if finger is not None:
+                device.finger = finger
+                return
+        # Reconnecting takes seconds and the finger that asked has moved on by
+        # then, so this swipe is not played late: the connection is brought
+        # back for the next one, and the panel is told to make it.
+        await self.connect(device, RECONNECT_TIMEOUT, degrade=False)
+        if device.atv is None:
+            raise RuntimeError(self.unavailable(device))
+        raise RuntimeError(f"{device.name} had to reconnect. Swipe again.")
+
+    async def touch_send(
+        self, device: Device, finger: Finger, x: int, y: int, at: float | None, mode: Any
+    ) -> None:
+        """Send one touch event, stamped with when the finger was there."""
+        atv = device.atv
+        if atv is None or atv is not finger.atv:
+            # The connection this finger came down on has gone. Its events are
+            # not sent on another: to the Apple TV that is a different remote.
+            raise RuntimeError(self.unavailable(device))
+        try:
+            if finger.api is None:
+                await asyncio.wait_for(atv.touch.action(x, y, mode), COMMAND_TIMEOUT)
+            else:
+                now = time.time_ns() - finger.api._base_timestamp
+                stamp = now if at is None else finger.origin + int(at * 1_000_000)
+                if stamp > now:
+                    # The two clocks were matched by an event that took longer
+                    # to arrive than this one has, by more than TOUCH_SLACK.
+                    # Nothing is stamped ahead of the clock: match them again.
+                    finger.origin -= stamp - now
+                    stamp = now
+                if finger.stamp:
+                    # Never the same instant twice: that is infinite speed.
+                    stamp = max(stamp, finger.stamp + 1_000_000)
+                await asyncio.wait_for(
+                    finger.api._send_event(
+                        "_hidT",
+                        {"_ns": stamp, "_tFg": 1, "_cx": x, "_tPh": mode.value, "_cy": y},
+                    ),
+                    COMMAND_TIMEOUT,
+                )
+                finger.stamp = stamp
+        except Exception as exc:
+            if is_dropped_connection(exc):
+                await self.drop(device, atv, exc)
+                await self.publish(device)
+            raise
+        finger.x, finger.y = x, y
+
+    async def touch_keys(self, device: Device, finger: Finger, step: TouchStep) -> None:
+        """Turn a finger's travel into presses of the direction buttons."""
+        while True:
+            dx, dy = step.x - finger.x, step.y - finger.y
+            if max(abs(dx), abs(dy)) < TOUCH_STEP:
+                return
+            # Each press starts the count across it afresh, so a swipe that
+            # drifts off its line does not turn a corner as it ends.
+            if abs(dx) >= abs(dy):
+                op = "right" if dx > 0 else "left"
+                finger.x += TOUCH_STEP if dx > 0 else -TOUCH_STEP
+                finger.y = step.y
+            else:
+                op = "down" if dy > 0 else "up"
+                finger.y += TOUCH_STEP if dy > 0 else -TOUCH_STEP
+                finger.x = step.x
+            await self.perform(
+                device, "remote", lambda atv, op=op: getattr(atv.remote_control, op)()
+            )
+
+    async def touch_lift(self, device: Device) -> None:
+        """Lift a finger the panel never said had lifted."""
+        finger, device.finger = device.finger, None
+        if finger is None or finger.keys:
+            return
+        try:
+            await self.touch_send(device, finger, finger.x, finger.y, None, TouchAction.Release)
+        except Exception as exc:
+            trace(f"[{device.id}] could not lift a touch: {describe(exc, device)}")
+
+    async def touch_request(self, message: dict[str, Any]) -> None:
+        """One step of a touch. Only a step that carries an id is answered.
+
+        A failure here is not written on the device the way a failed button
+        press is: "swipe again" is not a state the Apple TV is in.
+        """
+        request_id = message.get("id")
+        device = self.devices.get(str(message.get("device")))
+        try:
+            if device is None:
+                raise RuntimeError("Apple TV is not configured")
+            done = self.touch(device, message)
+            if done is not None:
+                await done
+        except Exception as exc:
+            reason = describe(exc, device)
+            trace(f"[{message.get('device')}] touch failed: {reason}")
+            if request_id is not None:
+                emit({"t": "response", "id": request_id, "ok": False, "error": reason})
+            return
+        if request_id is not None:
+            emit({"t": "response", "id": request_id, "ok": True})
+
     async def launch_app(self, device: Device, bundle_id: str, name: str) -> None:
         if device.companion_disabled:
             raise RuntimeError(
@@ -1081,6 +1391,9 @@ class Bridge:
 
     async def request(self, message: dict[str, Any]) -> None:
         request_id = message.get("id")
+        if message.get("t") == "touch":
+            await self.touch_request(message)
+            return
         try:
             kind = message.get("t")
             if kind == "discover":
@@ -1296,8 +1609,9 @@ async def probe(host: str, storage_file: str, identifier: str | None, debug: boo
             print("Companion is not answering, but AirPlay is.", flush=True)
             print("The bridge connects without Companion, and the buttons go over", flush=True)
             print("AirPlay instead: directions, select, menu, home, playback, volume", flush=True)
-            print("and power all work. App shortcuts, swipe and the screensaver button", flush=True)
-            print("are Companion's alone and stay unavailable until it answers again.", flush=True)
+            print("and power all work. App shortcuts and the screensaver button are", flush=True)
+            print("Companion's alone and stay unavailable until it answers again; a swipe", flush=True)
+            print("on the pad presses the direction buttons until then.", flush=True)
             print("Nothing here needs re-pairing.", flush=True)
         elif culprits:
             print(f"Not answering: {', '.join(culprits)}.", flush=True)

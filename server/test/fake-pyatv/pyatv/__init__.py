@@ -11,6 +11,7 @@ the bridge makes of it.
 import asyncio
 import json
 import os
+import time
 from typing import Any
 
 import aiohttp
@@ -22,6 +23,7 @@ from pyatv.const import (
     PairingRequirement,
     PowerState,
     Protocol,
+    TouchAction,
 )
 
 __all__ = ["scan", "connect", "pair", "exceptions"]
@@ -176,14 +178,63 @@ class Power:
         self.atv.pressed.append("power_off")
 
 
+class CompanionApi:
+    """The one level under the touch interface that pyatv 0.18 keeps private.
+
+    The bridge reaches for it to stamp a touch with the finger's own clock,
+    which the public call has no argument for. It has the two names the bridge
+    looks for and nothing else.
+    """
+
+    def __init__(self, atv):
+        self.atv = atv
+        # When touch was set up on this connection; a stamp is nanoseconds
+        # since. Recent, as it is on a real one — and so that the stamps stay
+        # small enough for the tests, which read them as JSON, to read exactly.
+        self._base_timestamp = time.time_ns() - 5_000_000_000
+
+    async def _send_event(self, identifier, content):
+        note(
+            "touch",
+            via="stamped",
+            identifier=identifier,
+            x=content["_cx"],
+            y=content["_cy"],
+            phase=TouchAction(content["_tPh"]).name,
+            ns=content["_ns"],
+            fingers=content["_tFg"],
+        )
+        await misbehave(control().get("touch", "ok"), "touch", self.atv)
+
+
+class CompanionTouch:
+    def __init__(self, atv):
+        self.api = CompanionApi(atv)
+
+
 class Touch:
     def __init__(self, atv):
         self.atv = atv
+        self._companion = CompanionTouch(atv)
+
+    @property
+    def main_instance(self):
+        # "touchClock": false is a pyatv whose insides have moved on: the
+        # bridge must then get by on the public call below.
+        if control().get("touchClock", True) is False:
+            raise exceptions.NotSupportedError()
+        return self._companion
 
     async def swipe(self, start_x, start_y, end_x, end_y, duration):
         note("swipe", args=[start_x, start_y, end_x, end_y, duration])
         await misbehave(control().get("command", "ok"), "swipe", self.atv)
         self.atv.pressed.append("swipe")
+
+    async def action(self, x, y, mode):
+        if control().get("touch") == "unsupported":
+            raise exceptions.NotSupportedError()
+        note("touch", via="public", x=x, y=y, phase=mode.name)
+        await misbehave(control().get("touch", "ok"), "touch", self.atv)
 
 
 class Apps:

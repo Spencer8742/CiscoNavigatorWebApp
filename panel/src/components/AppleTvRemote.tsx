@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
-import { appleTvCommand, appleTvSwipe, launchAppleTvApp, pairAppleTv } from '~/net/socket.ts';
+import { appleTvCommand, appleTvTouch, launchAppleTvApp, pairAppleTv } from '~/net/socket.ts';
+import { padTouch, type PadTouch } from '~/lib/touchpad.ts';
 import { markActivity } from '~/state/ui.ts';
 import { getToken } from '~/net/auth.ts';
 import { controlsConfig } from '~/config/index.ts';
@@ -189,44 +190,45 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
   );
 }
 
-interface DragGesture {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  currentX: number;
-  currentY: number;
-  startedAt: number;
-}
-
+/**
+ * The pad. The gesture itself — what a finger on it means to the Apple TV —
+ * is lib/touchpad.ts; this is the element, and the glow under the finger.
+ *
+ * Nothing here is state. A finger moves sixty times a second, and each of
+ * those is a message to send and a glow to move, not a reason to render: both
+ * are written straight to the elements, the way Slider does it.
+ */
 function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) => void }) {
-  const [drag, setDrag] = useState<DragGesture | null>(null);
-  const point = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    return {
-      x: Math.round(Math.max(0, Math.min(1000, ((event.clientX - rect.left) / rect.width) * 1000))),
-      y: Math.round(Math.max(0, Math.min(1000, ((event.clientY - rect.top) / rect.height) * 1000))),
-    };
+  const glow = useRef<HTMLSpanElement>(null);
+  // RoomOS does not promise the order of touch events, so the finger is
+  // followed by its pointer id (docs/ROOMOS.md §6), as Slider follows its own.
+  const finger = useRef<{ id: number; rect: DOMRect; touch: PadTouch } | null>(null);
+
+  // A pad that goes away with a finger on it — the remote folds, the screen
+  // changes — lifts that finger on the Apple TV too.
+  useEffect(() => () => finger.current?.touch.cancel(), []);
+
+  const paint = (event: JSX.TargetedPointerEvent<HTMLDivElement>, rect: DOMRect) => {
+    const style = glow.current?.style;
+    if (!style) return;
+    style.left = `${event.clientX - rect.left}px`;
+    style.top = `${event.clientY - rect.top}px`;
   };
+  // The event's own time is when the finger was there; the time this runs is
+  // when the page got round to it.
+  const when = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => event.timeStamp || performance.now();
+
   const finish = (event: JSX.TargetedPointerEvent<HTMLDivElement>) => {
-    if (!drag || event.pointerId !== drag.pointerId) return;
-    const end = point(event);
-    const distance = Math.hypot(end.x - drag.startX, end.y - drag.startY);
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    setDrag(null);
-    if (distance < 80) {
-      send('select');
-      return;
-    }
-    appleTvSwipe(tv.id, {
-      startX: drag.startX,
-      startY: drag.startY,
-      endX: end.x,
-      endY: end.y,
-      durationMs: Math.max(100, Math.min(2000, Math.round(performance.now() - drag.startedAt))),
-    });
-    markActivity();
+    const held = finger.current;
+    if (!held || held.id !== event.pointerId) return;
+    finger.current = null;
+    const pad = event.currentTarget;
+    pad.removeAttribute('data-dragging');
+    if (pad.hasPointerCapture(event.pointerId)) pad.releasePointerCapture(event.pointerId);
+    const tap = held.touch.end(event.clientX, event.clientY, when(event));
+    // A touch the browser took away was not a press, however still it was.
+    if (tap && event.type === 'pointerup') send('select');
+    else markActivity();
   };
   const keyboard = (event: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
     const commands: Record<string, AppleTvCommand> = {
@@ -238,8 +240,6 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
     event.preventDefault();
     send(command);
   };
-  const x = drag ? drag.currentX / 10 : 50;
-  const y = drag ? drag.currentY / 10 : 50;
 
   return (
     <div class="apple-tv-touch-wrap">
@@ -248,31 +248,39 @@ function SwipePad({ tv, send }: { tv: AppleTvState; send: (op: AppleTvCommand) =
         role="button"
         tabIndex={0}
         aria-label="Swipe to navigate, tap to select"
-        data-dragging={drag ? '' : undefined}
         onKeyDown={keyboard}
         onPointerDown={(event) => {
-          if (!event.isPrimary) return;
-          const start = point(event);
-          event.currentTarget.setPointerCapture(event.pointerId);
-          setDrag({
-            pointerId: event.pointerId,
-            startX: start.x,
-            startY: start.y,
-            currentX: start.x,
-            currentY: start.y,
-            startedAt: performance.now(),
-          });
+          if (!event.isPrimary || event.button !== 0) return;
+          // An up that never arrived must not leave the pad deaf.
+          finger.current?.touch.cancel();
+          const pad = event.currentTarget;
+          const rect = pad.getBoundingClientRect();
+          try {
+            pad.setPointerCapture(event.pointerId);
+          } catch {
+            /* capture unsupported; a finger that slides off the pad ends there */
+          }
+          finger.current = {
+            id: event.pointerId,
+            rect,
+            touch: padTouch(rect, event.clientX, event.clientY, when(event), (touch) => {
+              appleTvTouch(tv.id, touch);
+            }),
+          };
+          paint(event, rect);
+          pad.setAttribute('data-dragging', '');
           markActivity();
         }}
         onPointerMove={(event) => {
-          if (!drag || event.pointerId !== drag.pointerId) return;
-          const current = point(event);
-          setDrag({ ...drag, currentX: current.x, currentY: current.y });
+          const held = finger.current;
+          if (!held || held.id !== event.pointerId) return;
+          held.touch.move(event.clientX, event.clientY, when(event));
+          paint(event, held.rect);
         }}
         onPointerUp={finish}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={finish}
       >
-        <span class="apple-tv-touch-glow" style={{ left: `${x}%`, top: `${y}%` }} />
+        <span class="apple-tv-touch-glow" ref={glow} />
         <span class="apple-tv-touch-mark"><Icon name="tv" size="2rem" /></span>
       </div>
       <span class="apple-tv-touch-hint">Swipe to navigate · Tap to select</span>
