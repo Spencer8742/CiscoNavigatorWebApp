@@ -22,8 +22,17 @@
  * from that, saw nothing of the rest, and was handed a second touch if the
  * finger's arc brought it back inside. Focus flew and came back — the longer
  * the swipe, the worse. A finger that stays on the pad cannot leave the
- * surface now; one dragged off the pad's edge is held at the edge of the
- * surface until it comes back or lifts.
+ * surface now.
+ *
+ * **A finger that runs off the surface has lifted.** It lifts where it
+ * crossed the edge, at the moment it crossed and with the speed it had, the
+ * way a finger sliding off a trackpad does, and if it comes back it is a new
+ * touch. It is not held at the edge until the real finger lifts: to the Apple
+ * TV that is a swipe that stopped dead, and it would not coast. Nor is the
+ * edge itself a place a finger can be told to be: an Apple TV sent a touch at
+ * the very edge of its surface moves focus back the way it came, so the
+ * bridge lays the pad over the middle of the surface and what is the edge
+ * here is short of the edge there. See `on_surface()` in bridge.py.
  *
  * **A finger that has stopped lifts cleanly.** A fingertip rolls as it leaves
  * the glass, and the panel reports the roll as a last few pixels of travel,
@@ -70,6 +79,13 @@ export const SLOW_PX_S = 250;
  * still it was before: about 3 mm, and a fingertip does not roll that far.
  */
 export const HOOK_PX = 20;
+
+/**
+ * How far back onto the surface a finger that ran off it must come before it
+ * is a touch again. A finger running along an edge wanders over it and back;
+ * that is not a string of touches.
+ */
+export const BACK_PX = 16;
 
 /** The stretches a finger's recent speed is judged over: five, of 20 ms. */
 const SPAN_MS = 20;
@@ -146,16 +162,29 @@ export function padTouch(
   /** Travel that may yet turn out to be the finger lifting, oldest first. */
   let held: Array<{ point: Point; due: number }> = [];
   let waiting: unknown = null;
-  /** The last place the Apple TV was told of; null until the finger is down there. */
+  /** The last place the Apple TV was told of; null while no finger is down there. */
   let told: Point | null = null;
+  /** The finger ran off the surface and was lifted there. It is still on the glass. */
+  let gone = false;
   let moved = false;
   let over = false;
+
+  /** Where on the surface a place on the glass is. Off the pad it may be off the surface. */
+  const across = (point: Point): number => 500 + (point.x - centreX) * gain;
+  const down = (point: Point): number => 500 + (point.y - centreY) * gain;
+  /** Is it on the surface, and at least `px` in from every edge of it? */
+  const within = (point: Point, px = 0): boolean => {
+    const least = px * gain;
+    const x = across(point);
+    const y = down(point);
+    return x >= least && x <= 1000 - least && y >= least && y <= 1000 - least;
+  };
 
   const tell = (phase: AppleTvTouch['phase'], point: Point): void => {
     send({
       phase,
-      x: Math.round(clamp(500 + (point.x - centreX) * gain)),
-      y: Math.round(clamp(500 + (point.y - centreY) * gain)),
+      x: Math.round(clamp(across(point))),
+      y: Math.round(clamp(down(point))),
       // A tenth of a millisecond is finer than any clock this comes from.
       at: Math.round(point.at * 10) / 10,
     });
@@ -224,11 +253,13 @@ export function padTouch(
     const after = trail[next]!;
     const before = trail[next - 1];
     if (!before || at >= after.at) return after;
-    const set = Math.max(before.at, after.at - REPORT_MS);
+    const set = setOut(before, after);
     if (at <= set) return before;
     const part = (at - set) / (after.at - set);
     return { x: before.x + (after.x - before.x) * part, y: before.y + (after.y - before.y) * part, at };
   };
+  /** When the finger left `before` on its way to `after`. */
+  const setOut = (before: Point, after: Point): number => Math.max(before.at, after.at - REPORT_MS);
   const apart = (from: Point, to: Point): number => Math.hypot(to.x - from.x, to.y - from.y);
 
   /**
@@ -254,13 +285,69 @@ export function padTouch(
     return slow <= 1;
   };
 
+  /**
+   * Lift the Apple TV's finger, as the real one was at `at`. `from` is where
+   * the real one was reported last before then.
+   */
+  const lift = (at: number, from: Point): void => {
+    if (travelling(at)) {
+      // Lifted in mid-travel: the speed it left at is the Apple TV's to coast from.
+      flush();
+      // A flick so short that nothing of it had been sent is still a flick.
+      if (!told && from.at < at && apart(from, where(at)) >= 1) say(from);
+      if (told) {
+        const when = Math.max(at, told.at + MIN_STEP_MS);
+        tell('end', { ...where(when), at: when });
+      }
+    } else {
+      // Lifted at rest. Whatever it did on the way up is not passed on.
+      drop();
+      if (told) tell('end', { x: told.x, y: told.y, at: Math.max(at, told.at + MIN_STEP_MS) });
+    }
+    told = null;
+  };
+
+  /**
+   * When the finger crossed the edge of the surface, between a report that
+   * was on it and the next, which was not.
+   */
+  const crossed = (before: Point, after: Point): number => {
+    let part = 1;
+    for (const [from, to] of [
+      [across(before), across(after)],
+      [down(before), down(after)],
+    ] as const) {
+      if (to > 1000) part = Math.min(part, (1000 - from) / (to - from));
+      else if (to < 0) part = Math.min(part, from / (from - to));
+    }
+    const set = setOut(before, after);
+    return set + part * (after.at - set);
+  };
+
+  /** The finger went from `before`, on the surface, to somewhere off it. */
+  const leave = (before: Point, after: Point): void => {
+    gone = true;
+    // One that was never on the surface has no edge it crossed: it left from
+    // where it was.
+    lift(within(before) ? crossed(before, after) : before.at, before);
+  };
+
   return {
     move(clientX, clientY, now) {
       if (over) return;
       const tap = isTap(clientX, clientY);
+      const before = trail[trail.length - 1]!;
       const point = note(clientX, clientY, now);
       if (tap || !point) return;
       release();
+      if (gone) {
+        if (!within(point, BACK_PX)) return;
+        // Back on the surface: a new touch, which begins here.
+        gone = false;
+      } else if (!within(point)) {
+        leave(before, point);
+        return;
+      }
       if (travelling(point.at)) {
         flush();
         say(point);
@@ -279,14 +366,13 @@ export function padTouch(
       // A lift whose time did not move on is a lift from where the finger was.
       const point = note(clientX, clientY, now) ?? { ...last, at: last.at + MIN_STEP_MS };
       release();
-      if (travelling(point.at)) {
-        // Lifted in mid-travel: the speed it left at is the Apple TV's to coast from.
-        flush();
-        if (told) tell('end', point);
-      } else {
-        // Lifted at rest. Whatever it did on the way up is not passed on.
+      if (gone) {
+        // It had already lifted, as far as the Apple TV knows.
         drop();
-        if (told) tell('end', { x: told.x, y: told.y, at: point.at });
+      } else if (!within(point)) {
+        leave(last, point);
+      } else {
+        lift(point.at, last);
       }
       return false;
     },

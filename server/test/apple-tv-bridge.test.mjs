@@ -678,6 +678,8 @@ describe('Apple TV polling', () => {
  */
 describe('Apple TV bridge: a finger on the pad', () => {
   const touch = (phase, x, y, at) => ({ t: 'touch', device: 'living-room', phase, x, y, at });
+  /** Where on the Apple TV's surface a place on the pad is sent: 50 in from each edge. */
+  const on = (place) => 50 + Math.round(place * 0.9);
 
   async function connected(settings = {}, env = {}) {
     const bridge = start(settings, env);
@@ -693,7 +695,7 @@ describe('Apple TV bridge: a finger on the pad', () => {
     assert.equal(began.ok, true);
     assert.deepEqual(
       bridge.touches.map((call) => [call.phase, call.x, call.y]),
-      [['Press', 200, 500]],
+      [['Press', on(200), on(500)]],
       'the finger is down on the Apple TV before it has gone anywhere',
     );
 
@@ -704,7 +706,12 @@ describe('Apple TV bridge: a finger on the pad', () => {
 
     assert.deepEqual(
       bridge.touches.map((call) => [call.phase, call.x, call.y]),
-      [['Press', 200, 500], ['Hold', 400, 500], ['Hold', 600, 510], ['Release', 800, 520]],
+      [
+        ['Press', on(200), on(500)],
+        ['Hold', on(400), on(500)],
+        ['Hold', on(600), on(510)],
+        ['Release', on(800), on(520)],
+      ],
     );
     assert.ok(bridge.touches.every((call) => call.identifier === '_hidT' && call.fingers === 1));
     assert.equal(bridge.calls.some((call) => call.event === 'swipe'), false, 'nothing is replayed');
@@ -782,6 +789,53 @@ describe('Apple TV bridge: a finger on the pad', () => {
     assert.deepEqual(stamps.slice(4).map((ns, index) => (ns - stamps[3 + index]) / 1e6), [16, 16]);
   });
 
+  it('never reports a finger at the edge of the Apple TV\'s surface', async () => {
+    const bridge = await connected();
+
+    // The width of the pad and off both ends of it: the swipe that made focus
+    // follow the finger across and then fly back to where it began.
+    await bridge.send(touch('start', 0, 0, 0));
+    const steps = [[250, 16], [500, 32], [750, 48], [1000, 64], [1000, 80]];
+    for (const [index, [x, at]] of steps.entries()) {
+      bridge.post(touch('move', x, 1000, at));
+      // Each is sent before the next arrives, so none is passed over for a newer one.
+      await bridge.untilCalls((call) => call.event === 'touch' && call.phase === 'Hold', index + 1);
+    }
+    bridge.post(touch('end', 1000, 1000, 96));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    const sent = bridge.touches;
+    assert.deepEqual(
+      sent.map((call) => [call.phase, call.x, call.y]),
+      [
+        ['Press', 50, 50],
+        ['Hold', 275, 950],
+        ['Hold', 500, 950],
+        ['Hold', 725, 950],
+        ['Hold', 950, 950],
+        ['Hold', 950, 950],
+        ['Release', 950, 950],
+      ],
+    );
+    for (const call of sent) {
+      assert.ok(call.x >= 50 && call.x <= 950 && call.y >= 50 && call.y <= 950, `(${call.x}, ${call.y}) is clear of the edge`);
+    }
+    assert.equal(on(500), 500, 'the middle of the pad is the middle of the surface');
+  });
+
+  it('keeps further in from the edge when it is told to', async () => {
+    const bridge = await connected({}, { APPLE_TV_TOUCH_EDGE: '150' });
+
+    await bridge.send(touch('start', 0, 500, 0));
+    bridge.post(touch('end', 1000, 500, 16));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    assert.deepEqual(
+      bridge.touches.map((call) => [call.phase, call.x, call.y]),
+      [['Press', 150, 500], ['Release', 850, 500]],
+    );
+  });
+
   it('gets by on the public call when pyatv has no clock to stamp through', async () => {
     const bridge = await connected({ touchClock: false });
 
@@ -792,7 +846,11 @@ describe('Apple TV bridge: a finger on the pad', () => {
 
     assert.deepEqual(
       bridge.touches.map((call) => [call.via, call.phase, call.x, call.y]),
-      [['public', 'Press', 500, 500], ['public', 'Hold', 500, 300], ['public', 'Release', 500, 100]],
+      [
+        ['public', 'Press', on(500), on(500)],
+        ['public', 'Hold', on(500), on(300)],
+        ['public', 'Release', on(500), on(100)],
+      ],
     );
   });
 
@@ -803,7 +861,7 @@ describe('Apple TV bridge: a finger on the pad', () => {
     bridge.post(touch('move', 400, 450, 16));
     // No end: a page that was closed mid-swipe, or a socket that dropped.
     const lifted = await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release', 5_000);
-    assert.deepEqual([lifted.x, lifted.y], [400, 450], 'lifted where it was, so nothing coasts');
+    assert.deepEqual([lifted.x, lifted.y], [on(400), on(450)], 'lifted where it was, so nothing coasts');
 
     // The same finger, still there after all, moves again.
     bridge.post(touch('move', 600, 450, 2_000));
@@ -811,7 +869,7 @@ describe('Apple TV bridge: a finger on the pad', () => {
     await bridge.untilCalls((call) => call.event === 'touch' && call.phase === 'Release', 2);
     assert.deepEqual(
       bridge.touches.slice(3).map((call) => [call.phase, call.x]),
-      [['Press', 600], ['Release', 800]],
+      [['Press', on(600)], ['Release', on(800)]],
     );
   });
 
@@ -823,7 +881,7 @@ describe('Apple TV bridge: a finger on the pad', () => {
 
     assert.deepEqual(
       bridge.touches.map((call) => [call.phase, call.x]),
-      [['Press', 100], ['Release', 100], ['Press', 900]],
+      [['Press', on(100)], ['Release', on(100)], ['Press', on(900)]],
     );
   });
 
@@ -844,7 +902,7 @@ describe('Apple TV bridge: a finger on the pad', () => {
     assert.equal(next.ok, true, 'the connection was brought back for the next swipe');
     assert.deepEqual(
       bridge.touches.slice(sent).map((call) => [call.phase, call.x]),
-      [['Press', 200]],
+      [['Press', on(200)]],
     );
     assert.equal(bridge.state().reachable, true);
   });
