@@ -556,10 +556,13 @@ describe('Seerr: requesting', () => {
     assert.equal(result.details.seasons.find((s) => s.number === 1).state, 'available');
   });
 
-  test('with no seasons named, Seerr is asked for all it does not have', async () => {
+  test('a show with no seasons named is not asked for at all, rather than all of it', async () => {
     seen.requests.length = 0;
-    const result = await client().handle({ kind: 'request', id: 1400, media: 'tv' });
-    assert.deepEqual(seen.requests[0].body, { mediaType: 'tv', mediaId: 1400, seasons: 'all' });
+    await assert.rejects(client().handle({ kind: 'request', id: 1400, media: 'tv' }), /Choose which seasons/);
+    assert.equal(seen.requests.length, 0, 'nothing was sent to Seerr');
+
+    const result = await client().handle({ kind: 'request', id: 1400, media: 'tv', seasons: [2] });
+    assert.deepEqual(seen.requests[0].body, { mediaType: 'tv', mediaId: 1400, seasons: [2] });
     assert.equal(result.details.item.state, 'pending');
   });
 
@@ -575,7 +578,7 @@ describe('Seerr: requesting', () => {
     const one = client();
     await assert.rejects(one.handle({ kind: 'request', id: '603', media: 'movie' }), /Not a title Seerr knows/);
     await assert.rejects(one.handle({ kind: 'request', id: 603, media: 'collection' }), /Not a film or a show/);
-    for (const seasons of [[], ['1'], [0], [1.5], [-2], 'all', [1, null], Array.from({ length: 101 }, (_, i) => i + 1), { 0: 1 }]) {
+    for (const seasons of [undefined, null, [], ['1'], [0], [1.5], [-2], 'all', [1, null], Array.from({ length: 101 }, (_, i) => i + 1), { 0: 1 }]) {
       await assert.rejects(one.handle({ kind: 'request', id: 1399, media: 'tv', seasons }), /Choose which seasons/);
     }
     assert.equal(seen.requests.length, 0);

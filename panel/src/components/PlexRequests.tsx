@@ -157,8 +157,10 @@ function RequestCard({ item, state, onOpen }: {
  * panel — so that finding something that is not there feels like finding
  * something that is, with a different thing to press.
  *
- * A film is asked for whole. A show is asked for by season: the ones still
- * to be had are all picked to begin with, and each can be left out.
+ * A film is asked for whole. A show is asked for by season, and somebody
+ * has to say which: nothing is picked to begin with, so the key reads
+ * "Choose seasons" until one is. All of a long show is a lot to fetch, and
+ * should be a decision, not what a single press does.
  */
 export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onRequested }: {
   item: SeerrItem;
@@ -173,8 +175,10 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
   const poster = useRef<HTMLDivElement>(null);
   const ambient = prefs.value.look === 'ambient';
   const [details, setDetails] = useState<SeerrDetails | null>(null);
-  /** Seerr would not say more about it. The page stands; a show is then asked for whole. */
+  /** Seerr would not say more about it. The page stands, but a show cannot be asked for without its seasons. */
   const [unread, setUnread] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  /** Null until somebody picks: see `seerrChosenSeasons` for what that means. */
   const [picked, setPicked] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -186,6 +190,7 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
 
   useEffect(() => {
     let stale = false;
+    setUnread(false);
     seerr({ kind: 'details', id: opened.id, media: opened.media, libraries })
       .then((r) => {
         if (!stale && r.kind === 'details') setDetails(r.details);
@@ -196,15 +201,16 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
     return () => {
       stale = true;
     };
-  }, [opened.id, opened.media]);
+  }, [opened.id, opened.media, attempt]);
 
   const seasons = details?.seasons ?? [];
   const open = seerrOpenSeasons(seasons);
   const chosen = seerrChosenSeasons(seasons, picked);
-  // A show whose seasons Seerr did not list can still be asked for: all of it.
-  const whole = show && seasons.length === 0 && (details !== null || unread);
-  const askable = show ? (whole ? item.state === 'none' : open.length > 0) : item.state === 'none';
+  // A show is only ever asked for by the seasons somebody chose, so one
+  // whose seasons are not known has no key: there is nothing to choose.
+  const askable = show ? open.length > 0 : item.state === 'none';
   const waiting = show && details === null && !unread;
+  const every = open.length > 0 && chosen.length === open.length;
 
   const toggle = (number: number): void => {
     markActivity();
@@ -212,7 +218,7 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
   };
 
   const request = (): void => {
-    if (busy || !askable || (show && !whole && chosen.length === 0)) return;
+    if (busy || !askable || (show && chosen.length === 0)) return;
     markActivity();
     setBusy(true);
     setError(null);
@@ -220,7 +226,7 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
       kind: 'request',
       id: item.id,
       media: item.media,
-      ...(show && !whole ? { seasons: chosen } : {}),
+      ...(show ? { seasons: chosen } : {}),
       libraries,
     })
       .then((r) => {
@@ -229,7 +235,8 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
         if (r.details) setDetails(r.details);
         else if (details) setDetails({ ...details, item: { ...details.item, state: now } });
         else setDetails({ item: { ...opened, state: now }, tagline: null, facts: [], ratings: [], genres: [], seasons: [] });
-        setPicked(null);
+        // What was left out was left out on purpose: it is not picked for them now.
+        setPicked([]);
         onRequested(item, now);
         showToast(r.state === 'pending' ? `${item.title} is waiting for approval` : `${item.title} requested`);
       })
@@ -282,13 +289,20 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
             <Pressable
               class="play-option is-primary plex-play-here"
               onPress={request}
-              disabled={busy || (show && !whole && chosen.length === 0)}
-              ariaLabel={show && !whole ? seerrRequestLabel(seasons, chosen) : `Request ${item.title}`}
+              disabled={busy || (show && chosen.length === 0)}
+              ariaLabel={show ? seerrRequestLabel(seasons, chosen) : `Request ${item.title}`}
             >
               {busy ? <span class="spinner plex-spinner" /> : <Icon name="plus" size="1.3rem" weight={2.2} />}
               <span class="truncate">
-                {busy ? 'Requesting…' : show ? (whole ? 'Request all seasons' : seerrRequestLabel(seasons, chosen)) : 'Request'}
+                {busy ? 'Requesting…' : show ? seerrRequestLabel(seasons, chosen) : 'Request'}
               </span>
+            </Pressable>
+          ) : null}
+
+          {show && unread ? (
+            <Pressable class="play-option" onPress={() => setAttempt((n) => n + 1)} ariaLabel="Ask Seerr for the seasons again">
+              <Icon name="refresh" size="1.3rem" />
+              <span class="truncate">Try again</span>
             </Pressable>
           ) : null}
 
@@ -318,6 +332,33 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
                 <span class="rows-key">It is in a library this panel does not show.</span>
               </div>
             ) : null}
+            {show && unread ? (
+              <div class="rows-row">
+                <span class="rows-key">Seerr did not list its seasons, so there is nothing to choose yet.</span>
+              </div>
+            ) : null}
+            {show && details !== null && seasons.length === 0 && item.state === 'none' ? (
+              <div class="rows-row">
+                <span class="rows-key">It has no seasons to request yet.</span>
+              </div>
+            ) : null}
+            {/* The long way round is one press: every season still to be
+                had, or none of them. Still a choice somebody made. */}
+            {open.length > 1 ? (
+              <Pressable
+                as="div"
+                class="rows-row"
+                onPress={() => {
+                  markActivity();
+                  setPicked(every ? [] : open);
+                }}
+                disabled={busy}
+                ariaLabel={every ? 'Clear the seasons chosen' : `Select all ${open.length} seasons`}
+              >
+                <span class="rows-key">{chosen.length === 0 ? 'Choose seasons' : `${chosen.length} of ${open.length} chosen`}</span>
+                <span class="browse-filter">{every ? 'Clear' : 'Select all'}</span>
+              </Pressable>
+            ) : null}
             {seasons.map((season) => {
               const episodes = `${season.episodes} episode${season.episodes === 1 ? '' : 's'}`;
               if (season.state !== 'none') {
@@ -329,7 +370,7 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
                 );
               }
               // Still to be had: the whole row is the key, and the chip at
-              // its end says whether this season is part of the request.
+              // its end says whether this season has been picked.
               const on = chosen.includes(season.number);
               return (
                 <Pressable
@@ -339,12 +380,12 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
                   onPress={() => toggle(season.number)}
                   disabled={busy}
                   ariaPressed={on}
-                  ariaLabel={`${season.title}, ${episodes}. ${on ? 'Will be requested' : 'Left out'}`}
+                  ariaLabel={`${season.title}, ${episodes}. ${on ? 'Selected' : 'Not selected'}`}
                 >
                   <span class="rows-key truncate">{season.title} · {episodes}</span>
                   <span class={on ? 'browse-filter is-active' : 'browse-filter'}>
                     {on ? <Icon name="check" size="0.9rem" weight={2.4} /> : null}
-                    {on ? 'Request' : 'Left out'}
+                    {on ? 'Selected' : 'Select'}
                   </span>
                 </Pressable>
               );

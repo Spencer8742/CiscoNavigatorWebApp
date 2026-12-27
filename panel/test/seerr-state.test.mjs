@@ -87,8 +87,15 @@ test('only seasons nobody has and nobody has asked for can be asked for', () => 
   assert.deepEqual(mod.seerrOpenSeasons([season(1, 'available'), season(2, 'pending')]), []);
 });
 
-test('what is asked for is what is ticked: all that can be to begin with, then only what was left on', () => {
-  assert.deepEqual(mod.seerrChosenSeasons(SEASONS, null), [3, 5], 'nothing picked yet is everything still to be had');
+test('what is asked for is what was picked: nothing to begin with, then only what somebody chose', () => {
+  assert.deepEqual(mod.seerrChosenSeasons(SEASONS, null), [], 'nothing picked yet is nothing: a show is never asked for whole by default');
+  assert.deepEqual(
+    mod.seerrChosenSeasons([season(1, 'available'), season(2, 'none')], null),
+    [2],
+    'one season left to be had is no choice, so it is picked already',
+  );
+  assert.deepEqual(mod.seerrChosenSeasons([season(1, 'available'), season(2, 'none')], []), [], 'and can still be left out');
+  assert.deepEqual(mod.seerrChosenSeasons([season(1, 'none'), season(2, 'none')], null), []);
   assert.deepEqual(mod.seerrChosenSeasons(SEASONS, [5]), [5]);
   assert.deepEqual(mod.seerrChosenSeasons(SEASONS, []), [], 'everything left out is nothing, not everything');
   assert.deepEqual(
@@ -100,7 +107,7 @@ test('what is asked for is what is ticked: all that can be to begin with, then o
 });
 
 test('the request key says what it will ask for', () => {
-  assert.equal(mod.seerrRequestLabel(SEASONS, []), 'Choose a season');
+  assert.equal(mod.seerrRequestLabel(SEASONS, []), 'Choose seasons');
   assert.equal(mod.seerrRequestLabel(SEASONS, [3]), 'Request Season 3');
   assert.equal(mod.seerrRequestLabel(SEASONS, [5]), 'Request The Last One', 'a season with a name is called by it');
   assert.equal(mod.seerrRequestLabel(SEASONS, [3, 5]), 'Request 2 seasons');

@@ -1431,7 +1431,8 @@ export type SeerrRequest =
   | { kind: 'details'; id: number; media: SeerrMedia; libraries?: string[] | null }
   /**
    * Ask for it. `seasons` is which of a show's — numbers from its `details`
-   * — and every season still to be had when left out. A film has none.
+   * — and a show needs at least one: there is no asking for all of a show
+   * by leaving them out. A film has none.
    */
   | { kind: 'request'; id: number; media: SeerrMedia; seasons?: number[]; libraries?: string[] | null }
   /** Whether there is a Seerr, and whether it answers: for Settings. */

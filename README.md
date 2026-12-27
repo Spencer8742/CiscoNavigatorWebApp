@@ -310,7 +310,8 @@ address and API key — and a search also looks for any film or TV show there
 is. Each result says where it stands: **In Plex**, *Partly in Plex*,
 *Requested*, or a **+** for one that can be asked for. One that is in Plex
 opens as Plex's own page, ready to play; the rest open a page with a
-**Request** key, and a show can be asked for a season at a time. The same
+**Request** key; for a show you pick which seasons first, and nothing is
+picked until you do. The same
 section has a switch per panel, for the panel that should only find what is
 already there. See
 [Requests](docs/DEPLOYMENT.md#requests--what-is-not-in-plex-through-seerr).

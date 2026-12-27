@@ -49,16 +49,22 @@ export function seerrOpenSeasons(seasons: readonly SeerrSeason[]): number[] {
 
 /**
  * Which seasons a request names: the ones picked that can still be asked
- * for, or all of those when nothing has been picked yet.
+ * for. Nothing is picked until somebody picks it — a show is never asked
+ * for whole by default, because "all of it" can be twenty seasons.
+ *
+ * The one exception is no choice at all: a single season left to be had is
+ * picked already, since asking for the show and asking for that season are
+ * the same thing.
  */
 export function seerrChosenSeasons(seasons: readonly SeerrSeason[], picked: readonly number[] | null): number[] {
   const open = seerrOpenSeasons(seasons);
-  return picked === null ? open : open.filter((number) => picked.includes(number));
+  if (picked === null) return open.length === 1 ? open : [];
+  return open.filter((number) => picked.includes(number));
 }
 
 /** What the request key says, for a show. */
 export function seerrRequestLabel(seasons: readonly SeerrSeason[], chosen: readonly number[]): string {
-  if (chosen.length === 0) return 'Choose a season';
+  if (chosen.length === 0) return 'Choose seasons';
   if (chosen.length === 1) {
     const season = seasons.find((entry) => entry.number === chosen[0]);
     return `Request ${season?.title ?? `Season ${chosen[0]}`}`;
