@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { SeerrSettings } from '~/components/SeerrSettings.tsx';
 import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { getPanelId } from '~/net/auth.ts';
 import { plex, setPref } from '~/net/socket.ts';
@@ -12,8 +13,9 @@ import type { PlexCheck, PlexCheckRow, PlexItem } from '@shared/protocol.ts';
 /**
  * Settings → Plex: which room this panel is in, what makes the sound there,
  * whether browsing shows on the television, which libraries and how much of
- * the server this panel shows, and a check of what each Apple TV's Plex
- * actually answers.
+ * the server this panel shows, the Seerr that requests go to
+ * (SeerrSettings.tsx), and a check of what each Apple TV's Plex actually
+ * answers.
  *
  * The check is the part that earns its place. Remote control depends on
  * things nobody can see from a Play button — Plex being open, "Advertise as
@@ -221,6 +223,8 @@ export function PlexSettings() {
       ) : null}
 
       <LibraryChoices />
+
+      <SeerrSettings />
 
       <PlayersCheck />
     </>

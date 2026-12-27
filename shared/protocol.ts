@@ -104,6 +104,13 @@ export interface BackendHealth {
    * so on that page, not make the page disappear.
    */
   plex: boolean;
+  /**
+   * There is a Seerr to ask, so the Plex page's search also finds what is
+   * not in the library, to request. Its address and key are in the server's
+   * `.env` or were entered in Settings; like `plex`, configured rather than
+   * reachable. Absent from a backend older than this.
+   */
+  seerr?: boolean;
   /** ISO timestamp of the backend's last successful HA message. */
   haLastMessage: string | null;
   /** Backend uptime in seconds — useful for spotting container restarts. */
@@ -1310,6 +1317,124 @@ export type PlexResult =
   | { kind: 'subtitle'; label: string; restarted: boolean }
   | { kind: 'check'; server: PlexCheckRow[]; players: PlexCheck[] };
 
+/* ── Seerr ─────────────────────────────────────────────────────────────── */
+
+/** What Seerr deals in: a film or a show. Its own `mediaType`. */
+export type SeerrMedia = 'movie' | 'tv';
+
+/**
+ * Where a title stands between "nobody has asked" and "it is in Plex".
+ *
+ * `partial` is a show with some of its seasons in Plex. `pending` has been
+ * asked for and is waiting for somebody to approve it; `processing` is
+ * approved and on its way.
+ */
+export type SeerrState = 'available' | 'partial' | 'processing' | 'pending' | 'none';
+
+/**
+ * One film or show Seerr found — anything there is, in the library or not.
+ *
+ * `id` is TMDB's number for it, which with `media` is what a request names.
+ * It comes from a search answer, so the panel never composes one.
+ */
+export interface SeerrItem {
+  id: number;
+  media: SeerrMedia;
+  title: string;
+  /** The year it came out, when anybody knows. */
+  year: number | null;
+  /** On this origin, like a Plex row's: never the address the picture came from. */
+  art: string | null;
+  backdrop: string | null;
+  summary: string | null;
+  state: SeerrState;
+  /**
+   * The same title on the Plex server, as a row of the Plex page: what "In
+   * Plex" opens. Null when it is not there — and when it is in a library
+   * this panel was not given, which is marked but not opened.
+   */
+  plex: PlexItem | null;
+}
+
+/** A season of a show: the unit a show is requested in. Specials are left out. */
+export interface SeerrSeason {
+  number: number;
+  /** "Season 2", or what it is called. */
+  title: string;
+  episodes: number;
+  state: SeerrState;
+}
+
+/** What a title's request page shows beyond the card it was opened from. */
+export interface SeerrDetails {
+  item: SeerrItem;
+  tagline: string | null;
+  /** "2 h 35 min", "3 seasons": facts the card does not carry. */
+  facts: string[];
+  ratings: { source: string; value: string }[];
+  genres: string[];
+  /** Empty for a film. */
+  seasons: SeerrSeason[];
+}
+
+/** The connection to Seerr, as Settings shows it. Never the key. */
+export interface SeerrStatus {
+  configured: boolean;
+  /** Where the address and the key are kept: the server's `.env`, or entered in Settings. */
+  source: 'env' | 'settings' | null;
+  /** The address, for whoever set it up to recognise. */
+  url: string | null;
+  /** It answered just now and took the key. */
+  ok: boolean;
+  version: string | null;
+  /** Whose key it is: the Seerr user requests are made as. */
+  user: string | null;
+  /** Why not, when it did not. */
+  error: string | null;
+}
+
+/** The most seasons one request names. Longer than any show has run. */
+export const SEERR_SEASONS_MAX = 100;
+/** The longest address and key Settings will send. */
+export const SEERR_URL_MAX = 200;
+export const SEERR_KEY_MAX = 200;
+
+export type SeerrRequest =
+  /**
+   * Every film and show there is that matches, each marked with where it
+   * stands. `libraries` as for a Plex search: a title in a library this
+   * panel was not given is still marked as in Plex, but is not opened.
+   */
+  | { kind: 'search'; query: string; libraries?: string[] | null }
+  /** A title's request page: where it stands now and, for a show, each season. */
+  | { kind: 'details'; id: number; media: SeerrMedia; libraries?: string[] | null }
+  /**
+   * Ask for it. `seasons` is which of a show's — numbers from its `details`
+   * — and every season still to be had when left out. A film has none.
+   */
+  | { kind: 'request'; id: number; media: SeerrMedia; seasons?: number[]; libraries?: string[] | null }
+  /** Whether there is a Seerr, and whether it answers: for Settings. */
+  | { kind: 'status' }
+  /**
+   * Connect one, from Settings. The backend asks that address whether it is
+   * a Seerr and whether it takes the key before it keeps either, and the key
+   * is sent nowhere else. Refused while `.env` names one: the file wins.
+   */
+  | { kind: 'connect'; url: string; apiKey: string }
+  /** Forget the one connected in Settings. */
+  | { kind: 'disconnect' };
+
+export type SeerrResult =
+  | { kind: 'search'; sections: { title: string; items: SeerrItem[] }[] }
+  | { kind: 'details'; details: SeerrDetails }
+  /**
+   * It has been asked for. `state` is what Seerr made of the request —
+   * approved at once, or waiting for somebody — and `details` the page as
+   * it now stands, when Seerr answered a second question as well.
+   */
+  | { kind: 'requested'; state: SeerrState; details: SeerrDetails | null }
+  | { kind: 'status'; status: SeerrStatus };
+
 export type ServerMessage =
   /** Always first. Complete snapshot; the panel can render immediately. */
   | {
@@ -1394,6 +1519,8 @@ export type ServerMessage =
   | { t: 'browse'; ref: number; result: BrowseResult }
   /** Answer to a `plex` request. `ref` matches the request's id. */
   | { t: 'plex'; ref: number; result: PlexResult }
+  /** Answer to a `seerr` request. A refusal is an `error` with the same `ref`. */
+  | { t: 'seerr'; ref: number; result: SeerrResult }
   /** Answer to an Assist request. `ref` matches the request's id. */
   | { t: 'assist'; ref: number; result: AssistResult }
   /**
@@ -1466,6 +1593,15 @@ export type ClientMessage =
    * has either worked or said why not.
    */
   | { t: 'plex'; id: number; req: PlexRequest }
+  /**
+   * Ask Seerr: find a film or a show that is not in the library, request
+   * it, or — from Settings — connect a Seerr in the first place.
+   *
+   * Its own request beside `plex` rather than part of a Plex search: Seerr
+   * looks things up on the internet and Plex on its own disk, and what is in
+   * the library should not wait for, or fail with, what is not.
+   */
+  | { t: 'seerr'; id: number; req: SeerrRequest }
   /**
    * Connect or disconnect a music service.
    *
@@ -1953,6 +2089,13 @@ export interface PanelPrefs {
    * shape here and for meaning by the backend that asks Plex.
    */
   plexLibraries: string[] | null;
+  /**
+   * Whether this panel's Plex search also asks Seerr, and can request what
+   * it finds. Only means anything while a Seerr is connected
+   * (`BackendHealth.seerr`). Off for a panel anybody passing can reach: a
+   * request there is made with the household's key, as whoever owns it.
+   */
+  plexRequests: boolean;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -2182,6 +2325,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexServerDetails: true,
   plexSound: null,
   plexLibraries: null,
+  plexRequests: true,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -2239,6 +2383,7 @@ export const BOOLEAN_PREFS = [
   'plexScreensaver',
   'plexOtherPlayers',
   'plexServerDetails',
+  'plexRequests',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket

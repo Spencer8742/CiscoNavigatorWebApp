@@ -4240,6 +4240,30 @@ html[data-theme='light'] .joinprompt {
 .plex-card-title { font-size: 0.95rem; font-weight: 580; }
 .plex-card-sub { font-size: 0.8rem; color: var(--text-faint); }
 
+/* What is not in the library (components/PlexRequests.tsx): the same
+   posters, each with where it stands written across its foot. Green is the
+   one worth seeing from across the room: it is already in Plex. */
+.plex-pill {
+  position: absolute;
+  left: var(--s-1);
+  bottom: var(--s-1);
+  max-width: calc(100% - 2 * var(--s-1));
+  padding: 0.2rem var(--s-2);
+  border-radius: var(--r-full);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 650;
+}
+.plex-pill[data-state='available'] { background: #0f8a5f; }
+
+/* A season's chip on a title to ask for: a label in a row, not a key in a strip. */
+.rows-row .browse-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+}
+
 /* An opened library is a wall of posters. */
 .plex-grid {
   display: grid;
@@ -5267,6 +5291,10 @@ html[data-theme='light'] .joinprompt {
 .plex-session-sub { font-weight: 480; color: var(--text-dim); }
 
 /* ── Settings → Plex: the players check ──────────────────────────────── */
+
+/* Settings › Plex › Requests: an address, and under it a key — which is
+   too long to share a line with one. */
+.panel-new + .panel-new { margin-top: var(--s-2); }
 
 .plex-check { margin-top: var(--s-4); }
 .plex-check-group { margin-bottom: var(--s-4); }

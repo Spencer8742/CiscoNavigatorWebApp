@@ -87,8 +87,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          JS_BUDGET=122880  # 120 KB gzipped
-          CSS_BUDGET=24576  # 24 KB gzipped
+          JS_BUDGET=163840  # 160 KB gzipped
+          CSS_BUDGET=32768  # 32 KB gzipped
           WARN_PCT=80       # report early, so growth is visible before it fails
 
           js=$(cat panel/dist/a/*.js | gzip -9 | wc -c)

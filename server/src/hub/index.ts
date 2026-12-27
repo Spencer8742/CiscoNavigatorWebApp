@@ -17,6 +17,8 @@ import type {
   PlexLive,
   PlexRequest,
   PlexResult,
+  SeerrRequest,
+  SeerrResult,
   KeyLightState,
   TvState,
   RoomosState,
@@ -85,6 +87,8 @@ export interface HubDeps {
   onBrowse?: (req: BrowseRequest) => Promise<BrowseResult>;
   /** Answer a Plex request, or throw with a user-visible reason. */
   onPlex?: (req: PlexRequest) => Promise<PlexResult>;
+  /** Find, request, or connect Seerr. Throws with a sentence for the panel. */
+  onSeerr?: (req: SeerrRequest) => Promise<SeerrResult>;
   /**
    * What every Plex player is doing, for the snapshot. Called once per
    * connecting panel, which is also how Plex learns somebody is looking.
@@ -646,6 +650,21 @@ export class Hub {
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Plex request failed';
           this.#send(panel, { t: 'error', ref: msg.id, code: 'plex_failed', message });
+        }
+        break;
+      }
+
+      case 'seerr': {
+        if (!this.#deps.onSeerr) {
+          this.#send(panel, { t: 'error', ref: msg.id, code: 'seerr_failed', message: 'Seerr is not available' });
+          return;
+        }
+        try {
+          const result = await this.#deps.onSeerr(msg.req);
+          this.#send(panel, { t: 'seerr', ref: msg.id, result });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Seerr request failed';
+          this.#send(panel, { t: 'error', ref: msg.id, code: 'seerr_failed', message });
         }
         break;
       }

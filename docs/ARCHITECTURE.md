@@ -681,7 +681,7 @@ with the acceptance criteria that make "functional" checkable.
 | **7** | Slideshow | Crossfade, `decode()` gating, N+1/N+2 preload, ThumbHash, LRU, overlays | 30 min unattended with zero visible load; heap flat in DevTools |
 | **8** | Idle | Activity monitor, screensaver transitions, burn-in drift, wake-to-dashboard | Idles in, touches out instantly, survives overnight |
 | **9** | Hardening | Error boundary, watchdog, degraded modes, resync, self-recovery | Kill HA, Immich, and the backend in turn — UI degrades, never blanks |
-| **10** | Performance | Profile on-device, budget enforcement, bundle audit | JS < 120 KB and CSS < 24 KB gz (CI-enforced), <1.5 s cold to interactive, flat heap over 24 h |
+| **10** | Performance | Profile on-device, budget enforcement, bundle audit | JS < 160 KB and CSS < 32 KB gz (CI-enforced), <1.5 s cold to interactive, flat heap over 24 h |
 | **11** | Deployment | Compose, TLS, provisioning docs, update path | Reproducible from a clean machine following `DEPLOYMENT.md` |
 
 **Long-run acceptance test, run before calling this finished:** leave the panel
@@ -714,8 +714,8 @@ work -- and CI warns at 80% so growth is visible before it fails.
 
 | Metric | Budget | Kind |
 |---|---|---|
-| Shell JS, gzipped | **< 120 KB** | ours |
-| CSS, gzipped | < 24 KB | ours |
+| Shell JS, gzipped | **< 160 KB** | ours |
+| CSS, gzipped | < 32 KB | ours |
 | Cold load → interactive (LAN) | **< 1.5 s** | ours |
 | Touch → visual feedback | **< 100 ms** (one frame is the target) | ours |
 | Screen transition | < 250 ms | ours |

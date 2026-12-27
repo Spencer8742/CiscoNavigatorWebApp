@@ -3,13 +3,18 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { Artwork, artUrl } from '~/components/Artwork.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { PlexActivity } from '~/components/PlexRemote.tsx';
+import { RequestPage, SeerrShelves } from '~/components/PlexRequests.tsx';
+import type { SeerrMarks } from '~/components/PlexRequests.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
+import { boxOf, useGrowFrom, useStageArt } from '~/components/titlePage.ts';
+import type { Box } from '~/components/titlePage.ts';
 import { isSetup } from '~/net/auth.ts';
 import { plex } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
 import { openPlexRemote, plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
-import { markActivity, prefs, showToast, stageArt } from '~/state/ui.ts';
+import { seerrKey, seerrOn, seerrOpensPlex } from '~/state/seerr.ts';
+import { markActivity, prefs, showToast } from '~/state/ui.ts';
 import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
 import type {
   PlexDetails,
@@ -22,6 +27,7 @@ import type {
   PlexSort,
   PlexStream,
   PlexTarget,
+  SeerrItem,
 } from '@shared/protocol.ts';
 
 /**
@@ -46,15 +52,12 @@ import type {
  * behind the screen, and what Plex knows about it — the cast, the ratings,
  * which file and which audio — is on the page beside the places to play it.
  * A library is still a list, with a row of filters over it.
+ *
+ * With a Seerr connected, a search also finds what the library does not have
+ * (components/PlexRequests.tsx): shelves of everything there is under the
+ * library's own results, each title marked with where it stands, and a page
+ * to ask for it from.
  */
-
-/** Where something was on screen, in viewport pixels. */
-interface Box {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
 
 /** One level of the drill-down. */
 interface Crumb {
@@ -80,6 +83,12 @@ interface Focus {
   from: Box | null;
 }
 
+/** Something Seerr found, opened over the search it was found in, to be asked for. */
+interface Wanted {
+  item: SeerrItem;
+  from: Box | null;
+}
+
 /** Whether a kind opens into a page of its own rather than a list or a sheet. */
 function hasPage(item: PlexItem): boolean {
   return SHAPE[item.kind] !== null;
@@ -94,6 +103,9 @@ export function PlexBrowser() {
   const [attempt, setAttempt] = useState(0);
   const [chosen, setChosen] = useState<PlexItem | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
+  const [wanted, setWanted] = useState<Wanted | null>(null);
+  /** Where what has been asked for since the search was made now stands. */
+  const [marks, setMarks] = useState<SeerrMarks>({});
   /** The row whose play key is waiting for its player to start. */
   const [starting, setStarting] = useState<string | null>(null);
   /** The front page's and a library's scrolling list; the letter rail stands beside it. */
@@ -173,6 +185,20 @@ export function PlexBrowser() {
   };
 
   /**
+   * Something Seerr found was pressed. What is all in Plex, somewhere this
+   * panel shows, is opened as what it is there; anything else gets the page
+   * that says where it stands and asks for it.
+   */
+  const want = (item: SeerrItem, from: Box | null): void => {
+    if (seerrOpensPlex(item) && item.plex) {
+      open(item.plex, from);
+      return;
+    }
+    markActivity();
+    setWanted({ item, from });
+  };
+
+  /**
    * Play it in this panel's room, now.
    *
    * With no room to play it in there is nothing to assume, so it asks —
@@ -205,7 +231,9 @@ export function PlexBrowser() {
   const details = prefs.value.plexServerDetails;
   const links = !here && !query && result?.kind === 'home' ? result.libraries : [];
   const title = here ? here.title : query ? `“${query}”` : details && result?.kind === 'home' ? result.server : null;
-  const covered = focus !== null;
+  const covered = focus !== null || wanted !== null;
+  // Whether this panel's search looks beyond the library too.
+  const requests = seerrOn.value;
   // A season's episodes are told apart by their own frames; anywhere else an
   // episode is listed (a playlist), which show it is from matters as much.
   const inSeason = here?.of === 'season';
@@ -325,6 +353,7 @@ export function PlexBrowser() {
             {here ? null : (
               <Search
                 value={query}
+                requests={requests}
                 onSearch={(text) => {
                   markActivity();
                   setQuery(text);
@@ -394,14 +423,28 @@ export function PlexBrowser() {
                       {details ? <PlexActivity /> : null}
                     </>
                   ) : result?.kind === 'search' ? (
-                    result.sections.length ? shelves(result.sections) : (
-                      <div class="browse-state">
-                        <Icon name="search" size="2rem" weight={1.6} />
-                        <p class="browse-state-title">
-                          {query.length < 2 ? 'Type at least two letters' : `Nothing found for “${query}”`}
-                        </p>
-                      </div>
-                    )
+                    <>
+                      {result.sections.length ? shelves(result.sections) : requests ? null : (
+                        <div class="browse-state">
+                          <Icon name="search" size="2rem" weight={1.6} />
+                          <p class="browse-state-title">
+                            {query.length < 2 ? 'Type at least two letters' : `Nothing found for “${query}”`}
+                          </p>
+                        </div>
+                      )}
+                      {/* What the library does not have, under what it does.
+                          Asked separately, so the library's answer never
+                          waits for Seerr's. */}
+                      {requests ? (
+                        <SeerrShelves
+                          query={query}
+                          libraries={libraries}
+                          bare={result.sections.length === 0}
+                          marks={marks}
+                          onOpen={want}
+                        />
+                      ) : null}
+                    </>
                   ) : list)}
               </div>
 
@@ -436,6 +479,25 @@ export function PlexBrowser() {
         />
       ) : null}
 
+      {wanted && !focus ? (
+        // Something that is not in the library, or not all of it: where it
+        // stands, and the key that asks for it.
+        <RequestPage
+          key={seerrKey(wanted.item)}
+          item={wanted.item}
+          from={wanted.from}
+          libraries={libraries}
+          onBack={() => setWanted(null)}
+          onPlex={(item) => {
+            // Plex's page takes this one's place: back from there is back
+            // to the search, which is where both were found.
+            setWanted(null);
+            open(item);
+          }}
+          onRequested={(item, state) => setMarks((m) => ({ ...m, [seerrKey(item)]: state }))}
+        />
+      ) : null}
+
       {chosen ? <PlayOn item={chosen} onClose={() => setChosen(null)} /> : null}
     </>
   );
@@ -451,7 +513,12 @@ export function PlexBrowser() {
  * assume is fast. Not focused when it appears — on a wall panel that would
  * put a keyboard over the page every time Plex is opened.
  */
-function Search({ value, onSearch }: { value: string; onSearch: (text: string) => void }) {
+function Search({ value, requests, onSearch }: {
+  value: string;
+  /** The search looks beyond the library too, for things to ask for. */
+  requests: boolean;
+  onSearch: (text: string) => void;
+}) {
   const [text, setText] = useState(value);
   const input = useRef<HTMLInputElement | null>(null);
   useEffect(() => setText(value), [value]);
@@ -476,8 +543,8 @@ function Search({ value, onSearch }: { value: string; onSearch: (text: string) =
         class="browse-input"
         type="search"
         value={text}
-        placeholder="Search Plex"
-        aria-label="Search Plex"
+        placeholder={requests ? 'Search or request' : 'Search Plex'}
+        aria-label={requests ? 'Search Plex, and everything that could be requested' : 'Search Plex'}
         enterkeyhint="search"
         autocomplete="off"
         autocorrect="off"
@@ -990,12 +1057,6 @@ function Letters({ crumb, scroller, offset, total, onJump }: {
   );
 }
 
-function boxOf(el: Element | null | undefined): Box | null {
-  if (!el) return null;
-  const r = el.getBoundingClientRect();
-  return r.width > 0 && r.height > 0 ? { left: r.left, top: r.top, width: r.width, height: r.height } : null;
-}
-
 /* ── A title's page ─────────────────────────────────────────────────────── */
 
 /** The kinds Plex keeps a full record of: a cast, ratings, files. */
@@ -1055,37 +1116,10 @@ function TitlePage({
   const watched = watchedNow ?? item.watched ?? null;
   const progress = !watchedNow && item.resume && item.duration ? Math.min(1, item.resume / item.duration) : 0;
 
-  // Behind the whole panel while this page is open, and whatever was there
-  // before once it is not: an episode opened from its season's page hands
-  // the picture back to the season.
-  useEffect(() => {
-    const before = stageArt.peek();
-    stageArt.value = opened.backdrop;
-    return () => {
-      stageArt.value = before;
-    };
-  }, [opened.backdrop]);
-
-  useLayoutEffect(() => {
-    const el = poster.current;
-    if (!el || !from) return;
-    const to = el.getBoundingClientRect();
-    if (to.width <= 0 || to.height <= 0) return;
-    // Centre to centre, one scale: a square thumbnail growing into a poster
-    // must not be stretched into one on the way.
-    const scale = Math.max(from.width / to.width, 0.05);
-    const dx = from.left + from.width / 2 - (to.left + to.width / 2);
-    const dy = from.top + from.height / 2 - (to.top + to.height / 2);
-    el.style.transition = 'none';
-    el.style.transform = `translate(${dx}px, ${dy}px) scale(${scale})`;
-    // Read once so the starting position is committed before it is released.
-    void el.offsetWidth;
-    const frame = requestAnimationFrame(() => {
-      el.style.transition = '';
-      el.style.transform = '';
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
+  // The wide art behind the whole panel, and the poster grown out of the
+  // card that was pressed. See components/titlePage.ts.
+  useStageArt(opened.backdrop);
+  useGrowFrom(poster, from);
 
   useEffect(() => {
     if (!DETAILED.has(opened.kind)) return;

@@ -244,6 +244,28 @@
     Mask="true"/>
 
   <Config
+    Name="Seerr URL"
+    Target="SEERR_URL"
+    Default=""
+    Mode=""
+    Description="Optional, and needs Plex. The address of Seerr (or Overseerr / Jellyseerr), for example http://192.168.1.20:5055. The Plex page's search then also finds films and shows you do not have, and can request them. Can be left empty and set on the panel instead, under Settings - Plex - Requests."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"/>
+
+  <Config
+    Name="Seerr API Key"
+    Target="SEERR_API_KEY"
+    Default=""
+    Mode=""
+    Description="Seerr's API key: in Seerr, Settings - General - API Key. Requests are made as the key's owner."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"/>
+
+  <Config
     Name="PUID"
     Target="PUID"
     Default="99"

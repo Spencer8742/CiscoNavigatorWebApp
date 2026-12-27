@@ -3,7 +3,7 @@ import type { PlexDetails, PlexFilter, PlexItem, PlexKind, PlexLetter, PlexResul
 import { logger } from '~/lib/log.ts';
 import { ID_RE } from '~/plex/server.ts';
 import type { MediaContainer, PlexMetadata, PlexServer } from '~/plex/server.ts';
-import { AUDIO, detailsOf, itemsOf, kindOf, libraryOf } from '~/plex/items.ts';
+import { AUDIO, detailsOf, itemOf, itemsOf, kindOf, libraryOf } from '~/plex/items.ts';
 import type { ArtOf } from '~/plex/items.ts';
 
 const log = logger('plex');
@@ -34,6 +34,10 @@ const LETTER_MAX = 4;
 const FILTERED_REACH = 4;
 /** How many of each kind a search shows. A wall panel is not a results page. */
 const SEARCH_EACH = 12;
+/** How many of each kind are looked through for a title Seerr found. */
+const LOCATE_EACH = 30;
+/** The most titles read in one go to see what they are in other databases. */
+const LOCATE_MAX = 80;
 
 /** What a search hub is called on the panel, in the order they are shown. */
 const SEARCH_HUBS: [type: string, title: string][] = [
@@ -234,6 +238,90 @@ export class PlexLibrary {
   }
 
   /**
+   * Which of some titles — named by their TMDB ids, as Seerr names them —
+   * are on this server, and as what.
+   *
+   * Seerr keeps its own record of what is in Plex, from a scan it runs every
+   * so often, and that record is asked first: `key` is the ratingKey it has
+   * for a title. But a scan that has not run yet knows nothing of the film
+   * added an hour ago, so the server is also asked for what it has under the
+   * words that were searched for, and all of it is read once more with its
+   * ids in other databases beside it. A title is here when one of those is
+   * the TMDB id asked about.
+   *
+   * A library from an agent older than those ids says nothing of TMDB. Its
+   * titles are matched on the ratingKey Seerr gave or, failing that, on
+   * having the same name and the same year: a rare wrong "In Plex" on a
+   * remake released the year of the original, against never marking anything
+   * in such a library.
+   *
+   * Never throws. Not knowing is the same as not being there: the mark is
+   * missing, and Seerr's own word still stands.
+   */
+  async locate(
+    wanted: readonly PlexWanted[],
+    query: string | null,
+    shown: readonly string[] | null = null,
+  ): Promise<Map<string, PlexLocated>> {
+    const out = new Map<string, PlexLocated>();
+    if (wanted.length === 0) return out;
+    try {
+      const keys = new Set<string>();
+      for (const want of wanted) if (want.key !== null && ID_RE.test(want.key)) keys.add(want.key);
+      const words = (query ?? '').replace(/\s+/g, ' ').trim().slice(0, PLEX_QUERY_MAX);
+      if (words.length >= 2) {
+        const body = await this.#server.get('/hubs/search', { query: words, limit: String(LOCATE_EACH) });
+        for (const hub of body.Hub ?? []) {
+          if (hub.type !== 'movie' && hub.type !== 'show') continue;
+          for (const meta of hub.Metadata ?? []) {
+            if (typeof meta.ratingKey === 'string' && ID_RE.test(meta.ratingKey)) keys.add(meta.ratingKey);
+          }
+        }
+      }
+      if (keys.size === 0) return out;
+      const body = await this.#server.get(
+        `/library/metadata/${[...keys].slice(0, LOCATE_MAX).join(',')}`,
+        { includeGuids: '1' },
+      );
+      const found = (body.Metadata ?? []).filter((meta) => meta.type === 'movie' || meta.type === 'show');
+      for (const want of wanted) {
+        const type = want.media === 'movie' ? 'movie' : 'show';
+        const same = found.filter((meta) => meta.type === type);
+        const meta = same.find((candidate) => tmdbOf(candidate) === want.id)
+          ?? same.find((candidate) => want.key !== null && candidate.ratingKey === want.key && tmdbOf(candidate) === null)
+          ?? same.find((candidate) =>
+            tmdbOf(candidate) === null && want.year !== null && candidate.year === want.year &&
+            plain(candidate.title) !== '' && plain(candidate.title) === plain(want.title));
+        if (!meta) continue;
+        const visible = inLibraries([meta], shown)?.length === 1;
+        out.set(`${want.media}:${want.id}`, { item: visible ? itemOf(meta, this.#art) : null });
+      }
+    } catch (error) {
+      log.debug('Could not ask Plex what it has:', error);
+    }
+    return out;
+  }
+
+  /**
+   * How many episodes of each season of a show are here, by season number.
+   * Empty when Plex does not say: what is not counted is not claimed.
+   */
+  async seasons(show: string): Promise<Map<number, number>> {
+    const out = new Map<number, number>();
+    if (!ID_RE.test(show)) return out;
+    try {
+      const body = await this.#server.get(`/library/metadata/${show}/children`);
+      for (const meta of body.Metadata ?? []) {
+        if (meta.type !== 'season' || typeof meta.index !== 'number' || typeof meta.leafCount !== 'number') continue;
+        out.set(meta.index, meta.leafCount);
+      }
+    } catch (error) {
+      log.debug('Could not ask Plex for the seasons of a show:', error);
+    }
+    return out;
+  }
+
+  /**
    * Mark something watched or not. Works on a film, an episode, a season or
    * a whole show: Plex applies it to everything underneath.
    */
@@ -243,6 +331,42 @@ export class PlexLibrary {
       identifier: 'com.plexapp.plugins.library',
     });
   }
+}
+
+/** A film or a show somebody wants to know about, as Seerr names it. */
+export interface PlexWanted {
+  /** TMDB's number for it. */
+  id: number;
+  media: 'movie' | 'tv';
+  title: string;
+  year: number | null;
+  /** The ratingKey Seerr has it under, when its own scan found it. */
+  key: string | null;
+}
+
+/** Something that is on the server. `item` is null when it is in a library the asking panel was not given. */
+export interface PlexLocated {
+  item: PlexItem | null;
+}
+
+/**
+ * A title's TMDB id, or null when Plex does not have one for it.
+ *
+ * The current agents list every database a title is in (`tmdb://603`); the
+ * one before named a single database in the title's own `guid`.
+ */
+function tmdbOf(meta: PlexMetadata): number | null {
+  for (const guid of meta.Guid ?? []) {
+    const match = typeof guid.id === 'string' ? /^tmdb:\/\/(\d{1,10})$/.exec(guid.id) : null;
+    if (match) return Number(match[1]);
+  }
+  const legacy = typeof meta.guid === 'string' ? /^com\.plexapp\.agents\.themoviedb:\/\/(\d{1,10})(?:\?|$)/.exec(meta.guid) : null;
+  return legacy ? Number(legacy[1]) : null;
+}
+
+/** A title as it is compared: letters and digits, whatever the punctuation and the case. */
+function plain(title: string | undefined): string {
+  return (title ?? '').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 }
 
 /** The movie and TV libraries of a `/library/sections` answer, in the server's order. */

@@ -48,6 +48,8 @@ import {
   type PlexControlOp,
   type PlexRequest,
   type PlexResult,
+  type SeerrRequest,
+  type SeerrResult,
   type PhotoRef,
   type ServerMessage,
 } from '@shared/protocol.ts';
@@ -120,6 +122,7 @@ const browseWaiters = new Map<number, Waiter<BrowseResult>>();
 const linkWaiters = new Map<number, Waiter<ServiceLink>>();
 const assistWaiters = new Map<number, Waiter<AssistResult>>();
 const plexWaiters = new Map<number, Waiter<PlexResult>>();
+const seerrWaiters = new Map<number, Waiter<SeerrResult>>();
 /** In-flight device setup requests from Settings: a search, an add, a rename. */
 const setupWaiters = new Map<number, Waiter<DeviceSetupResult>>();
 
@@ -393,6 +396,16 @@ function handle(msg: ServerMessage): void {
       break;
     }
 
+    case 'seerr': {
+      const waiter = seerrWaiters.get(msg.ref);
+      if (waiter) {
+        seerrWaiters.delete(msg.ref);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg.result);
+      }
+      break;
+    }
+
     case 'link': {
       const waiter = linkWaiters.get(msg.ref);
       if (waiter) {
@@ -438,6 +451,15 @@ function handle(msg: ServerMessage): void {
         plexWaiters.delete(msg.ref);
         clearTimeout(plexWaiter.timer);
         plexWaiter.reject(new Error(msg.message));
+        break;
+      }
+      // Seerr's refusals are said where the asking was done: under the
+      // search, on the title's page, beside the form in Settings.
+      const seerrWaiter = msg.ref === undefined ? undefined : seerrWaiters.get(msg.ref);
+      if (seerrWaiter && msg.ref !== undefined) {
+        seerrWaiters.delete(msg.ref);
+        clearTimeout(seerrWaiter.timer);
+        seerrWaiter.reject(new Error(msg.message));
         break;
       }
       // A refused search or add is said in Settings, beside the thing that
@@ -527,7 +549,7 @@ export function probe(): void {
 }
 
 function failBrowseWaiters(): void {
-  for (const map of [browseWaiters, linkWaiters, assistWaiters, plexWaiters] as Map<number, Waiter<unknown>>[]) {
+  for (const map of [browseWaiters, linkWaiters, assistWaiters, plexWaiters, seerrWaiters] as Map<number, Waiter<unknown>>[]) {
     for (const [id, waiter] of map) {
       map.delete(id);
       clearTimeout(waiter.timer);
@@ -1045,6 +1067,28 @@ export function plex(req: PlexRequest): Promise<PlexResult> {
       if (plexWaiters.delete(id)) reject(new Error('Plex did not respond'));
     }, plexSlow(req) ? 75_000 : 30_000);
     plexWaiters.set(id, { resolve, reject, timer });
+  });
+}
+
+/**
+ * Ask Seerr: find what is not in the library, request it, or — from Settings
+ * — connect a Seerr in the first place.
+ *
+ * Allowed longer than a browse of the library. Seerr looks titles up on the
+ * internet, a request is two questions, and connecting one tries the places
+ * a Seerr usually is, one after another.
+ */
+export function seerr(req: SeerrRequest): Promise<SeerrResult> {
+  return new Promise((resolve, reject) => {
+    const id = nextId();
+    if (!send({ t: 'seerr', id, req })) {
+      reject(new Error('Not connected'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (seerrWaiters.delete(id)) reject(new Error('Seerr did not respond'));
+    }, 45_000);
+    seerrWaiters.set(id, { resolve, reject, timer });
   });
 }
 

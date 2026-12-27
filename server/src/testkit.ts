@@ -83,6 +83,7 @@ export { WeatherForecasts, normalizeForecast } from '~/ha/weather.ts';
  */
 export { PlexClient, parseTimelines } from '~/plex/client.ts';
 export { SleepTimers } from '~/plex/sleep.ts';
+export { SeerrClient } from '~/seerr/client.ts';
 export { MediaArt } from '~/http/media-art.ts';
 
 /*

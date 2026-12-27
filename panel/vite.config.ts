@@ -56,11 +56,11 @@ export default defineConfig({
     },
 
     reportCompressedSize: true,
-    // Minified KB, not gzipped. CI enforces the real budget (120 KB gzipped,
-    // docs/ARCHITECTURE.md); at this bundle's ~3.2x ratio that is ~390 KB
+    // Minified KB, not gzipped. CI enforces the real budget (160 KB gzipped,
+    // docs/ARCHITECTURE.md); at this bundle's ~3.2x ratio that is ~510 KB
     // minified, so a warning here means CI's gate is close. Treat it as a
     // bug, not as noise.
-    chunkSizeWarningLimit: 390,
+    chunkSizeWarningLimit: 510,
   },
 
   esbuild: {

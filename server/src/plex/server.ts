@@ -107,6 +107,14 @@ export interface PlexMetadata {
   Extras?: { Metadata?: PlexMetadata[] };
   /** With includeOnDeck, on a show. */
   OnDeck?: { Metadata?: PlexMetadata | PlexMetadata[] };
+  /**
+   * What the title is, as its agent names it: `plex://movie/…` from the
+   * current agents, and the other database's own id from the ones before
+   * (`com.plexapp.agents.themoviedb://603?lang=en`).
+   */
+  guid?: string;
+  /** With includeGuids: the same title in other databases, `tmdb://603`. */
+  Guid?: { id?: string }[];
 }
 
 export interface PlexMedia {
