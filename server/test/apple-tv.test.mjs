@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, afterEach, before, describe, it } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { AppleTvBridge, swipeBridgeRequest } from '../dist/testkit.js';
+import { AppleTvBridge, swipeBridgeRequest, touchBridgeRequest } from '../dist/testkit.js';
 
 describe('Apple TV swipe bridge protocol', () => {
   it('does not let fields from the browser message overwrite the Python request type', () => {
@@ -28,6 +28,37 @@ describe('Apple TV swipe bridge protocol', () => {
       endY: 200,
       durationMs: 350,
     });
+  });
+});
+
+describe('Apple TV touch bridge protocol', () => {
+  const step = { t: 'apple-tv-touch', id: 7, appleTv: 'living-room', phase: 'move', x: 420, y: 510, at: 48.5 };
+
+  it('passes on a step of a touch, and nothing else of the message it came in', () => {
+    assert.deepEqual(touchBridgeRequest('living-room', { ...step, device: 'kitchen', op: 'power_off' }), {
+      t: 'touch',
+      device: 'living-room',
+      phase: 'move',
+      x: 420,
+      y: 510,
+      at: 48.5,
+    });
+  });
+
+  it('turns down what is not a step of a touch', () => {
+    for (const bad of [
+      { phase: 'press' },
+      { x: 1001 },
+      { y: -1 },
+      { x: 420.5 },
+      { x: '420' },
+      { at: -1 },
+      { at: Number.NaN },
+      { at: Number.POSITIVE_INFINITY },
+      { at: '48' },
+    ]) {
+      assert.equal(touchBridgeRequest('living-room', { ...step, ...bad }), null, JSON.stringify(bad));
+    }
   });
 });
 
@@ -124,5 +155,58 @@ describe('Apple TV bridge supervisor', () => {
     }
     assert.equal(error, null);
     assert.equal(readFileSync(runs, 'utf8'), 'xx');
+  });
+
+  it('waits for a touch to start and for nothing after that', { timeout: 10_000 }, async () => {
+    const seen = join(dir, 'seen');
+    writeFileSync(seen, '');
+    process.env.FAKE_BRIDGE_SEEN = seen;
+    // Keeps what it is sent, and answers only a start — late, the way a real
+    // one does when the Apple TV takes its time.
+    const fake = script('touch-bridge.mjs', `
+      import { appendFileSync } from 'node:fs';
+      import { createInterface } from 'node:readline';
+      createInterface({ input: process.stdin }).on('line', (line) => {
+        const message = JSON.parse(line);
+        if (message.t !== 'touch') {
+          process.stdout.write(JSON.stringify({ t: 'response', id: message.id, ok: true }) + '\\n');
+          return;
+        }
+        appendFileSync(process.env.FAKE_BRIDGE_SEEN, line + '\\n');
+        if (message.phase !== 'start') return;
+        setTimeout(() => {
+          const refused = message.x === 999;
+          process.stdout.write(JSON.stringify({
+            t: 'response', id: message.id, ok: !refused, ...(refused ? { error: 'Swipe again.' } : {}),
+          }) + '\\n');
+        }, 400);
+      });
+    `);
+    process.env.PYTHON = script('touch-python.sh', `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`);
+    bridge = new AppleTvBridge(join(dir, 'storage.json'), () => {});
+    bridge.configure([DEVICE]);
+    await delay(300);
+
+    const began = Date.now();
+    const start = bridge.touch('living-room', { phase: 'start', x: 100, y: 500, at: 12 });
+    const moves = await Promise.all([
+      bridge.touch('living-room', { phase: 'move', x: 300, y: 500, at: 28 }),
+      bridge.touch('living-room', { phase: 'move', x: 500, y: 500, at: 44 }),
+      bridge.touch('living-room', { phase: 'end', x: 700, y: 500, at: 60 }),
+    ]);
+    assert.deepEqual(moves, [null, null, null]);
+    assert.ok(Date.now() - began < 300, 'a move does not wait behind the start it follows');
+    assert.equal(await start, null);
+
+    assert.equal(await bridge.touch('living-room', { phase: 'start', x: 999, y: 500, at: 0 }), 'Swipe again.');
+    assert.equal(await bridge.touch('living-room', { phase: 'move', x: 2000, y: 500, at: 0 }), 'Apple TV touch is invalid');
+    assert.equal(await bridge.touch('kitchen', { phase: 'start', x: 1, y: 1, at: 0 }), 'Apple TV is not configured');
+
+    const lines = readFileSync(seen, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    assert.deepEqual(
+      lines.map((line) => [line.phase, line.x, 'id' in line]),
+      [['start', 100, true], ['move', 300, false], ['move', 500, false], ['end', 700, false], ['start', 999, true]],
+      'in the order they were given, and only a start asks for an answer',
+    );
   });
 });

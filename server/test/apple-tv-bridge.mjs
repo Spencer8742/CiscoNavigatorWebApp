@@ -82,6 +82,16 @@ export class BridgeHarness {
     });
   }
 
+  /** Send something the bridge is not asked to answer: no id, no reply. */
+  post(payload) {
+    this.child.stdin.write(`${JSON.stringify(payload)}\n`);
+  }
+
+  /** Every touch event the fake Apple TV was sent, oldest first. */
+  get touches() {
+    return this.calls.filter((call) => call.event === 'touch');
+  }
+
   /** The most recent published state for a device, if any. */
   state(device = 'living-room') {
     for (let i = this.states.length - 1; i >= 0; i -= 1) {

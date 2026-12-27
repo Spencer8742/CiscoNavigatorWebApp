@@ -36,7 +36,7 @@ export { magicPacket, parseMac, wakeTargets } from '~/tv/wol.ts';
 export { ConfigStore } from '~/config/load.ts';
 export { MeetingRefresher } from '~/ha/meetings.ts';
 export { HaClient } from '~/ha/client.ts';
-export { AppleTvBridge, swipeBridgeRequest } from '~/apple-tv/index.ts';
+export { AppleTvBridge, swipeBridgeRequest, touchBridgeRequest } from '~/apple-tv/index.ts';
 export { DeviceSetup } from '~/config/setup.ts';
 export { keyLightFinder, mdcFinder, webosFinder } from '~/config/finders.ts';
 export { validHost, cleanName, cleanMac } from '~/config/added.ts';

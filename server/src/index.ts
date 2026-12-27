@@ -621,6 +621,7 @@ async function main(): Promise<void> {
     getAppleTvs: () => appleTv.snapshot,
     onAppleTv: (device, op) => appleTv.command(device, op),
     onAppleTvSwipe: (device, gesture) => appleTv.swipe(device, gesture),
+    onAppleTvTouch: (device, touch) => appleTv.touch(device, touch),
     onAppleTvApp: (device, app) => appleTv.launchApp(device, app),
     onAppleTvPair: (device, op, pin) => appleTv.pair(device, op, pin),
     onDeviceSetup: (request) => deviceSetup.handle(request),

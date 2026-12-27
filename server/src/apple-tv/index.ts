@@ -5,7 +5,7 @@ import type { ServerResponse } from 'node:http';
 import { logger } from '~/lib/log.ts';
 import { Backoff } from '@shared/backoff.ts';
 import type { AppleTvConfig } from '@shared/config.ts';
-import type { AppleTvCommand, AppleTvState, AppleTvSwipe } from '@shared/protocol.ts';
+import type { AppleTvCommand, AppleTvState, AppleTvSwipe, AppleTvTouch } from '@shared/protocol.ts';
 
 const log = logger('apple-tv');
 
@@ -70,6 +70,19 @@ export function swipeBridgeRequest(device: string, gesture: AppleTvSwipe): Recor
   };
 }
 
+/**
+ * One step of a touch, as the bridge is asked for it — or null for one that
+ * is not a step of a touch. What a panel sends is checked here, field by
+ * field, and nothing else of its message goes any further.
+ */
+export function touchBridgeRequest(device: string, touch: AppleTvTouch): Record<string, unknown> | null {
+  const { phase, x, y, at } = touch;
+  if (phase !== 'start' && phase !== 'move' && phase !== 'end') return null;
+  if (![x, y].every((value) => Number.isInteger(value) && value >= 0 && value <= 1000)) return null;
+  if (typeof at !== 'number' || !Number.isFinite(at) || at < 0) return null;
+  return { t: 'touch', device, phase, x, y, at };
+}
+
 export class AppleTvBridge {
   readonly #storageFile: string;
   readonly #onState: (states: AppleTvState[]) => void;
@@ -132,6 +145,24 @@ export class AppleTvBridge {
       return Promise.resolve('Apple TV swipe duration is invalid');
     }
     return this.#request(swipeBridgeRequest(device, gesture), DEVICE_TIMEOUT);
+  }
+
+  /**
+   * One step of a live touch.
+   *
+   * Only the start waits for an answer: it is the one step that can usefully
+   * be refused, with "it is not connected". The rest are written and
+   * forgotten — sixty a second, each out of date before a reply could arrive
+   * — and the bridge sends none of a touch whose start it turned down.
+   */
+  touch(device: string, touch: AppleTvTouch): Promise<string | null> {
+    if (!this.#devices.some((item) => item.id === device)) return Promise.resolve('Apple TV is not configured');
+    const request = touchBridgeRequest(device, touch);
+    if (!request) return Promise.resolve('Apple TV touch is invalid');
+    if (touch.phase === 'start') return this.#request(request, DEVICE_TIMEOUT);
+    // No id: the bridge answers only what carries one.
+    this.#process?.stdin.write(`${JSON.stringify(request)}\n`);
+    return Promise.resolve(null);
   }
 
   launchApp(device: string, bundleId: string): Promise<string | null> {

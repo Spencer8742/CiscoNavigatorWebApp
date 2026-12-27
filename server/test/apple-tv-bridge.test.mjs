@@ -407,7 +407,8 @@ describe('Apple TV without Companion', () => {
     await bridge.configure();
 
     const state = await bridge.untilState((s) => s.reachable === true, 30_000);
-    assert.match(state.error ?? '', /app shortcuts, swipe and the screensaver/i);
+    assert.match(state.error ?? '', /app shortcuts and the screensaver button are unavailable/i);
+    assert.match(state.error ?? '', /swipe on the pad presses the direction buttons/i);
   });
 
   it('turns down the buttons only Companion can press, without looking dead', async () => {
@@ -664,5 +665,208 @@ describe('Apple TV polling', () => {
     const moved = await bridge.untilState((s) => s.elapsed === 90, 8000);
     assert.equal(moved.elapsed, 90);
     assert.notEqual(bridge.state('bedroom')?.reachable, true, 'precondition: the bedroom never answered');
+  });
+});
+
+/**
+ * A finger on the pad, sent as it moves.
+ *
+ * A swipe used to reach the bridge whole, after the finger had lifted, and
+ * pyatv replayed it at one even speed. These are the steps of one arriving
+ * while the finger is still down: in order, stamped with when the finger made
+ * them, and never left down on the Apple TV by a panel that went away.
+ */
+describe('Apple TV bridge: a finger on the pad', () => {
+  const touch = (phase, x, y, at) => ({ t: 'touch', device: 'living-room', phase, x, y, at });
+
+  async function connected(settings = {}, env = {}) {
+    const bridge = start(settings, env);
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true, 30_000);
+    return bridge;
+  }
+
+  it('sends each step as it arrives: down, across, up', async () => {
+    const bridge = await connected();
+
+    const began = await bridge.send(touch('start', 200, 500, 40));
+    assert.equal(began.ok, true);
+    assert.deepEqual(
+      bridge.touches.map((call) => [call.phase, call.x, call.y]),
+      [['Press', 200, 500]],
+      'the finger is down on the Apple TV before it has gone anywhere',
+    );
+
+    bridge.post(touch('move', 400, 500, 56));
+    bridge.post(touch('move', 600, 510, 72));
+    bridge.post(touch('end', 800, 520, 88));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    assert.deepEqual(
+      bridge.touches.map((call) => [call.phase, call.x, call.y]),
+      [['Press', 200, 500], ['Hold', 400, 500], ['Hold', 600, 510], ['Release', 800, 520]],
+    );
+    assert.ok(bridge.touches.every((call) => call.identifier === '_hidT' && call.fingers === 1));
+    assert.equal(bridge.calls.some((call) => call.event === 'swipe'), false, 'nothing is replayed');
+  });
+
+  it('stamps a step with when the finger made it, not when it arrived', async () => {
+    const bridge = await connected();
+
+    // A flick whose steps arrive in one bunch, as they do after a hiccup on
+    // the way. Stamped as they arrive they are microseconds apart, which the
+    // Apple TV reads as a finger moving at an impossible speed.
+    await bridge.send(touch('start', 100, 500, 30));
+    bridge.post(touch('move', 300, 500, 46));
+    bridge.post(touch('move', 500, 500, 62.5));
+    bridge.post(touch('end', 700, 500, 79));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    const stamps = bridge.touches.map((call) => call.ns);
+    const gaps = stamps.slice(1).map((ns, index) => (ns - stamps[index]) / 1e6);
+    assert.deepEqual(gaps, [16, 16.5, 16.5]);
+    assert.ok(bridge.touches.every((call) => call.via === 'stamped'));
+  });
+
+  it('keeps the finger\'s own timing when the steps arrive late', async () => {
+    const bridge = await connected();
+    const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    await bridge.send(touch('start', 100, 500, 0));
+    await pause(120);
+    bridge.post(touch('move', 300, 500, 16));
+    await pause(120);
+    bridge.post(touch('end', 500, 500, 32));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    const stamps = bridge.touches.map((call) => call.ns);
+    assert.deepEqual(stamps.slice(1).map((ns, index) => (ns - stamps[index]) / 1e6), [16, 16]);
+  });
+
+  it('never stamps a step ahead of the clock', async () => {
+    const bridge = await connected();
+
+    // Half a second of finger time in no time at all: steps that claim to be
+    // from the future. They are sent, in order, and not a second apart.
+    await bridge.send(touch('start', 100, 500, 0));
+    bridge.post(touch('move', 300, 500, 500));
+    bridge.post(touch('end', 500, 500, 1000));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    const stamps = bridge.touches.map((call) => call.ns);
+    assert.equal(stamps.length, 3);
+    assert.ok(stamps[0] < stamps[1] && stamps[1] < stamps[2], 'in order, never the same instant');
+    assert.ok((stamps[2] - stamps[0]) / 1e6 < 400, `stamped ${(stamps[2] - stamps[0]) / 1e6} ms apart`);
+  });
+
+  it('gets by on the public call when pyatv has no clock to stamp through', async () => {
+    const bridge = await connected({ touchClock: false });
+
+    assert.equal((await bridge.send(touch('start', 500, 500, 0))).ok, true);
+    bridge.post(touch('move', 500, 300, 16));
+    bridge.post(touch('end', 500, 100, 32));
+    await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release');
+
+    assert.deepEqual(
+      bridge.touches.map((call) => [call.via, call.phase, call.x, call.y]),
+      [['public', 'Press', 500, 500], ['public', 'Hold', 500, 300], ['public', 'Release', 500, 100]],
+    );
+  });
+
+  it('lifts a finger whose panel went away, and takes it back if it was only resting', async () => {
+    const bridge = await connected({}, { APPLE_TV_TOUCH_IDLE: '0.3' });
+
+    await bridge.send(touch('start', 100, 500, 0));
+    bridge.post(touch('move', 400, 450, 16));
+    // No end: a page that was closed mid-swipe, or a socket that dropped.
+    const lifted = await bridge.untilCall((call) => call.event === 'touch' && call.phase === 'Release', 5_000);
+    assert.deepEqual([lifted.x, lifted.y], [400, 450], 'lifted where it was, so nothing coasts');
+
+    // The same finger, still there after all, moves again.
+    bridge.post(touch('move', 600, 450, 2_000));
+    bridge.post(touch('end', 800, 450, 2_016));
+    await bridge.untilCalls((call) => call.event === 'touch' && call.phase === 'Release', 2);
+    assert.deepEqual(
+      bridge.touches.slice(3).map((call) => [call.phase, call.x]),
+      [['Press', 600], ['Release', 800]],
+    );
+  });
+
+  it('lifts the last finger when a new one starts without it having ended', async () => {
+    const bridge = await connected();
+
+    await bridge.send(touch('start', 100, 500, 0));
+    await bridge.send(touch('start', 900, 500, 0));
+
+    assert.deepEqual(
+      bridge.touches.map((call) => [call.phase, call.x]),
+      [['Press', 100], ['Release', 100], ['Press', 900]],
+    );
+  });
+
+  it('does not play a swipe late on a session that had died', async () => {
+    const bridge = await connected({ touch: 'reset' });
+
+    const reply = await bridge.send(touch('start', 100, 500, 0));
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /swipe again/i);
+
+    // The rest of that swipe arrives after the connection is back. None of it
+    // is a touch of its own.
+    bridge.control({ touch: 'ok' });
+    const sent = bridge.touches.length;
+    bridge.post(touch('move', 400, 500, 16));
+    bridge.post(touch('end', 700, 500, 32));
+    const next = await bridge.send(touch('start', 200, 500, 0));
+    assert.equal(next.ok, true, 'the connection was brought back for the next swipe');
+    assert.deepEqual(
+      bridge.touches.slice(sent).map((call) => [call.phase, call.x]),
+      [['Press', 200]],
+    );
+    assert.equal(bridge.state().reachable, true);
+  });
+
+  it('presses the direction buttons when Companion is not there to carry a touch', async () => {
+    const bridge = await connected({ companion: 'dead' });
+    const pressed = () => bridge.calls.filter((call) => call.event === 'command').map((call) => call.op);
+
+    assert.equal((await bridge.send(touch('start', 100, 500, 0))).ok, true);
+    // 500 across, with a little drift down: two steps right and nothing else.
+    bridge.post(touch('move', 350, 520, 100));
+    bridge.post(touch('end', 600, 560, 200));
+    await bridge.untilCalls((call) => call.event === 'command' && call.op === 'right', 2);
+
+    assert.equal((await bridge.send(touch('start', 500, 900, 0))).ok, true);
+    bridge.post(touch('end', 500, 650, 100));
+    await bridge.untilCall((call) => call.event === 'command' && call.op === 'up');
+
+    assert.deepEqual(pressed(), ['right', 'right', 'up']);
+    assert.equal(bridge.touches.length, 0);
+  });
+
+  it('presses the direction buttons on a connection with no touch surface', async () => {
+    const bridge = await connected({ touchClock: false, touch: 'unsupported' });
+
+    assert.equal((await bridge.send(touch('start', 500, 100, 0))).ok, true);
+    bridge.post(touch('end', 500, 350, 100));
+    await bridge.untilCall((call) => call.event === 'command' && call.op === 'down');
+    assert.equal(bridge.touches.length, 0);
+  });
+
+  it('turns down a step that is not one', async () => {
+    const bridge = await connected();
+
+    for (const bad of [
+      touch('start', 1001, 500, 0),
+      touch('start', 500.5, 500, 0),
+      touch('start', 500, 500, -1),
+      touch('press', 500, 500, 0),
+      { ...touch('start', 500, 500, 0), device: 'kitchen' },
+    ]) {
+      const reply = await bridge.send(bad);
+      assert.equal(reply.ok, false, JSON.stringify(bad));
+    }
+    assert.equal(bridge.touches.length, 0);
+    assert.equal(bridge.state().error ?? null, null, 'a bad touch is not written on the device');
   });
 });

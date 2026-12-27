@@ -458,6 +458,13 @@ the backend verifies both the configuration and the Apple TV's installed app
 list before launching it. Pairing credentials are stored in
 `/config/apple-tv.json` and never sent to the panel.
 
+**The pad is the remote's touch surface.** A swipe is sent to the Apple TV
+while the finger is still down, so the television follows the finger and coasts
+from a flick the way it does under Apple's own remote. About 50 mm of travel
+crosses the whole surface — the same across and down, on a wall panel or a
+phone — and a finger that runs off its edge lifts there, still moving. A touch
+that never moves is a press of Select.
+
 A major tvOS update can leave those stored credentials in place while the
 Apple TV stops honouring them, so the device still answers a scan and still
 looks paired but refuses every command. When that happens the panel says the
@@ -510,9 +517,11 @@ the container afterwards so the bridge picks the new credentials up.
 **When Companion stops answering entirely.** Companion drives the buttons on a
 healthy Apple TV, but it is not the only thing that can: MRP carries every
 direction, playback and volume command, and power with it. Only the screensaver
-button, app shortcuts and swipe are Companion's alone. pyatv fails a whole
-connect if any one protocol fails, so a set whose buttons MRP could still drive
-looks completely dead — the bridge drops Companion instead and keeps the rest.
+button, app shortcuts and the touch surface are Companion's alone. pyatv fails a
+whole connect if any one protocol fails, so a set whose buttons MRP could still
+drive looks completely dead — the bridge drops Companion instead and keeps the
+rest. The pad still works without the touch surface: a swipe presses the
+direction buttons, one for each fifth of the surface it crosses.
 The panel says what is unavailable, and the Companion-only buttons refuse with
 a reason rather than looking broken. `APPLE_TV_COMPANION=force` keeps Companion
 even when it is what is stopping the connection; `disable` never uses it.
