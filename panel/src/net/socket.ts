@@ -810,8 +810,14 @@ export function setPref(
 export function setPref(key: 'visiblePages', value: PanelPrefs['visiblePages']): boolean;
 export function setPref(key: 'lastPage', value: PanelPrefs['lastPage']): boolean;
 export function setPref(key: RememberedId, value: string | null): boolean;
-export function setPref(key: 'plexRoom' | 'plexSound', value: string | null): boolean;
-export function setPref(key: 'shownDevices' | 'plexLibraries', value: string[] | null): boolean;
+export function setPref(
+  key: 'plexRoom' | 'plexSound' | 'roomMode' | 'roomSpeaker',
+  value: string | null,
+): boolean;
+export function setPref(
+  key: 'shownDevices' | 'plexLibraries' | 'roomScenes',
+  value: string[] | null,
+): boolean;
 export function setPref(key: BooleanPref, value: boolean): boolean;
 export function setPref(
   key:
@@ -826,8 +832,11 @@ export function setPref(
     | RememberedId
     | 'plexRoom'
     | 'plexSound'
+    | 'roomMode'
+    | 'roomSpeaker'
     | 'shownDevices'
     | 'plexLibraries'
+    | 'roomScenes'
     | BooleanPref,
   value:
     | PanelPrefs['homeSide']
@@ -888,6 +897,12 @@ export function setPref(
     return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
   }
   if (key === 'plexLibraries') {
+    return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
+  }
+  if (key === 'roomMode' || key === 'roomSpeaker') {
+    return send({ t: 'pref', id: nextId(), key, value: value as string | null });
+  }
+  if (key === 'roomScenes') {
     return send({ t: 'pref', id: nextId(), key, value: value as string[] | null });
   }
   return send({ t: 'pref', id: nextId(), key, value: value as boolean });

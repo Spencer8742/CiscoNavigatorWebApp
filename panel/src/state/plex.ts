@@ -12,7 +12,7 @@ import {
 } from '@shared/protocol.ts';
 import { getPanelId } from '~/net/auth.ts';
 import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
-import { deviceShown, panelDevices, prefs } from '~/state/ui.ts';
+import { deviceShown, panelDevices, prefs, roomModeRoom } from '~/state/ui.ts';
 
 /**
  * Plex as it is right now: every place it plays and what each is doing.
@@ -74,10 +74,20 @@ export const plexSessionsHere = computed<PlexSession[]>(() =>
  * the id `office`; `-` and `_` count as the same), which is how two panels
  * in two rooms each find their own without anybody setting anything; whichever was last looked at on the
  * device page, which on a panel given one Apple TV is that one; the first.
+ *
+ * **In room mode nothing is worked out.** The setup asked which television
+ * is in the room, and "none" is one of its answers: a panel on a kitchen
+ * wall that then went looking and found the living room's would offer to
+ * play a film there, and idle to whatever was on in the next room. So the
+ * room is what was chosen or it is nothing. A Plex player is kept while its
+ * app is closed, too: the room's television does not stop being the room's
+ * because nobody has opened Plex on it yet.
  */
 export const plexHome = computed<string | null>(() => {
   const room = prefs.value.plexRoom;
-  if (room?.startsWith('plex:') && plexTargetShown(room) && plexPlayersById.value.has(room)) return room;
+  const exact = roomModeRoom.value !== null;
+  if (room?.startsWith('plex:') && plexTargetShown(room) && (exact || plexPlayersById.value.has(room))) return room;
+  if (exact && room === null) return null;
 
   const tvs = panelDevices.value;
   // `living-room` and `living_room` are one name. A panel named in Settings
@@ -86,6 +96,11 @@ export const plexHome = computed<string | null>(() => {
   const plain = (id: string): string => id.toLowerCase().replace(/[-_]+/g, '-');
   const tvCalled = (id: string | null): string | null =>
     id === null ? null : (tvs.find((tv) => plain(tv.key) === plain(id))?.key ?? null);
+
+  if (exact) {
+    const tv = tvCalled(room);
+    return tv ? `atv:${tv}` : null;
+  }
 
   const chosen = tvCalled(room) ?? tvCalled(getPanelId());
   if (chosen) return `atv:${chosen}`;

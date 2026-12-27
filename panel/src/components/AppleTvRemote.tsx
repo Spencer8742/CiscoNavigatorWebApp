@@ -66,13 +66,6 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
   // A different Apple TV is a fresh start: you switched to it in order to use
   // it, so it should not hand you a folded remote left over from the last one.
   useEffect(() => setRemoteOpen(true), [tv.id]);
-  const token = getToken();
-  const shortcuts = controlsConfig.value.appleTvs.find((device) => device.id === tv.id)?.shortcuts ?? [];
-  const send = (op: AppleTvCommand) => {
-    appleTvCommand(tv.id, op);
-    markActivity();
-  };
-  const appLogo = tv.app ? appleTvServiceLogoUrl(tv.app) : null;
   /*
    * While Plex is playing here the card is Plex's: its poster, its scrubber,
    * its audio and subtitle choices, Skip Intro. The Apple TV says very little
@@ -107,71 +100,10 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
         data-plex={plexPlaying ? '' : undefined}
         onPointerDown={keepOpen}
       >
-        {plexPlayer && plexPlaying ? <PlexNow player={plexPlayer} playing={plexPlaying} /> : (
-        <div class="apple-tv-media">
-          {/* Live TV (YouTube TV, most sports apps) publishes no artwork at
-              all, so the square used to sit empty under a perfectly good
-              title. The app's own logo is the next best picture of what is
-              on; the generic icon is left for apps we have no logo for. */}
-          <div class="apple-tv-art" data-empty={tv.artwork ? undefined : ''}>
-            {tv.artwork ? (
-              <img src={`${tv.artwork}${token ? `&t=${encodeURIComponent(token)}` : ''}`} alt="" />
-            ) : appLogo ? (
-              <img class="apple-tv-art-logo" src={appLogo} alt="" aria-hidden="true" />
-            ) : <Icon name={tv.mediaType === 'music' ? 'media' : 'tv'} size="3rem" />}
-          </div>
-          <div class="apple-tv-now">
-            <div class="apple-tv-now-text">
-              <span class="apple-tv-app">{tv.app ?? (tv.mediaType === 'unknown' ? 'Apple TV' : tv.mediaType)}</span>
-              <strong>{tv.title ?? (tv.power === 'off' ? 'Apple TV is off' : 'Nothing playing')}</strong>
-              <span class="apple-tv-now-sub">{tv.artist ?? tv.album ?? 'Use the remote to choose something to watch.'}</span>
-            </div>
-            {tv.duration && tv.duration > 0 ? (
-              <Progress
-                elapsed={tv.elapsed}
-                elapsedAt={tv.elapsedAt}
-                duration={tv.duration}
-                running={tv.playback === 'playing'}
-              />
-            ) : null}
-            <div class="apple-tv-transport">
-              <RemoteButton icon="chevronLeft" label="Previous" onPress={() => send('previous')} />
-              <RemoteButton
-                icon={tv.playback === 'playing' ? 'pause' : 'play'}
-                label={tv.playback === 'playing' ? 'Pause' : 'Play'}
-                primary
-                onPress={() => send('play_pause')}
-              />
-              <RemoteButton icon="next" label="Next" onPress={() => send('next')} />
-            </div>
-          </div>
-        </div>
-        )}
+        {plexPlayer && plexPlaying ? <PlexNow player={plexPlayer} playing={plexPlaying} /> : <AppleTvMedia tv={tv} />}
 
         {remoteOpen ? (
-        <div class="apple-tv-remote" aria-label={`${tv.name} remote`}>
-          <SwipePad tv={tv} send={send} />
-          <div class="apple-tv-keys">
-            <Pressable onPress={() => send('menu')} ariaLabel="Back">Back</Pressable>
-            <Pressable onPress={() => send('home')} ariaLabel="Home"><Icon name="home" size="1.2rem" /> Home</Pressable>
-            <Pressable onPress={() => send('volume_down')} ariaLabel="Volume down"><Icon name="volumeDown" size="1.2rem" /></Pressable>
-            <Pressable onPress={() => send('volume_up')} ariaLabel="Volume up"><Icon name="volumeUp" size="1.2rem" /></Pressable>
-          </div>
-          {shortcuts.length ? (
-            <div class="apple-tv-shortcuts" aria-label={`${tv.name} app shortcuts`}>
-              {shortcuts.map((shortcut) => (
-                <Pressable
-                  key={shortcut.bundleId}
-                  class="apple-tv-shortcut"
-                  onPress={() => { launchAppleTvApp(tv.id, shortcut.bundleId); markActivity(); }}
-                  ariaLabel={`Open ${shortcut.name}`}
-                >
-                  <AppleTvServiceLogo name={shortcut.name} bundleId={shortcut.bundleId} />
-                </Pressable>
-              ))}
-            </div>
-          ) : null}
-        </div>
+          <AppleTvPad tv={tv} />
         ) : (
           <Pressable
             class="apple-tv-remote-open"
@@ -187,6 +119,106 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
       </div>
       {tv.error && !tv.reachable ? <p class="apple-tv-error">{tv.error}</p> : null}
     </section>
+  );
+}
+
+/**
+ * What the Apple TV says is on it: the picture, the title, a scrubber when
+ * there is a length to scrub, and the three transport keys.
+ *
+ * On its own so that the room screen (screens/Room.tsx) can show it beside a
+ * remote that never folds away, without the card and its timer around it.
+ */
+export function AppleTvMedia({ tv }: { tv: AppleTvState }) {
+  const token = getToken();
+  const appLogo = tv.app ? appleTvServiceLogoUrl(tv.app) : null;
+  const send = (op: AppleTvCommand) => {
+    appleTvCommand(tv.id, op);
+    markActivity();
+  };
+  return (
+    <div class="apple-tv-media">
+      {/* Live TV (YouTube TV, most sports apps) publishes no artwork at
+          all, so the square used to sit empty under a perfectly good
+          title. The app's own logo is the next best picture of what is
+          on; the generic icon is left for apps we have no logo for. */}
+      <div class="apple-tv-art" data-empty={tv.artwork ? undefined : ''}>
+        {tv.artwork ? (
+          <img src={`${tv.artwork}${token ? `&t=${encodeURIComponent(token)}` : ''}`} alt="" />
+        ) : appLogo ? (
+          <img class="apple-tv-art-logo" src={appLogo} alt="" aria-hidden="true" />
+        ) : <Icon name={tv.mediaType === 'music' ? 'media' : 'tv'} size="3rem" />}
+      </div>
+      <div class="apple-tv-now">
+        <div class="apple-tv-now-text">
+          <span class="apple-tv-app">{tv.app ?? (tv.mediaType === 'unknown' ? 'Apple TV' : tv.mediaType)}</span>
+          <strong>{tv.title ?? (tv.power === 'off' ? 'Apple TV is off' : 'Nothing playing')}</strong>
+          <span class="apple-tv-now-sub">{tv.artist ?? tv.album ?? 'Use the remote to choose something to watch.'}</span>
+        </div>
+        {tv.duration && tv.duration > 0 ? (
+          <Progress
+            elapsed={tv.elapsed}
+            elapsedAt={tv.elapsedAt}
+            duration={tv.duration}
+            running={tv.playback === 'playing'}
+          />
+        ) : null}
+        <div class="apple-tv-transport">
+          <RemoteButton icon="chevronLeft" label="Previous" onPress={() => send('previous')} />
+          <RemoteButton
+            icon={tv.playback === 'playing' ? 'pause' : 'play'}
+            label={tv.playback === 'playing' ? 'Pause' : 'Play'}
+            primary
+            onPress={() => send('play_pause')}
+          />
+          <RemoteButton icon="next" label="Next" onPress={() => send('next')} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The remote itself: the pad, Back and Home, the volume, and the apps.
+ *
+ * `volume` replaces what the two volume keys do. An Apple TV's own turn the
+ * television up and down over HDMI, which is right until the television is
+ * heard through a speaker that does not listen to it; a room that knows
+ * which speaker that is hands its volume in here.
+ */
+export function AppleTvPad({ tv, volume }: {
+  tv: AppleTvState;
+  volume?: { down: () => void; up: () => void };
+}) {
+  const shortcuts = controlsConfig.value.appleTvs.find((device) => device.id === tv.id)?.shortcuts ?? [];
+  const send = (op: AppleTvCommand) => {
+    appleTvCommand(tv.id, op);
+    markActivity();
+  };
+  return (
+    <div class="apple-tv-remote" aria-label={`${tv.name} remote`}>
+      <SwipePad tv={tv} send={send} />
+      <div class="apple-tv-keys">
+        <Pressable onPress={() => send('menu')} ariaLabel="Back">Back</Pressable>
+        <Pressable onPress={() => send('home')} ariaLabel="Home"><Icon name="home" size="1.2rem" /> Home</Pressable>
+        <Pressable onPress={volume ? volume.down : () => send('volume_down')} ariaLabel="Volume down"><Icon name="volumeDown" size="1.2rem" /></Pressable>
+        <Pressable onPress={volume ? volume.up : () => send('volume_up')} ariaLabel="Volume up"><Icon name="volumeUp" size="1.2rem" /></Pressable>
+      </div>
+      {shortcuts.length ? (
+        <div class="apple-tv-shortcuts" aria-label={`${tv.name} app shortcuts`}>
+          {shortcuts.map((shortcut) => (
+            <Pressable
+              key={shortcut.bundleId}
+              class="apple-tv-shortcut"
+              onPress={() => { launchAppleTvApp(tv.id, shortcut.bundleId); markActivity(); }}
+              ariaLabel={`Open ${shortcut.name}`}
+            >
+              <AppleTvServiceLogo name={shortcut.name} bundleId={shortcut.bundleId} />
+            </Pressable>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

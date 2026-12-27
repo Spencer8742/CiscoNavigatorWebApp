@@ -4,7 +4,9 @@ import { logger } from '~/lib/log.ts';
 import {
   BOOLEAN_PREFS,
   DEFAULT_PREFS,
+  ENTITY_ID_MAX,
   PLEX_LIBRARIES_MAX,
+  ROOM_SCENES_MAX,
   SHOWN_DEVICES_MAX,
   LAYOUT_LIMITS,
   PAGE_BUTTON_LIMITS,
@@ -322,6 +324,41 @@ export class PrefsStore {
       return null;
     }
 
+    /*
+     * Room mode: which room this panel is given over to, and the speaker
+     * that room listens on. Ids out of the user's YAML and out of the Sonos
+     * household, so, like `plexRoom`, held to a shape here and to a meaning
+     * by the panel, which is where the config is. Chosen in Settings and
+     * announced: another screen sharing the id is the same room's panel.
+     */
+    if (key === 'roomMode' || key === 'roomSpeaker') {
+      const id = rememberedIdOf(value);
+      if (id === undefined) return `"${String(value)}" is not a valid ${key} (expected an id or null)`;
+      if (current[key] === id) return null;
+
+      this.#apply(panelId, { [key]: id });
+      log.info(`Preference ${key} = ${id ?? (key === 'roomMode' ? 'off' : 'no speaker')} (${who})`);
+      return null;
+    }
+
+    /*
+     * The scenes on a room-mode panel's bar. Entity ids rather than ids from
+     * the YAML, so they are allowed Home Assistant's own length; the list is
+     * short because a bar is, and because a client writes it to disk.
+     */
+    if (key === 'roomScenes') {
+      const scenes = idListOf(value, ROOM_SCENES_MAX, ENTITY_ID_MAX);
+      if (scenes === undefined) {
+        return `Invalid roomScenes (expected null, or up to ${ROOM_SCENES_MAX} scene ids)`;
+      }
+      const now = current.roomScenes;
+      if (scenes === null ? now === null : now !== null && sameStrings(now, scenes)) return null;
+
+      this.#apply(panelId, { roomScenes: scenes });
+      log.info(`Preference roomScenes = ${scenes === null ? 'the panel\'s choice' : scenes.join(', ') || '(none)'} (${who})`);
+      return null;
+    }
+
     if ((BOOLEAN_PREFS as readonly string[]).includes(key)) {
       if (typeof value !== 'boolean') {
         return `"${value}" is not valid for ${key} (expected true or false)`;
@@ -485,7 +522,15 @@ function readScope(
     if (lastPage) scope.lastPage = lastPage;
   }
 
-  for (const key of ['lastRoom', 'lastControlPage', 'lastDevice', 'plexRoom', 'plexSound'] as const) {
+  for (const key of [
+    'lastRoom',
+    'lastControlPage',
+    'lastDevice',
+    'plexRoom',
+    'plexSound',
+    'roomMode',
+    'roomSpeaker',
+  ] as const) {
     if (stored[key] === null || stored[key] === undefined) continue;
     const id = rememberedIdOf(stored[key]);
     if (id) scope[key] = id;
@@ -498,6 +543,9 @@ function readScope(
   // The same for Plex's libraries: none at all is a choice.
   const plexLibraries = idListOf(stored['plexLibraries'], PLEX_LIBRARIES_MAX);
   if (plexLibraries) scope.plexLibraries = plexLibraries;
+  // And for a room's bar: no scenes on it is a choice too.
+  const roomScenes = idListOf(stored['roomScenes'], ROOM_SCENES_MAX, ENTITY_ID_MAX);
+  if (roomScenes) scope.roomScenes = roomScenes;
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
@@ -549,11 +597,11 @@ function pageOf(raw: unknown): PanelPage | undefined {
  * Bounded because this is written to disk by a client; not pattern-checked,
  * because the ids come out of the user's YAML and are theirs to name.
  */
-function rememberedIdOf(raw: unknown): string | null | undefined {
+function rememberedIdOf(raw: unknown, longest = REMEMBERED_ID_MAX): string | null | undefined {
   if (raw === null) return null;
   if (typeof raw !== 'string') return undefined;
   const id = raw.trim();
-  if (!id || id.length > REMEMBERED_ID_MAX) return undefined;
+  if (!id || id.length > longest) return undefined;
   return id;
 }
 
@@ -562,12 +610,12 @@ function rememberedIdOf(raw: unknown): string | null | undefined {
  * libraries it has: a list of ids, `null` for all of them, or undefined if it
  * is neither.
  */
-function idListOf(raw: unknown, max: number): string[] | null | undefined {
+function idListOf(raw: unknown, max: number, longest = REMEMBERED_ID_MAX): string[] | null | undefined {
   if (raw === null) return null;
   if (!Array.isArray(raw) || raw.length > max) return undefined;
   const ids: string[] = [];
   for (const entry of raw) {
-    const id = rememberedIdOf(entry);
+    const id = rememberedIdOf(entry, longest);
     if (!id || ids.includes(id)) return undefined;
     ids.push(id);
   }

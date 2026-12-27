@@ -1034,6 +1034,65 @@ describe('panel preferences', () => {
     await third.stop();
   });
 
+  test('a panel put into room mode stays in its room, and no other panel follows it there', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+
+    const living = new PhotoPanel(first.panel.port, 'living-room');
+    const hall = new PhotoPanel(first.panel.port, 'hall');
+    await living.connect();
+    await hall.connect();
+
+    assert.equal(living.prefs.roomMode, null, 'a panel starts as an ordinary panel');
+    assert.equal(living.prefs.roomSpeaker, null, 'with no speaker of its own');
+    assert.equal(living.prefs.roomScenes, null, 'and the bar\'s scenes left for it to choose');
+
+    // What the last step of the setup sends, one setting at a time.
+    const longScene = `scene.${'living_room_'.repeat(8)}movie_night`;
+    living.send({ t: 'pref', id: 1, key: 'roomMode', value: ' living_room ' });
+    living.send({ t: 'pref', id: 2, key: 'roomSpeaker', value: 'RINCON_48A6B8C1D2E301400' });
+    living.send({ t: 'pref', id: 3, key: 'roomScenes', value: [longScene, 'script.goodnight'] });
+    await sleep(300);
+
+    assert.equal(living.prefs.roomMode, 'living_room', 'the panel is the living room\'s, its id trimmed');
+    assert.equal(living.prefs.roomSpeaker, 'RINCON_48A6B8C1D2E301400');
+    assert.ok(longScene.length > 64, 'a scene\'s id is an entity id, and may be longer than a room\'s');
+    assert.deepEqual(living.prefs.roomScenes, [longScene, 'script.goodnight'], 'in the order they were chosen');
+    assert.equal(hall.prefs.roomMode, null, 'and the panel in the hall is still an ordinary panel');
+    assert.equal(hall.prefs.roomScenes, null);
+    assert.equal(living.errors.length, 0, 'none of it was refused');
+
+    living.close();
+    hall.close();
+    await first.stop();
+
+    // A redeploy, and RoomOS wiping the panel's own storage overnight.
+    const second = await isolated();
+    const livingAgain = new PhotoPanel(second.panel.port, 'living-room');
+    await livingAgain.connect();
+
+    assert.equal(livingAgain.prefs.roomMode, 'living_room', 'the panel comes back up in its room');
+    assert.equal(livingAgain.prefs.roomSpeaker, 'RINCON_48A6B8C1D2E301400');
+    assert.deepEqual(livingAgain.prefs.roomScenes, [longScene, 'script.goodnight']);
+
+    // No scenes on the bar is a choice, and not the same as leaving it alone.
+    livingAgain.send({ t: 'pref', id: 4, key: 'roomScenes', value: [] });
+    await sleep(300);
+    assert.deepEqual(livingAgain.prefs.roomScenes, [], 'an empty bar stays empty');
+
+    // And off again: null is a value, not an absence.
+    livingAgain.send({ t: 'pref', id: 5, key: 'roomMode', value: null });
+    livingAgain.send({ t: 'pref', id: 6, key: 'roomSpeaker', value: null });
+    livingAgain.send({ t: 'pref', id: 7, key: 'roomScenes', value: null });
+    await sleep(300);
+    assert.equal(livingAgain.prefs.roomMode, null, 'turned off, it is an ordinary panel again');
+    assert.equal(livingAgain.prefs.roomSpeaker, null);
+    assert.equal(livingAgain.prefs.roomScenes, null);
+
+    livingAgain.close();
+    await second.stop();
+  });
+
   test('each panel keeps its own room for Plex, and it outlives the backend', async () => {
     rmSync(PREFS_FILE, { force: true });
     const first = await isolated();
@@ -1526,6 +1585,21 @@ media:
       ['plexLibraries', ['1', 2]],
       ['plexLibraries', ['']],
       ['plexLibraries', Array.from({ length: 33 }, (_, i) => String(i))],
+      // Room mode: a room's id and a speaker's, and a short list of scenes.
+      ['roomMode', 42],
+      ['roomMode', true],
+      ['roomMode', ''],
+      ['roomMode', 'r'.repeat(65)],
+      ['roomMode', ['living_room']],
+      ['roomSpeaker', 42],
+      ['roomSpeaker', ''],
+      ['roomSpeaker', 's'.repeat(65)],
+      ['roomScenes', 'scene.movie'],
+      ['roomScenes', ['scene.movie', 'scene.movie']],
+      ['roomScenes', ['scene.movie', 42]],
+      ['roomScenes', ['']],
+      ['roomScenes', [`scene.${'m'.repeat(250)}`]],
+      ['roomScenes', Array.from({ length: 9 }, (_, i) => `scene.s${i}`)],
       ['__proto__', 'polluted'],
       ['haToken', 'stolen'],
     ]) {
@@ -1576,6 +1650,9 @@ media:
         'plexShowOnTv',
         'plexSound',
         'rememberPage',
+        'roomMode',
+        'roomScenes',
+        'roomSpeaker',
         'screensaverMode',
         'showSettings',
         'shownDevices',
@@ -1599,6 +1676,9 @@ media:
     assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');
     assert.equal(t.panel.prefs.shownDevices, null, 'and the panel still has every device');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');
+    assert.equal(t.panel.prefs.roomMode, null, 'nothing that is not a room id put the panel in room mode');
+    assert.equal(t.panel.prefs.roomSpeaker, null, 'or gave the room a speaker');
+    assert.equal(t.panel.prefs.roomScenes, null, 'and the bar\'s scenes are still the panel\'s to choose');
     await t.stop();
   });
 });

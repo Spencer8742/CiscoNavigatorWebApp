@@ -305,7 +305,13 @@ function NoPlayers() {
   );
 }
 
-function NowPlaying({ player, queue }: { player: SpeakerInfo; queue: PlayerQueue | undefined }) {
+/**
+ * One speaker: its artwork, what is on it, and every key that moves it.
+ *
+ * Exported for the room screen (screens/Room.tsx), whose Listen is this for
+ * the room's own speaker and nothing around it.
+ */
+export function NowPlaying({ player, queue }: { player: SpeakerInfo; queue: PlayerQueue | undefined }) {
   const media = player.media;
   const playing = player.state === 'playing';
   const off = !player.available || player.powered === false;

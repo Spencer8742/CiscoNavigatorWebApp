@@ -1742,6 +1742,13 @@ export type ClientMessage =
   /** The speaker this panel's television plays through. Null for none. */
   | { t: 'pref'; id: number; key: 'plexSound'; value: string | null }
   /**
+   * Room mode: the room this panel is given over to, and the speaker music
+   * plays on there. Null turns the mode off, and leaves the room silent.
+   */
+  | { t: 'pref'; id: number; key: 'roomMode' | 'roomSpeaker'; value: string | null }
+  /** The scenes on a room-mode panel's bar: the whole list, or null to let the panel choose. */
+  | { t: 'pref'; id: number; key: 'roomScenes'; value: string[] | null }
+  /**
    * Rearrange the player list.
    *
    * Carries the COMPLETE layout rather than a move instruction. It is
@@ -2120,6 +2127,41 @@ export interface PanelPrefs {
    * request there is made with the household's key, as whoever owns it.
    */
   plexRequests: boolean;
+  /**
+   * Room mode: the room this panel has been given over to — a room's id out
+   * of dashboard.yaml — or null, the default, for an ordinary panel.
+   *
+   * A panel in room mode is that room's and nothing else: in place of the
+   * pages there is one screen that asks what the room is for right now
+   * (watch something, listen to something) with the room's lights, scenes,
+   * blinds and heating along the bottom of it, whatever is on. What it
+   * watches on is `plexRoom`, what the television is heard through is
+   * `plexSound` and what it idles to is `screensaverMode`, exactly as on any
+   * other panel; this only says which room, and that the mode is on.
+   *
+   * Checked for shape here and for meaning by the panel, like every other id
+   * out of the user's YAML: a room since deleted leaves an ordinary panel
+   * rather than an empty one.
+   */
+  roomMode: string | null;
+  /**
+   * The speaker a room-mode panel listens on — a Sonos player's id. Null is
+   * a room with no speaker of its own, which has no Listen to offer.
+   *
+   * Apart from `plexSound` on purpose. That one is "the television is heard
+   * through this", which is true of a soundbar and false of a pair of
+   * bookshelf speakers in the same room; this one is where music goes.
+   */
+  roomSpeaker: string | null;
+  /**
+   * The scenes on a room-mode panel's bar, in the order they are drawn:
+   * `scene.*` and `script.*` entity ids from the room and from `home.scenes`.
+   *
+   * `null`, the default, is the panel's own choice (the room's scenes, and
+   * failing those the first few of the house's); a list is exactly that
+   * list, and an empty one is a bar with no scenes on it.
+   */
+  roomScenes: string[] | null;
   /** How the player list is arranged. See `PlayerLayout`. */
   players: PlayerLayout;
   /**
@@ -2350,6 +2392,9 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexSound: null,
   plexLibraries: null,
   plexRequests: true,
+  roomMode: null,
+  roomSpeaker: null,
+  roomScenes: null,
   players: { sections: {}, hidden: [] },
   layoutEditing: false,
   pageLayouts: {},
@@ -2361,6 +2406,15 @@ export const SHOWN_DEVICES_MAX = 32;
 
 /** The most Plex libraries a panel can list as its own. A server has a handful. */
 export const PLEX_LIBRARIES_MAX = 32;
+
+/** The most scenes a room-mode panel's bar can carry. Past a handful it is a list, not a bar. */
+export const ROOM_SCENES_MAX = 8;
+
+/**
+ * The longest entity id taken from a panel. Home Assistant's own limit, so
+ * that no scene it can name is refused for its length.
+ */
+export const ENTITY_ID_MAX = 255;
 
 /** Caps, so a compromised panel cannot write unbounded data to disk. */
 export const LAYOUT_LIMITS = { sections: 12, playersPerSection: 100, hidden: 200 } as const;

@@ -1,0 +1,828 @@
+/* ═══════════════════════════════════════════════════════════════════════════
+   Room mode
+   ───────────────────────────────────────────────────────────────────────────
+   screens/Room.tsx: a panel given over to one room, and components/
+   RoomSetup.tsx, the steps that get it there.
+
+   Three bands, head, stage and bar, and only the stage ever changes size or
+   content. The head and the bar are fixed heights so that going from the
+   question to a film to the lights never moves a key that was under a finger.
+
+   Every surface is one of the four surface tokens, so the Ambient look turns
+   all of this to glass without a rule of its own (styles/ambient.css). The
+   same floor as everywhere: Chromium 102, no blur, no nesting, and only
+   transform and opacity ever animate.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ── Head ─────────────────────────────────────────────────────────────────*/
+
+.room-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  /* Clear of the corner that brings Settings back (RevealCorner), which is a
+     dead zone 44px square at the top right while the nav is hidden. */
+  padding: var(--s-4) calc(var(--s-6) + 1.25rem) var(--s-3) var(--s-6);
+}
+
+.room-head-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  color: var(--text-dim);
+}
+
+.room-head-text {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+/* The name is never the thing that gives: what the room is doing is. */
+.room-head-text .screen-title { flex: 0 0 auto; max-width: 60%; }
+.room-head-text .screen-sub { flex: 1 1 0; }
+
+.room-head-keys {
+  flex: 0 0 auto;
+  display: flex;
+  gap: var(--s-2);
+}
+
+.room-key {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--touch-min);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.room-key[aria-pressed='true'],
+.room-key[data-tone='accent'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-dim);
+  color: var(--accent);
+}
+
+/* ── Stage ────────────────────────────────────────────────────────────────
+   No padding of its own. The library is the Plex page and brings the
+   padding it has everywhere; everything else pads itself to match. */
+
+.room-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.room-pane {
+  box-sizing: border-box;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xl);
+}
+
+/* ── The question ─────────────────────────────────────────────────────────*/
+
+.room-doors {
+  flex: 1 1 auto;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  min-height: 0;
+  padding: 0 var(--s-6) var(--s-4);
+}
+
+.room-door {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xl);
+}
+
+.room-door-main {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  min-height: 0;
+  padding: var(--s-6);
+  text-align: left;
+}
+
+.room-door-icon {
+  display: grid;
+  place-items: center;
+  width: 5rem;
+  height: 5rem;
+  /* The icon keeps to the top; the words keep to the bottom, above the
+     carry-on key, wherever the card's height puts that. */
+  margin-bottom: auto;
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.room-door-title {
+  font-size: clamp(2.25rem, 4.2vw, 3.25rem);
+  font-weight: 640;
+  letter-spacing: -0.025em;
+  line-height: 1.05;
+}
+
+.room-door-line {
+  font-size: 1.0625rem;
+  color: var(--text-dim);
+}
+
+.room-door-quick {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--touch);
+  margin: 0 var(--s-4) var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-dim);
+  color: var(--accent);
+  text-align: left;
+}
+
+.room-door-quick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text);
+  font-weight: 560;
+}
+
+.room-door-quick-label {
+  color: var(--accent);
+  font-size: 0.75rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ── Watch ────────────────────────────────────────────────────────────────*/
+
+.room-watch {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s-4);
+  min-height: 0;
+  padding: 0 var(--s-6) var(--s-4) 0;
+}
+
+/* The remote's column is the fixed one: a pad is used by feel, and one that
+   changed width with what was on beside it would never be where it was. */
+.room-watch[data-remote] {
+  grid-template-columns: minmax(0, 1fr) minmax(16rem, 20rem);
+}
+
+.room-watch-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.room-now {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+  margin-left: var(--s-6);
+  padding: var(--s-6);
+  overflow: hidden;
+}
+
+/* Side by side: there is a column for the picture here, which the Apple TV
+   page's own open remote does not leave it. */
+.room-now .apple-tv-media {
+  grid-template-columns: minmax(9rem, 16rem) minmax(0, 1fr);
+}
+
+.room-now .plex-now {
+  grid-template-columns: minmax(8rem, 14rem) minmax(0, 1fr);
+}
+
+.room-remote {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-width: 0;
+  min-height: 0;
+  padding: var(--s-4);
+}
+
+.room-remote-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s-3);
+  min-width: 0;
+}
+
+.room-remote-head strong {
+  flex: 1 1 100%;
+  font-size: 1.0625rem;
+  font-weight: 620;
+}
+
+.room-remote-state,
+.room-remote-level {
+  color: var(--text-dim);
+  font-size: 0.875rem;
+}
+
+.room-remote-state[data-live] { color: var(--ok); }
+.room-remote-level { margin-left: auto; }
+
+/* The card is the edge now, so the pad loses the rule and the inset that
+   separated it from the artwork on the Apple TV page. */
+.room-remote .apple-tv-remote {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding-left: 0;
+  border-left: 0;
+}
+
+.room-remote .apple-tv-touchpad { min-height: 6rem; }
+
+/* Two rows of two: four keys abreast in this column are four slivers. */
+.room-remote .apple-tv-keys { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.room-remote .apple-tv-keys > button { min-height: var(--touch-min); }
+
+.room-remote .apple-tv-shortcuts {
+  grid-template-columns: repeat(auto-fill, minmax(4rem, 1fr));
+}
+.room-remote .apple-tv-shortcut { min-height: 4rem; padding: var(--s-2); }
+.room-remote .apple-tv-service-logo { width: 2.5rem; height: 2.5rem; }
+.room-remote .apple-tv-pair { margin: 0; }
+
+/* ── Listen ───────────────────────────────────────────────────────────────*/
+
+.room-listen {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem);
+  gap: var(--s-4);
+  min-height: 0;
+  padding: 0 var(--s-6) var(--s-4);
+}
+
+.room-listen-now {
+  min-height: 0;
+  padding: var(--s-5);
+}
+
+.room-listen-now .now-playing {
+  align-items: center;
+  min-height: 100%;
+  padding-bottom: 0;
+}
+
+/* Against the stage rather than the screen: there is a bar under this. Both
+   ways, or a wide card stretches the cover into a letterbox. */
+.room-listen-now .np-art {
+  max-width: 46vh;
+  max-height: 46vh;
+  justify-self: center;
+}
+
+.room-listen-keys {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+  min-height: 0;
+}
+
+.room-find {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: var(--touch);
+  max-height: 8rem;
+  padding: var(--s-3) var(--s-5);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+  text-align: left;
+}
+
+.room-find-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 0.875rem;
+}
+
+.room-find-text strong {
+  color: var(--text);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+/* ── The room's controls ──────────────────────────────────────────────────*/
+
+.room-controls {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--s-6) var(--s-4);
+}
+
+/* ── Bar ──────────────────────────────────────────────────────────────────*/
+
+.room-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  gap: var(--s-3);
+  padding: var(--s-3) var(--s-6) var(--s-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.room-bar-key,
+.room-bar-group {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: var(--touch);
+  padding: var(--s-2) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  text-align: left;
+}
+
+/* A group ends in a key, which brings its own edge. */
+.room-bar-group {
+  gap: var(--s-2);
+  padding-right: var(--s-2);
+}
+
+.room-bar-key[aria-pressed='true'] {
+  background: var(--surface-active);
+  border-color: var(--border-strong);
+}
+
+.room-bar-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+
+.room-bar-icon[data-on] {
+  background: var(--light-on-soft);
+  color: var(--light-on);
+}
+
+.room-bar-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+
+.room-bar-text strong {
+  color: var(--text);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+/* The scenes take what is left, and scroll when there are more than fit. */
+.room-bar-scenes {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  overflow-x: auto;
+  touch-action: none; /* scrolled by lib/kinetic.ts */
+  scrollbar-width: none;
+}
+.room-bar-scenes::-webkit-scrollbar { display: none; }
+
+.room-bar-scenes .scene-chip {
+  flex: 0 0 auto;
+  height: var(--touch);
+  padding: 0 var(--s-5);
+  background: var(--surface-1);
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.room-bar-step {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.room-bar-reading {
+  display: flex;
+  align-items: center;
+  min-height: var(--touch-min);
+  padding-right: var(--s-2);
+  text-align: left;
+}
+
+.room-bar-off[data-tone='danger'] {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: #fff;
+}
+.room-bar-off[data-tone='danger'] .room-bar-text,
+.room-bar-off[data-tone='danger'] .room-bar-text strong { color: #fff; }
+
+/* ── Setting a room up ────────────────────────────────────────────────────
+   components/RoomSetup.tsx. One question to a screen, with the steps across
+   the top and the two keys that move between them fixed at the bottom, so
+   Next is in the same place for every question. */
+
+.room-setup-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-4) calc(var(--s-6) + 1.25rem) var(--s-3) var(--s-6);
+}
+
+.room-setup-close,
+.room-setup-back {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: var(--touch-min);
+  padding: 0 var(--s-4);
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+.room-setup-steps {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.room-setup-dot {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  color: var(--text-faint);
+  font-size: 0.875rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+/* The line between two steps, drawn by the later one and lit once the
+   earlier one is done. */
+.room-setup-dot + .room-setup-dot::before {
+  content: '';
+  width: 1.25rem;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--border);
+}
+.room-setup-dot[data-state='done'] + .room-setup-dot::before { background: var(--accent-dim); }
+
+.room-setup-dot-mark {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  background: var(--surface-3);
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.room-setup-dot[data-state='done'] .room-setup-dot-mark {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.room-setup-dot[data-state='now'] { color: var(--text); }
+.room-setup-dot[data-state='now'] .room-setup-dot-mark {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.room-setup-count {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 0.875rem;
+  white-space: nowrap;
+}
+
+.room-setup-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--s-4) var(--s-6) var(--s-6);
+}
+
+/* A column of reading width in the middle of the panel: an answer the width
+   of a 10" screen has its label at one end and its mark at the other. */
+.room-setup-question {
+  width: min(46rem, 100%);
+  margin: 0 auto;
+}
+
+.room-setup-title {
+  margin: 0;
+  font-size: clamp(1.6rem, 3vw, 2.25rem);
+  font-weight: 640;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+}
+
+.room-setup-lead {
+  margin: var(--s-2) 0 var(--s-5);
+  color: var(--text-dim);
+  font-size: 1.0625rem;
+  line-height: 1.45;
+}
+
+.room-setup-sub {
+  margin: var(--s-4) 0 0;
+  font-size: 1.0625rem;
+  font-weight: 620;
+}
+
+.room-setup-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-3);
+}
+
+.room-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  min-height: var(--touch-lg);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+
+.room-choice.is-selected {
+  background: var(--accent-soft);
+  border-color: var(--accent-dim);
+}
+
+.room-choice[data-disabled] { opacity: 0.45; }
+
+.room-choice-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 3rem;
+  height: 3rem;
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+
+.room-choice.is-selected .room-choice-icon {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.room-choice-text {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  min-width: 0;
+}
+
+.room-choice-label {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-width: 0;
+}
+
+.room-choice-label strong {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+
+/* Why this answer arrived chosen. */
+.room-choice-tag {
+  flex: 0 0 auto;
+  padding: 0.1rem var(--s-3);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.room-choice-line {
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+  line-height: 1.35;
+}
+
+/* Round for one of a set, square for one of several. */
+.room-choice-mark {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 50%;
+  border: 2px solid var(--border-strong);
+  color: var(--accent-text);
+}
+.room-choice-mark[data-check] { border-radius: var(--r-sm); }
+.room-choice.is-selected .room-choice-mark {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.room-setup-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-4);
+  padding: var(--s-3) var(--s-6) var(--s-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.room-setup-foot .room-setup-back { min-height: var(--touch); padding: 0 var(--s-5); }
+
+.room-setup-note {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-faint);
+  font-size: 0.875rem;
+  text-align: center;
+}
+
+.room-setup-next {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  min-width: 9rem;
+  min-height: var(--touch);
+  padding: 0 var(--s-5);
+  border-radius: var(--r-full);
+  background: var(--accent);
+  color: var(--accent-text);
+  font-size: 1.0625rem;
+  font-weight: 640;
+  white-space: nowrap;
+}
+
+/* ── Settings › Room mode ─────────────────────────────────────────────────*/
+
+.room-intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-5);
+  padding: var(--s-5);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+}
+
+.room-intro-icon {
+  flex: 0 0 auto;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 4rem;
+  height: 4rem;
+  border-radius: var(--r-lg);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.room-intro-text {
+  flex: 1 1 20rem;
+  min-width: 0;
+}
+
+.room-intro-text > strong { font-size: 1.25rem; font-weight: 640; }
+
+.room-intro-text p {
+  margin: var(--s-2) 0 0;
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+
+.room-row { gap: var(--s-3); }
+.room-row .rows-key { flex: 0 0 auto; }
+.room-row .rows-val { flex: 1 1 auto; }
+
+/* The summary reads its answers out in full: a list of scenes cut off at
+   the third is not a summary. */
+.room-line-val {
+  overflow: visible;
+  white-space: normal;
+}
+
+.room-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+}
+
+/* ── Narrow and short ─────────────────────────────────────────────────────
+   A phone setting a panel up, or a small screen given a room. The remote and
+   the music's keys go under what they were beside, and the stage scrolls. */
+@media (max-width: 52rem) {
+  .room-head { flex-wrap: wrap; }
+  .room-head-keys { flex: 1 1 100%; flex-wrap: wrap; }
+
+  .room-stage { overflow-y: auto; }
+
+  .room-doors {
+    grid-auto-flow: row;
+    grid-auto-rows: minmax(12rem, 1fr);
+  }
+
+  .room-watch,
+  .room-watch[data-remote],
+  .room-listen {
+    grid-template-columns: minmax(0, 1fr);
+    padding-left: var(--s-6);
+  }
+  .room-watch-main { min-height: 24rem; }
+  .room-now { margin-left: 0; }
+
+  .room-bar { flex-wrap: wrap; }
+  .room-bar-scenes { flex-basis: 100%; order: 5; }
+
+  /* The steps become their numbers, and only the open one keeps its name. */
+  .room-setup-dot:not([data-state='now']) .room-setup-dot-name { display: none; }
+  .room-setup-dot + .room-setup-dot::before { width: 0.5rem; }
+  .room-setup-count { display: none; }
+  .room-setup-note { display: none; }
+  .room-setup-foot { justify-content: space-between; }
+}
