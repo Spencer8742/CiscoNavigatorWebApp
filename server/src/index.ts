@@ -34,6 +34,8 @@ import { CastKeeper } from '~/cast/keeper.ts';
 import { Controls } from '~/controls/index.ts';
 import { AppleTvBridge } from '~/apple-tv/index.ts';
 import { DeviceSetup } from '~/config/setup.ts';
+import { RoomEditor } from '~/config/room-editor.ts';
+import { cachedEntityRegistry } from '~/ha/registry.ts';
 import { keyLightFinder, mdcFinder, webosFinder } from '~/config/finders.ts';
 import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
@@ -515,6 +517,20 @@ async function main(): Promise<void> {
     pairTv: (id) => controls.pairTv(id),
   });
 
+  // Settings' rooms: the config store does the keeping, and Home Assistant
+  // is asked what there is to put in one.
+  const roomEditor = new RoomEditor({
+    rooms: () => config.current.rooms,
+    fileEntities: () => config.fileEntities,
+    states: () => store.all(),
+    state: (entity) => store.peek(entity),
+    registry: cachedEntityRegistry((type) => haClient.command(type)),
+    save: (room, edit) => config.saveRoom(room, edit),
+    remove: (room) => config.removeRoom(room),
+    order: (rooms) => config.orderRooms(rooms),
+    reset: () => config.resetRooms(),
+  });
+
   const plex = new PlexClient(env.plex, {
     art: mediaArt,
     appleTvs: () => config.current.controls.appleTvs,
@@ -648,6 +664,7 @@ async function main(): Promise<void> {
     onAppleTvApp: (device, app) => appleTv.launchApp(device, app),
     onAppleTvPair: (device, op, pin) => appleTv.pair(device, op, pin),
     onDeviceSetup: (request) => deviceSetup.handle(request),
+    onRoomEdit: (request) => roomEditor.handle(request),
     onControl: (button) => controls.press(button),
     onKeyLight: (light, op, value) => controls.keyLight(light, op, value),
     onSource: (item, value) => controls.selectSource(item, value),

@@ -50,10 +50,10 @@ function RoomList() {
         flow={
           <div class="screen-body scroll">
             {list.length === 0 ? (
-              <Empty icon="rooms" title="No rooms configured">
-                Add a <code>rooms:</code> section to <code>config/dashboard.yaml</code>.
-                Each room lists the Home Assistant entities it contains; the controls
-                shown adapt automatically to each entity's domain.
+              <Empty icon="rooms" title="No rooms yet">
+                Add one under <strong>Settings › Rooms</strong>: give it a name and choose its
+                lights and controls from what Home Assistant has. Or write a <code>rooms:</code>{' '}
+                section in <code>config/dashboard.yaml</code>.
               </Empty>
             ) : (
               <div class="room-grid">{list.map((room) => roomCard(room, activity.get(room.id) ?? 0))}</div>

@@ -156,6 +156,13 @@ immich:
 # Each room becomes a card on the Rooms screen. Entities are grouped by
 # domain automatically; the control shown adapts to the entity type.
 #
+# Rooms can also be added, changed, ordered and removed from a panel or a
+# phone: Settings → Rooms. This file is never written to. What is done there
+# is kept in rooms.json beside it and reconciled room by room — a room you
+# edit HERE afterwards is this file's again, and a room you add here appears.
+# The one thing Settings cannot add is a lock, a garage door or a gate: name
+# those here, and Settings can then move them between rooms.
+#
 # ── Naming ────────────────────────────────────────────────────────────────
 # Anywhere entities are listed (rooms, favorites, scenes) you can write EITHER
 # a bare entity id, which uses Home Assistant's own friendly_name:

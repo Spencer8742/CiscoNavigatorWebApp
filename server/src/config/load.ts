@@ -13,6 +13,7 @@ import {
   type AddedDevice,
   type AddedExtra,
 } from '~/config/added.ts';
+import { RoomEdits, applyRoomEdits, freshRoomId, sameRooms } from '~/config/rooms.ts';
 import { ddcSourceName } from '~/display/ddc.ts';
 import {
   CAST_PANES,
@@ -21,8 +22,9 @@ import {
   CONTROL_TONES,
   KEY_LIGHT_OPS,
   APPLE_TV_KEY_OPS,
+  allReferencedEntities,
 } from '@shared/config.ts';
-import { panelIdOf, type AddableDeviceKind } from '@shared/protocol.ts';
+import { ROOM_LIMITS, panelIdOf, type AddableDeviceKind, type RoomEdit } from '@shared/protocol.ts';
 import type {
   AlertRule,
   NotificationsConfig,
@@ -1893,12 +1895,16 @@ export class ConfigStore {
   /** dashboard.yaml as read, before anything Settings has changed. */
   #loaded: DashboardConfig = FALLBACK_CONFIG;
   /**
-   * What everything else sees: #loaded, plus the devices added in Settings,
-   * with the Settings switches applied.
+   * What everything else sees: #loaded, with the rooms as Settings left
+   * them, plus the devices added in Settings, with the Settings switches
+   * applied.
    */
   #current: DashboardConfig = FALLBACK_CONFIG;
   readonly #switches: DeviceSwitches;
   readonly #added: AddedDevices;
+  readonly #rooms: RoomEdits;
+  /** Every entity #loaded names, worked out once for each #loaded. */
+  #named: { of: DashboardConfig; entities: ReadonlySet<string> } | null = null;
   #watcher: FSWatcher | undefined;
   #debounce: ReturnType<typeof setTimeout> | undefined;
   #listeners = new Set<(cfg: DashboardConfig) => void>();
@@ -1907,6 +1913,7 @@ export class ConfigStore {
     this.#path = resolve(path);
     this.#switches = new DeviceSwitches(this.#path);
     this.#added = new AddedDevices(this.#path);
+    this.#rooms = new RoomEdits(this.#path);
   }
 
   get current(): DashboardConfig {
@@ -2090,13 +2097,119 @@ export class ConfigStore {
     return null;
   }
 
+  /**
+   * Every entity dashboard.yaml itself names, in any section — whatever
+   * Settings has since done to the rooms. It is what a room saved from
+   * Settings is checked against: see config/room-editor.ts.
+   */
+  get fileEntities(): ReadonlySet<string> {
+    if (this.#named?.of !== this.#loaded) {
+      this.#named = { of: this.#loaded, entities: allReferencedEntities(this.#loaded) };
+    }
+    return this.#named.entities;
+  }
+
+  /**
+   * Add a room (`id` null) or replace one, from the panel's Settings.
+   *
+   * Any room, dashboard.yaml's included. The file is not written to: the
+   * whole list is kept beside it (rooms.json) with the file's rooms as they
+   * were, and laid over it from then on — see config/rooms.ts for how the
+   * two are settled when the file changes later. Applied straight away,
+   * like an edit to the file: listeners get the new config, so every panel
+   * gains the room and whatever is newly in it.
+   *
+   * `edit` is taken as given. The caller is the one that checked it, and
+   * that every thing in it may be in a room: see config/room-editor.ts.
+   * Returns the room, or a sentence for the panel.
+   */
+  saveRoom(id: string | null, edit: RoomEdit): RoomConfig | string {
+    const rooms = this.#current.rooms;
+    if (id === null) {
+      if (rooms.length >= ROOM_LIMITS.rooms) {
+        return `Settings keeps up to ${ROOM_LIMITS.rooms} rooms; list more in dashboard.yaml`;
+      }
+      // Not the id of a room the file has and Settings removed, either: a
+      // new room is a new room, and nothing that remembers the old one by
+      // its id should find this one.
+      const used = new Set([...rooms, ...this.#loaded.rooms].map((room) => room.id));
+      const room: RoomConfig = { id: freshRoomId(edit.name, used), ...edit };
+      this.#keepRooms([...rooms, room]);
+      log.info(`Room ${room.name} (${room.id}) added in Settings`);
+      return room;
+    }
+    if (!rooms.some((room) => room.id === id)) return 'That room is no longer there';
+    const room: RoomConfig = { id, ...edit };
+    if (this.#keepRooms(rooms.map((existing) => (existing.id === id ? room : existing)))) {
+      log.info(`Room ${room.name} (${id}) changed in Settings`);
+    }
+    return room;
+  }
+
+  /** Take a room away, dashboard.yaml's included. The file keeps it; the house does not. */
+  removeRoom(id: string): RoomConfig | string {
+    const rooms = this.#current.rooms;
+    const room = rooms.find((existing) => existing.id === id);
+    if (!room) return 'That room is no longer there';
+    this.#keepRooms(rooms.filter((existing) => existing.id !== id));
+    log.info(`Room ${room.name} (${id}) removed in Settings`);
+    return room;
+  }
+
+  /**
+   * Put the rooms in this order. An id that is not a room is passed over and
+   * a room that was left out keeps its place after the ones that were named,
+   * so a list from a panel that had not heard of the newest room still
+   * orders the rest.
+   */
+  orderRooms(ids: readonly string[]): void {
+    const rooms = this.#current.rooms;
+    const byId = new Map(rooms.map((room) => [room.id, room]));
+    const next: RoomConfig[] = [];
+    const placed = new Set<string>();
+    for (const id of ids) {
+      const room = byId.get(id);
+      if (!room || placed.has(id)) continue;
+      placed.add(id);
+      next.push(room);
+    }
+    for (const room of rooms) if (!placed.has(room.id)) next.push(room);
+    if (this.#keepRooms(next)) log.info('Rooms reordered in Settings');
+  }
+
+  /** Forget everything Settings did to the rooms: they are dashboard.yaml's again. */
+  resetRooms(): void {
+    if (this.#rooms.saved === null) return;
+    const before = this.#current.rooms;
+    this.#rooms.keep(null, this.#loaded.rooms);
+    this.#current = this.#derive();
+    log.info("Rooms put back as dashboard.yaml has them");
+    if (!sameRooms(before, this.#current.rooms)) this.#emit();
+  }
+
+  /**
+   * Keep `next` as the rooms and tell everyone, when that changes anything.
+   * A list that is exactly the file's is kept as nothing at all, so a change
+   * undone by hand leaves no file behind.
+   */
+  #keepRooms(next: RoomConfig[]): boolean {
+    const before = this.#current.rooms;
+    const file = this.#loaded.rooms;
+    this.#rooms.keep(sameRooms(next, file) ? null : next, file);
+    this.#current = this.#derive();
+    if (sameRooms(before, this.#current.rooms)) return false;
+    this.#emit();
+    return true;
+  }
+
   #listed(cfg: DashboardConfig, kind: AddableDeviceKind): readonly { id: string; name: string; host: string }[] {
     return cfg.controls[DEVICE_LISTS[kind]];
   }
 
   /** dashboard.yaml with everything Settings has changed laid over it. */
   #derive(): DashboardConfig {
-    return applyDeviceSwitches(applyAddedDevices(this.#loaded, this.#added), this.#switches);
+    const rooms = applyRoomEdits(this.#loaded, this.#rooms.saved);
+    return applyDeviceSwitches(applyAddedDevices(rooms, this.#added), this.#switches);
   }
 
   async #reload(): Promise<void> {

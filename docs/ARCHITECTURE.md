@@ -625,8 +625,17 @@ device that cannot type is complexity with no security benefit.
 - Backend binds to the LAN interface; not exposed to the internet, not port-
   forwarded. If you want it remotely, put it behind your existing VPN.
 - Service allow-list: the backend will only call domains/services on the
-  allow-list, targeting only entities named in `dashboard.yaml`. A panel that
-  someone tampers with cannot reach entities the config never mentioned.
+  allow-list, targeting only entities on the dashboard. A panel that someone
+  tampers with cannot reach entities the config never mentioned.
+- What is "on the dashboard" is `dashboard.yaml`, plus the rooms saved from
+  Settings → Rooms (`rooms.json`, laid over the file's rooms in
+  `server/src/config/rooms.ts`). That second source is writable from a panel,
+  so it is narrower than the first: a room may be given only entities the
+  backend itself holds from Home Assistant, in the domains a room's screen
+  draws, and **never a lock or a door-like cover** (`device_class` door,
+  garage or gate) unless `dashboard.yaml` already names it. A lock that is
+  later removed from the file drops out of any Settings room that held it.
+  The list a panel chooses from carries names and areas, never state.
 - Security headers on every response (CSP with no `unsafe-eval`, `frame-
   ancestors 'none'`, `X-Content-Type-Options: nosniff`).
 - No token, entity ID, or photo path is ever logged at default log level.

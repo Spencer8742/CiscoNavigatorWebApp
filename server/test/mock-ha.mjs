@@ -69,6 +69,13 @@ export class MockHomeAssistant {
   /** Set false to send messages individually even when coalescing is on. */
   coalesce = true;
 
+  /**
+   * The area, device and entity registries, in the shape the real
+   * `config/*_registry/list` commands return them. Null to refuse those
+   * commands, as Home Assistant refuses a user who may not read them.
+   */
+  registries = { areas: [], devices: [], entities: [] };
+
     constructor(port) {
     this.#port = port;
   }
@@ -172,6 +179,16 @@ export class MockHomeAssistant {
       case 'ping':
         ws.send(JSON.stringify({ id: msg.id, type: 'pong' }));
         break;
+
+      case 'config/area_registry/list':
+      case 'config/device_registry/list':
+      case 'config/entity_registry/list': {
+        const which = { area: 'areas', device: 'devices', entity: 'entities' }[msg.type.split('/')[1].split('_')[0]];
+        ws.send(JSON.stringify(this.registries
+          ? { id: msg.id, type: 'result', success: true, result: this.registries[which] }
+          : { id: msg.id, type: 'result', success: false, error: { code: 'unauthorized', message: 'Unauthorized' } }));
+        break;
+      }
 
       case 'call_service':
         this.serviceCalls.push(msg);

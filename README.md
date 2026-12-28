@@ -149,8 +149,42 @@ Home Assistant's is written for a list rather than a 13rem tile — "Living
 Room Ceiling Light Bulb 3" is accurate and unreadable.
 
 It is also a **security allow-list**: the backend refuses any service call
-targeting an entity this file does not name, so a tampered panel cannot reach
-a door that was never on the dashboard.
+targeting an entity that is not on the dashboard, so a tampered panel cannot
+reach a door that was never there. A room saved from Settings (below) puts its
+things on the dashboard as well — its lights, switches, blinds, heating,
+speakers, scenes and sensors. **Locks, garage doors and gates are only ever
+put there by this file.**
+
+### Rooms without the file
+
+You do not have to write `rooms:` by hand. **Settings → Rooms** lists the
+house's rooms, with **Add a room**, **Edit** and arrows to put them in order:
+
+- Give a room a name and an icon, then press the things that belong in it. The
+  list is what Home Assistant has, by name; the ones that look like this
+  room's — in the Home Assistant area with its name, or with its name in
+  theirs — are at the top. Search and the *Lights / Switches / Blinds / …*
+  keys narrow it. A new room can also start from a Home Assistant area, which
+  fills it with that area's lights and controls in one press.
+- **Rename** calls a thing something shorter in this room; the arrows order
+  it; **✕** takes it out. Nothing changes until **Save**.
+- **Remove room** takes the room off every panel. Its things stay in Home
+  Assistant.
+
+A room saved here is on every panel at once, on the Rooms page and as a room
+a panel can be given in Room mode — exactly like one written in the file.
+
+`dashboard.yaml` is never written to. What you change in Settings is kept in
+`rooms.json` beside it, and the two are reconciled room by room: a room you
+later edit in the file is the file's again, a room you add to the file
+appears, and everything else stays as Settings left it. **Undo all of it**, at
+the foot of the list, deletes `rooms.json` and goes back to the file alone.
+
+Locks, garage doors and gates are not in the list. A panel on a wall can be
+touched by anyone in the room, so what it can add is limited to things that
+are safe to add from a wall; a door is put on the dashboard by whoever can
+edit the file. One that the file already names can be moved between rooms
+from Settings like anything else.
 
 The same file holds the **Controls** pages — see below — under `controls:`.
 
@@ -160,7 +194,7 @@ fully documented reference.
 ## Settings
 
 Everything a panel can be told by tapping is under **Settings**, one part at a
-time: *Appearance*, *Home & idle*, *Pages*, *Room mode*, *Devices*, *Plex*,
+time: *Appearance*, *Home & idle*, *Pages*, *Rooms*, *Room mode*, *Devices*, *Plex*,
 *Voice & alerts* and *Status* are named down the side (across the top on a phone), and
 only the chosen part is shown, each about a screen long. A group of switches
 says what it is; what it means is behind the **ⓘ** key at the end of its
