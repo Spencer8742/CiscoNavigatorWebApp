@@ -23,6 +23,7 @@ import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { PanelSettings } from '~/components/PanelSettings.tsx';
 import { RoomSettings, RoomSetup, roomSetupStep } from '~/components/RoomSetup.tsx';
+import { RoomEditor, RoomsSettings, roomEditing } from '~/components/RoomEditor.tsx';
 import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, isSetup, reloadPanel } from '~/net/auth.ts';
 import { panelLabel, panelList } from '~/state/setup.ts';
@@ -51,9 +52,11 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  *
  * Tap-only display preferences live here. Settings that need text input stay
  * in `config/dashboard.yaml`, where a real keyboard exists and changes can be
- * version-controlled — with two exceptions, both a name and nothing more: a
- * new panel (components/PanelSettings.tsx) and a device
- * (components/DeviceSettings.tsx), which the server finds by itself.
+ * version-controlled — with three exceptions, each a name and a search box
+ * and nothing more: a new panel (components/PanelSettings.tsx), a device
+ * (components/DeviceSettings.tsx), which the server finds by itself, and a
+ * room (components/RoomEditor.tsx), whose things are chosen from a list the
+ * server reads out of Home Assistant.
  *
  * What this screen IS for: answering "why isn't it working?" while standing
  * in front of the panel. The viewport readout in particular is the fastest
@@ -68,7 +71,7 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * behind the key at the end of its heading (`SettingsSection`).
  */
 
-type SettingsTab = 'look' | 'idle' | 'pages' | 'room' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
+type SettingsTab = 'look' | 'idle' | 'pages' | 'rooms' | 'room' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
 
 interface TabSpec {
   id: SettingsTab;
@@ -141,6 +144,8 @@ export function Settings() {
     { id: 'look', label: 'Appearance', icon: 'sun' },
     { id: 'idle', label: 'Home & idle', icon: 'clock' },
     { id: 'pages', label: 'Pages', icon: 'grid' },
+    // The house's rooms, added and changed here; see components/RoomEditor.tsx.
+    { id: 'rooms', label: 'Rooms', icon: 'rooms' },
     // One room's panel rather than a set of pages; see components/RoomSetup.tsx.
     { id: 'room', label: 'Room mode', icon: 'sofa' },
     { id: 'devices', label: 'Devices', icon: 'tv' },
@@ -176,6 +181,8 @@ export function Settings() {
   // The room setup is a question at a time, and takes the whole screen while
   // it is open: the other parts of Settings are not what is being asked.
   if (roomSetupStep.value !== null) return <RoomSetup />;
+  // So does a room being edited: the room and what could go in it, side by side.
+  if (roomEditing.value !== null) return <RoomEditor key={roomEditing.value.room ?? ''} />;
 
   return (
     <div class="screen screen-enter">
@@ -211,6 +218,8 @@ export function Settings() {
             <IdlePane plex={plex} />
           ) : tab === 'pages' ? (
             <PagesPane plex={plex} />
+          ) : tab === 'rooms' ? (
+            <RoomsSettings />
           ) : tab === 'room' ? (
             <RoomSettings />
           ) : tab === 'devices' ? (

@@ -78,6 +78,17 @@ export class HaStore {
     return this.#states.get(entityId) ?? null;
   }
 
+  /**
+   * Everything Home Assistant has — for the backend's own readers only, as
+   * `peek` is. Its one caller lists what could be put in a room from
+   * Settings (config/room-editor.ts), and hands a panel names from it, never
+   * states: what a panel is sent the state of, and may call a service on,
+   * is still the allow-list.
+   */
+  all(): IterableIterator<EntityState> {
+    return this.#states.values();
+  }
+
   /** True if the config references this entity. Used by the service guard. */
   isAllowed(entityId: string): boolean {
     return this.#allowed.has(entityId);

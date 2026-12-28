@@ -37,6 +37,7 @@ import type {
   ServerMessage,
   StatePatch,
   DeviceSetupResult,
+  RoomEditResult,
 } from '@shared/protocol.ts';
 import type { KeyLightOp } from '@shared/config.ts';
 
@@ -145,6 +146,12 @@ export interface HubDeps {
    * off the wire: see server/src/apple-tv/setup.ts, which checks it.
    */
   onDeviceSetup?: (request: unknown) => Promise<DeviceSetupResult>;
+  /**
+   * Add, change, reorder or remove a room from Settings. Rejects with an
+   * Error whose message is for the panel. The request is passed as it came
+   * off the wire: see server/src/config/room-editor.ts, which checks it.
+   */
+  onRoomEdit?: (request: unknown) => Promise<RoomEditResult>;
   /** Music services the household has, sent in `hello`. */
   getSources: () => MusicSource[];
   /**
@@ -499,6 +506,24 @@ export class Hub {
         }
         // A device added, renamed or removed reaches every panel, this one
         // included, through the config broadcast the store fires.
+        break;
+      }
+
+      case 'room-edit': {
+        if (!this.#deps.onRoomEdit) return;
+        try {
+          const result = await this.#deps.onRoomEdit(msg.request);
+          this.#send(panel, { t: 'room-edit', ref: msg.id, result });
+        } catch (err) {
+          this.#send(panel, {
+            t: 'error',
+            ref: msg.id,
+            code: 'room_edit_failed',
+            message: err instanceof Error ? err.message : 'That did not work',
+          });
+        }
+        // The rooms themselves reach every panel, this one included, through
+        // the config broadcast the store fires — before this answer does.
         break;
       }
 

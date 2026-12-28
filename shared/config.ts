@@ -1140,6 +1140,13 @@ export interface DashboardConfig {
   idle: IdleConfig;
   immich: ImmichConfig;
   rooms: RoomConfig[];
+  /**
+   * Set by the backend, never read from the file: the rooms above are not
+   * exactly dashboard.yaml's, because some were added, changed, reordered or
+   * removed in Settings (server/src/config/rooms.ts). It is how Settings
+   * knows there is something to put back.
+   */
+  roomsEdited?: true;
   home: HomeConfig;
   media: MediaConfig;
   assist: AssistConfig;

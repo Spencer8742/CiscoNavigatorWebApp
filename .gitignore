@@ -37,3 +37,8 @@ push-subscriptions.json.tmp
 # rooms and addresses on your network.
 added-devices.json
 added-devices.json.tmp
+
+# Rooms changed in Settings, written beside the config: the names of your
+# rooms and of what is in them.
+rooms.json
+rooms.json.tmp

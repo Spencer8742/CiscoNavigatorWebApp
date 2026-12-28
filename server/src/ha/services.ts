@@ -12,10 +12,13 @@ const log = logger('ha-services');
  * not to issue arbitrary commands to the house. So every call is checked
  * against two independent limits:
  *
- *  1. **The entity must be named in `dashboard.yaml`.** This is the important
- *     one. Home Assistant's own API would happily let a caller enumerate
- *     entities and unlock any door it found; this backend will not forward a
- *     call for an entity the config never mentioned.
+ *  1. **The entity must be on the dashboard**: named in `dashboard.yaml`,
+ *     or in a room saved from Settings (config/room-editor.ts, which will
+ *     not put a lock, a garage door or a gate there — those are the file's
+ *     alone). This is the important one. Home Assistant's own API would
+ *     happily let a caller enumerate entities and unlock any door it found;
+ *     this backend will not forward a call for an entity the config never
+ *     mentioned.
  *
  *  2. **The domain/service pair must be on this allow-list.** No
  *     `homeassistant.stop`, no `shell_command.*`, no `hassio.*`, no

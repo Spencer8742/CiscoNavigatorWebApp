@@ -34,6 +34,8 @@ import {
   HEARTBEAT_TIMEOUT_MS,
   type DeviceSetupRequest,
   type DeviceSetupResult,
+  type RoomEditRequest,
+  type RoomEditResult,
   type AssistResult,
   type BrowseRequest,
   type BrowseResult,
@@ -125,6 +127,8 @@ const plexWaiters = new Map<number, Waiter<PlexResult>>();
 const seerrWaiters = new Map<number, Waiter<SeerrResult>>();
 /** In-flight device setup requests from Settings: a search, an add, a rename. */
 const setupWaiters = new Map<number, Waiter<DeviceSetupResult>>();
+/** In-flight room edits from Settings: the list of things, a save, a removal. */
+const roomWaiters = new Map<number, Waiter<RoomEditResult>>();
 
 export function connect(): void {
   closed = false;
@@ -339,6 +343,16 @@ function handle(msg: ServerMessage): void {
       break;
     }
 
+    case 'room-edit': {
+      const waiter = roomWaiters.get(msg.ref);
+      if (waiter) {
+        roomWaiters.delete(msg.ref);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg.result);
+      }
+      break;
+    }
+
     case 'plex-live':
       plexLive.value = msg.live;
       break;
@@ -469,6 +483,15 @@ function handle(msg: ServerMessage): void {
         setupWaiters.delete(msg.ref);
         clearTimeout(setupWaiter.timer);
         setupWaiter.reject(new Error(msg.message));
+        break;
+      }
+      // As for a device: a room that could not be saved says so in the
+      // editor, where the room still is.
+      const roomWaiter = msg.ref === undefined ? undefined : roomWaiters.get(msg.ref);
+      if (roomWaiter && msg.ref !== undefined) {
+        roomWaiters.delete(msg.ref);
+        clearTimeout(roomWaiter.timer);
+        roomWaiter.reject(new Error(msg.message));
         break;
       }
       const assistWaiter = msg.ref === undefined ? undefined : assistWaiters.get(msg.ref);
@@ -723,6 +746,30 @@ export function deviceSetup(request: DeviceSetupRequest): Promise<DeviceSetupRes
       if (setupWaiters.delete(id)) reject(new Error('The server did not answer'));
     }, 25_000);
     setupWaiters.set(id, { resolve, reject, timer });
+  });
+}
+
+/**
+ * Add, change, reorder or remove a room, from Settings — or ask what Home
+ * Assistant has that could go in one.
+ *
+ * Answered, like `deviceSetup`: a save can be refused, and the list is the
+ * answer. The rooms themselves arrive the ordinary way, in a `config`, for
+ * this panel and every other.
+ */
+export function roomEdit(request: RoomEditRequest): Promise<RoomEditResult> {
+  return new Promise((resolve, reject) => {
+    const id = nextId();
+    if (!send({ t: 'room-edit', id, request })) {
+      reject(new Error('Not connected to the server'));
+      return;
+    }
+    // The list has the backend ask Home Assistant for its registries, which
+    // it gives ten seconds; this is the backstop behind that.
+    const timer = setTimeout(() => {
+      if (roomWaiters.delete(id)) reject(new Error('The server did not answer'));
+    }, 20_000);
+    roomWaiters.set(id, { resolve, reject, timer });
   });
 }
 

@@ -146,15 +146,13 @@ export function RoomSettings() {
         </div>
         {all.length === 0 ? (
           <div class="settings-note">
-            There are no rooms yet. Add a <code>rooms:</code> section to{' '}
-            <code>config/dashboard.yaml</code>, with each room's lights and controls in it, and
-            come back.
+            There are no rooms yet. Add one under <strong>Settings › Rooms</strong>, with its lights
+            and controls in it, and come back.
           </div>
         ) : p.roomMode !== null ? (
           <div class="settings-note">
-            This panel was set up for a room called <code>{p.roomMode}</code>, which is no longer in{' '}
-            <code>dashboard.yaml</code>, so it is showing its pages. Run the setup to choose
-            another.
+            This panel was set up for a room called <code>{p.roomMode}</code>, which is no longer
+            one of the house's rooms, so it is showing its pages. Run the setup to choose another.
           </div>
         ) : null}
       </Section>
@@ -334,7 +332,7 @@ export function RoomSetup() {
           >
             {w.rooms.length === 0 ? (
               <p class="settings-note">
-                There are no rooms in <code>dashboard.yaml</code> yet.
+                There are no rooms yet. Add one under <strong>Settings › Rooms</strong>.
               </p>
             ) : null}
             {w.rooms.map((candidate) => (

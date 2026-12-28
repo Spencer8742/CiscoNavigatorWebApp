@@ -840,6 +840,77 @@ export type DeviceSetupResult =
 /** The longest name Settings will give a device. */
 export const DEVICE_NAME_MAX = 40;
 
+/* ── Rooms, edited from Settings ───────────────────────────────────────── */
+
+/**
+ * Caps on a room made or changed in Settings, so that nothing connected to
+ * the backend can grow the file it keeps them in without end. A room written
+ * in dashboard.yaml has none of them.
+ */
+export const ROOM_LIMITS = {
+  /** Rooms in the house, counting dashboard.yaml's. */
+  rooms: 32,
+  /** Things in one room. */
+  entities: 64,
+  nameMax: DEVICE_NAME_MAX,
+  iconMax: 32,
+  /** How many things `entities` offers at most. */
+  choices: 3000,
+} as const;
+
+/**
+ * A room as Settings sends it: everything about it but its id, which is the
+ * backend's to give and never changes afterwards.
+ */
+export interface RoomEdit {
+  name: string;
+  /** An icon name from the panel's set. One the panel does not have draws as the plain room icon. */
+  icon: string;
+  /** Whole, and in order. `name` is what a tile calls it, in place of Home Assistant's own name. */
+  entities: { entity: string; name?: string }[];
+}
+
+/**
+ * Rooms, added, changed and removed from Settings without an edit to
+ * dashboard.yaml.
+ *
+ * The same rule as `DeviceSetupRequest`, for the same reason: a panel never
+ * names something for the backend to reach that the backend did not find for
+ * itself. `entities` is the BACKEND listing what Home Assistant has that a
+ * room could hold, and `save` takes only things from that list, things
+ * dashboard.yaml already names, and things already in the room. A lock, or
+ * a cover that is a door, a garage door or a gate, is never on that list:
+ * those reach the dashboard by being written in the file, so that what a
+ * panel can open is still exactly what somebody typed there.
+ *
+ * `save` carries the whole room (the same reasoning as `page-layout`: it is
+ * idempotent, and two editors cannot interleave into a room neither made);
+ * `room: null` makes a new one. `order` is every room's id in the order
+ * wanted. `reset` forgets everything Settings changed and goes back to the
+ * rooms as dashboard.yaml has them.
+ */
+export type RoomEditRequest =
+  | { op: 'entities' }
+  | { op: 'save'; room: string | null; edit: RoomEdit }
+  | { op: 'remove'; room: string }
+  | { op: 'order'; rooms: string[] }
+  | { op: 'reset' };
+
+/** Something Home Assistant has that could go in a room. */
+export interface RoomEntityChoice {
+  entity: string;
+  /** What Home Assistant calls it. */
+  name: string;
+  /** The Home Assistant area it is in, when it has one and the backend could read it. */
+  area: string | null;
+}
+
+export type RoomEditResult =
+  | { op: 'entities'; entities: RoomEntityChoice[] }
+  /** `room` is the id it has in `rooms`. */
+  | { op: 'save' | 'remove'; room: string }
+  | { op: 'order' | 'reset' };
+
 export type AppleTvCommand =
   | 'up' | 'down' | 'left' | 'right' | 'select' | 'menu' | 'home'
   | 'play_pause' | 'play' | 'pause' | 'stop' | 'next' | 'previous'
@@ -1520,6 +1591,12 @@ export type ServerMessage =
    * arrives the ordinary way, for every panel: a `config` and an `apple-tvs`.
    */
   | { t: 'device-setup'; ref: number; result: DeviceSetupResult }
+  /**
+   * The answer to a `room-edit` request, with a refusal as an `error` of the
+   * same `ref`. The rooms themselves arrive the ordinary way, for every
+   * panel: a `config`, and a `patch` with whatever is newly on the dashboard.
+   */
+  | { t: 'room-edit'; ref: number; result: RoomEditResult }
   | { t: 'plex-live'; live: PlexLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
@@ -1822,7 +1899,12 @@ export type ClientMessage =
    * `device-enabled` it is about the house, not one screen: every panel gets
    * the device. See DeviceSetupRequest.
    */
-  | { t: 'device-setup'; id: number; request: DeviceSetupRequest };
+  | { t: 'device-setup'; id: number; request: DeviceSetupRequest }
+  /**
+   * Add, change, reorder or remove a room from Settings. About the house,
+   * like `device-setup`: every panel gets the rooms. See RoomEditRequest.
+   */
+  | { t: 'room-edit'; id: number; request: RoomEditRequest };
 
 /* ── Panel preferences ─────────────────────────────────────────────────── */
 

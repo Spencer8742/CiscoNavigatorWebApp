@@ -793,6 +793,170 @@
   margin-top: var(--s-4);
 }
 
+/* ── Settings › Rooms ─────────────────────────────────────────────────────
+   components/RoomEditor.tsx. A row for each room in Settings, and the editor
+   that takes the screen over: the room on the left, what could go in it on
+   the right, each its own list, under the head and over the foot the
+   room-mode setup has. */
+
+/* What a row is of: the room's icon, a thing's kind. */
+.room-edit-row-icon {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: var(--r-md);
+  background: var(--surface-3);
+  color: var(--text-dim);
+}
+
+.room-edit-row { flex-wrap: wrap; }
+.room-edit-row > .panel-row-text { flex: 1 1 10rem; }
+
+/* A key that is only an arrow or a cross: square, the width of a finger. */
+.room-edit-move {
+  width: var(--touch-min);
+  padding: 0;
+}
+
+/* A sentence with the key that answers it beside it. */
+.room-edit-reset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3);
+}
+.room-edit-reset > span:first-child { flex: 1 1 16rem; }
+
+.room-edit-title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 640;
+  letter-spacing: -0.02em;
+}
+
+.room-edit-remove { color: var(--danger); }
+
+.room-edit-body {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.room-edit-col {
+  min-height: 0;
+  padding: var(--s-3) var(--s-5) var(--s-6) var(--s-6);
+}
+.room-edit-col + .room-edit-col {
+  padding-left: var(--s-5);
+  padding-right: var(--s-6);
+  border-left: 1px solid var(--border-subtle);
+}
+
+.room-edit-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  margin-bottom: var(--s-4);
+}
+
+.room-edit-label {
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+  font-weight: 620;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.room-edit-icons,
+.room-edit-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+.room-edit-chips { margin-bottom: var(--s-3); }
+.room-edit-field > .room-edit-chips { margin-bottom: 0; }
+
+.room-edit-icon {
+  display: grid;
+  place-items: center;
+  width: var(--touch-min);
+  height: var(--touch-min);
+  border-radius: var(--r-md);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+.room-edit-icon.is-selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+
+.room-edit-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0 0 var(--s-3);
+  font-size: 1.0625rem;
+  font-weight: 620;
+}
+
+.room-edit-count {
+  padding: 0.05rem var(--s-2);
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--text-dim);
+  font-size: 0.8125rem;
+}
+
+/* Which part of the list this is: this room's own, or everything else. */
+.room-edit-sub {
+  margin: var(--s-2) 0 0;
+  color: var(--text-faint);
+  font-size: 0.75rem;
+  font-weight: 620;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.room-edit-sub:first-child { margin-top: 0; }
+
+/* The whole row adds it: the plus is where the eye lands, not the target. */
+.room-edit-choice { text-align: left; }
+.room-edit-choice[data-disabled] { opacity: 0.45; }
+
+.room-edit-add {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+/* The keys go under the name before the name is squeezed to nothing — but
+   not while there is still room for a name beside them, which on a
+   Navigator there is. */
+.room-edit-thing { flex-wrap: wrap; }
+.atv-setting > .room-edit-thing > .panel-row-text { flex: 1 1 8rem; }
+
+/* The foot, asking: the question is read, not skimmed past. */
+.room-edit-ask {
+  color: var(--text);
+  font-size: 0.9375rem;
+  text-align: left;
+}
+
+.room-edit-danger {
+  background: var(--danger);
+  color: #fff;
+}
+
 /* ── Narrow and short ─────────────────────────────────────────────────────
    A phone setting a panel up, or a small screen given a room. The remote and
    the music's keys go under what they were beside, and the stage scrolls. */
@@ -825,4 +989,24 @@
   .room-setup-count { display: none; }
   .room-setup-note { display: none; }
   .room-setup-foot { justify-content: space-between; }
+
+  /* The room over the list, the two scrolling as one page. */
+  .room-edit-body {
+    display: block;
+    overflow-y: auto;
+  }
+  .room-edit-col {
+    overflow: visible;
+    padding: var(--s-3) var(--s-4) var(--s-4);
+  }
+  .room-edit-col + .room-edit-col {
+    padding-left: var(--s-4);
+    padding-right: var(--s-4);
+    border-left: 0;
+    border-top: 1px solid var(--border-subtle);
+  }
+  .room-edit-title { font-size: 1.125rem; }
+  /* A question in the foot has to be seen on a phone as well. */
+  .room-setup-note.room-edit-ask { display: block; flex: 1 1 100%; }
+  .room-edit .room-setup-foot { flex-wrap: wrap; justify-content: flex-end; }
 }

@@ -1295,7 +1295,9 @@ worth taking literally:
 | Settings → Voice & alerts says it needs HTTPS | Served over `http://` | Service workers need HTTPS and a trusted certificate — see [§2](#2-tls) |
 | Test notification never arrives | The backend cannot reach the push service, or the key changed | The backend log names the push service's reply. Check outbound HTTPS to `web.push.apple.com` |
 | Connection dot amber, never green | Backend cannot reach Home Assistant | `docker compose logs`; check `HA_URL` and `HA_TOKEN` |
-| Dot green but no entities | Entities not in `dashboard.yaml` | Only configured entities are sent — that is the allow-list working |
+| Dot green but no entities | Entities not in `dashboard.yaml` | Only configured entities are sent — that is the allow-list working. Put them in a room: Settings → Rooms, or `rooms:` in the file |
+| A room edited in `dashboard.yaml` did not change, or a removed one came back | It was changed in Settings → Rooms, which is kept in `rooms.json` beside `dashboard.yaml` | A room edited in the file afterwards is the file's again. To drop everything done in Settings: Settings → Rooms → **Undo all of it**, or delete `rooms.json` and restart |
+| A lock or garage door is not in the list when editing a room | By design: a panel cannot put a way into the house on the dashboard | Name it in `dashboard.yaml`. Once the file names it, Settings can move it between rooms |
 | Panel re-downloads everything daily | `RoomCleanup` still on | `xConfiguration RoomCleanup AutoRun ContentType WebData: Off` |
 | Home screen side card shows the wrong thing | It is a per-installation setting, not YAML | Settings → Home & idle. Stored in `panel-prefs.json` beside `dashboard.yaml` |
 | A setting reverts overnight | Should not happen — preferences are stored on the server, not in the browser | If it does, check the appdata volume is writable; the log warns when it cannot persist |
