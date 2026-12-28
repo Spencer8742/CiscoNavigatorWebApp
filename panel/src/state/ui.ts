@@ -443,8 +443,50 @@ export const screensaverActive = signal(false);
  */
 export const screensaverAsk = signal<'photos' | 'music' | null>(null);
 
+/**
+ * Whether this panel is to be dimmed once it is left alone, for a panel set
+ * to turn itself down while its room's television plays (`watchDim`).
+ *
+ * `go`    something is playing: dim once nobody has touched the panel for a
+ *         few seconds.
+ * `hold`  it has just stopped or been paused: a panel that is dimmed stays
+ *         dimmed, one that is lit stays lit. The gap between two episodes is
+ *         this, and so is the moment after pressing Pause.
+ * `no`    nothing is playing, or the panel is not set to: lit.
+ *
+ * Kept up to date by state/dim.ts, which is the thing that knows about
+ * televisions; read by the idle monitor, which is the thing that knows about
+ * touches.
+ */
+export const dimWanted = signal<'no' | 'hold' | 'go'>('no');
+
+/**
+ * True while the screen is turned down (components/DimVeil.tsx).
+ *
+ * Set by the idle monitor's timer, a few seconds after the last touch while
+ * `dimWanted`. Cleared the moment anything says somebody is here.
+ */
+export const dimmed = signal(false);
+
+/**
+ * Epoch ms of the last time anybody touched the panel at all.
+ *
+ * Not `lastActivity`, which is "the last touch that was meant for the
+ * dashboard": a press on the idle screen's own keys is deliberately not one
+ * of those (state/idle.ts), but it is somebody looking at the screen, and
+ * the screen must not go dark under their finger.
+ */
+export const lastTouch = signal(Date.now());
+
+/** Somebody is looking at the screen: light it. The idle screen, if it is up, stays up. */
+export function seen(): void {
+  lastTouch.value = Date.now();
+  if (dimmed.value) dimmed.value = false;
+}
+
 export function markActivity(): void {
   lastActivity.value = Date.now();
+  seen();
   if (screensaverActive.value) {
     screensaverActive.value = false;
     screensaverAsk.value = null;

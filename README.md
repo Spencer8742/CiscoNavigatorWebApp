@@ -292,6 +292,29 @@ screen. Holding the top right corner for two seconds brings Settings back
 until the panel next goes idle. **Turn room mode off** there returns every
 page as it was; nothing about the ordinary panel is lost by trying it.
 
+### Dimming while the TV plays
+
+A panel beside the sofa is the brightest thing in the room once a film
+starts. **Settings → Home & idle → While the TV is playing** turns that
+panel's screen down for as long as something is playing on the television in
+its room: **Dim** can still be read, **Very dim** is a faint glow, **Black**
+shows nothing. It is the panel's own setting, off until chosen, so the panel
+in the hall is left alone.
+
+- It dims a few seconds after the panel was last touched, over whatever it is
+  showing, and comes back about twenty seconds after the film is paused or
+  stops — long enough that the gap between two episodes does not light the
+  room.
+- A touch lights it at once, and that touch does nothing else: no key under
+  the finger is pressed, and the idle screen, if that is what was showing,
+  stays up with its Pause key where it was.
+- "The television in its room" is the one the panel plays on: the one chosen
+  in the Room mode setup or under Plex, else the Apple TV named like the
+  panel. Plex playing there counts, and so does anything else the Apple TV
+  says is playing. Music does not dim a panel.
+- It is the picture that is turned down, not the backlight, which a web page
+  cannot reach on RoomOS. On the Navigator's LCD, black still glows a little.
+
 ## The look
 
 Two looks, chosen per panel in **Settings → Appearance** and stored on the

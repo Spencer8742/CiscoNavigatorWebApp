@@ -3,10 +3,14 @@ import { idleConfig } from '~/config/index.ts';
 import type { IdleConfig } from '@shared/config.ts';
 import { ringingTimers, timers } from '~/state/timers.ts';
 import {
+  dimWanted,
+  dimmed,
   lastActivity,
+  lastTouch,
   markActivity,
   route,
   screensaverActive,
+  seen,
   timersOpen,
 } from '~/state/ui.ts';
 
@@ -47,7 +51,25 @@ import {
  *   immediately on `pointerdown`, so the dashboard is already coming back
  *   before the finger lifts. Waiting for `pointerup` here would feel slow in
  *   exactly the moment the user is judging the device.
+ *
+ * **Dimming** is the same machinery pointed at a second question. While a
+ * film plays in the panel's room and the panel is set to turn itself down
+ * for it (`dimWanted`, kept by state/dim.ts), the screen is dimmed
+ * `DIM_AFTER_MS` after the last touch, by the same timer, and lit again by
+ * the same listener. It is independent of the screensaver: the panel dims
+ * over whatever it is showing, and the idle screen arrives underneath when
+ * its own time comes.
  */
+
+/**
+ * How long after the last touch a panel turns itself down, while its room's
+ * television is playing.
+ *
+ * Long enough to read what was just pressed and press the next thing; short
+ * enough that the panel is not what somebody is looking at when the film's
+ * first scene is a dark one.
+ */
+export const DIM_AFTER_MS = 12_000;
 
 let ticker: ReturnType<typeof setInterval> | undefined;
 let disposeEffect: (() => void) | undefined;
@@ -65,8 +87,62 @@ const ACTIVITY_EVENTS = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as co
  * costs what it always did: a timestamp.
  */
 function onActivity(event: Event): void {
-  if (screensaverActive.peek() && onIdleKey(event.target)) return;
+  if (wakeFromDim(event)) return;
+  if (screensaverActive.peek() && onIdleKey(event.target)) {
+    // Not a reason to leave the idle screen, but somebody is at it.
+    seen();
+    return;
+  }
   markActivity();
+}
+
+/** True from the touch that lit a dimmed screen until the next one begins. */
+let waking = false;
+
+/**
+ * A touch on a dimmed screen lights it, and does nothing else.
+ *
+ * Nothing under the finger is pressed: the veil is what was touched
+ * (components/DimVeil.tsx), because a panel too dark to read is not one
+ * anybody can aim at, and on a room's panel what is under the finger is as
+ * likely as not the Apple TV's touch pad. And the idle screen, if that is
+ * what was dimmed, stays: it is lit as it was, with its Pause key where it
+ * was, rather than swapped for the dashboard by the act of looking at it.
+ *
+ * The second half needs the rest of the same touch ignored as well. A finger
+ * is a `pointerdown` and then a run of `pointermove`s, and by the first of
+ * those the screen is lit and the move would read as a second touch that
+ * dismisses the idle screen. So the moves are let go until something begins
+ * again: the next press, key or scroll is a new gesture and means what it
+ * always did.
+ *
+ * Returns whether the event has been dealt with.
+ */
+function wakeFromDim(event: Event): boolean {
+  if (dimmed.peek()) {
+    waking = true;
+    lit();
+    return true;
+  }
+  if (!waking) return false;
+  if (event.type === 'pointermove') {
+    lit();
+    return true;
+  }
+  waking = false;
+  return false;
+}
+
+/**
+ * Light the screen for somebody who touched it while it was dimmed.
+ *
+ * With the dashboard under the veil this is ordinary activity: the idle
+ * clock starts again, or the screensaver would arrive a moment after the
+ * screen came up. With the idle screen under it, it is only light.
+ */
+function lit(): void {
+  if (screensaverActive.peek()) seen();
+  else markActivity();
 }
 
 function onIdleKey(target: EventTarget | null): boolean {
@@ -88,9 +164,11 @@ export function startIdleMonitor(): void {
   ticker = setInterval(tick, 1000);
 
   // Re-evaluate immediately when the config changes, so editing
-  // dashboard.yaml takes effect without waiting for the next tick.
+  // dashboard.yaml takes effect without waiting for the next tick. The same
+  // goes for the film stopping: the screen comes back then, not a second on.
   disposeEffect = effect(() => {
     void idleConfig.value;
+    void dimWanted.value;
     tick();
   });
 }
@@ -104,6 +182,7 @@ export function stopIdleMonitor(): void {
   document.removeEventListener('visibilitychange', onVisibility);
   disposeEffect?.();
   disposeEffect = undefined;
+  waking = false;
 }
 
 function onVisibility(): void {
@@ -129,9 +208,30 @@ function holdingOnControls(cfg: IdleConfig, idleMs: number): boolean {
   return idleMs < cfg.controlsHoldSeconds * 1000;
 }
 
+/**
+ * Turn the screen down, or back up.
+ *
+ * Down only by this timer, once the panel has been left alone for
+ * `DIM_AFTER_MS`. Up here as well, for the film stopping; the touch that
+ * lights it does not wait for a timer (see `seen`).
+ */
+function decideDim(now: number): void {
+  const wanted = dimWanted.value;
+  // A ringing timer is the panel asking for somebody. It is not asked dark.
+  if (wanted === 'no' || ringingTimers.value.length > 0) {
+    if (dimmed.peek()) dimmed.value = false;
+    return;
+  }
+  // `hold` changes nothing either way: see `dimWanted`.
+  if (wanted === 'go' && !dimmed.peek() && now - lastTouch.peek() >= DIM_AFTER_MS) dimmed.value = true;
+}
+
 function tick(): void {
   const cfg = idleConfig.value;
-  const idleMs = Date.now() - lastActivity.value;
+  const now = Date.now();
+  const idleMs = now - lastActivity.value;
+
+  decideDim(now);
 
   // Once the screensaver is showing there is nothing left to decide; waking
   // is markActivity()'s job, on the first touch.

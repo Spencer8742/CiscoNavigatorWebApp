@@ -862,6 +862,44 @@ describe('panel preferences', () => {
   });
 
   /*
+   * How far a panel turns itself down while its room's television plays is
+   * the panel's own: the one by the sofa goes dark for a film, the one in
+   * the hall does not. And it is kept, or a panel would be bright again the
+   * morning after every restart.
+   */
+  test('a panel is told how far to dim for a film, and only that panel', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+    const sofa = new PhotoPanel(first.panel.port, 'sofa');
+    const hall = new PhotoPanel(first.panel.port, 'hall');
+    await sofa.connect();
+    await hall.connect();
+
+    assert.equal(sofa.prefs.watchDim, 'off', 'a panel does not dim until it is asked to');
+
+    sofa.send({ t: 'pref', id: 1, key: 'watchDim', value: 'low' });
+    await waitFor(() => sofa.prefs.watchDim === 'low', 'the panel to be told its choice');
+    assert.equal(hall.prefs.watchDim, 'off', "the hall's panel was not asked");
+
+    sofa.send({ t: 'pref', id: 2, key: 'watchDim', value: 'pitch' });
+    await sleep(300);
+    assert.equal(sofa.prefs.watchDim, 'low', 'a level that does not exist is refused');
+
+    sofa.close();
+    hall.close();
+    await first.stop();
+
+    const second = await isolated();
+    const again = new PhotoPanel(second.panel.port, 'sofa');
+    await again.connect();
+    assert.equal(again.prefs.watchDim, 'low', 'the choice outlived the backend');
+
+    again.close();
+    await second.stop();
+    rmSync(PREFS_FILE, { force: true });
+  });
+
+  /*
    * Which landscape, and whether the idle screen is that landscape, are
    * picked by tapping like the rest, so they are checked against a list like
    * the rest: a scene nobody drew would be a panel with nothing behind it.
@@ -1552,6 +1590,12 @@ media:
       ['plexRoom', ''],
       ['plexRoom', 'z'.repeat(65)],
       ['plexRoom', ['office']],
+      // How far a panel dims for a film is one of four words, not a number
+      // and not a switch.
+      ['watchDim', 'on'],
+      ['watchDim', true],
+      ['watchDim', 0.07],
+      ['watchDim', 'darkest'],
       ['plexShowOnTv', 'false'],
       ['plexAutoSkip', 'true'],
       ['plexAutoSkip', 1],
@@ -1658,6 +1702,7 @@ media:
         'shownDevices',
         'theme',
         'visiblePages',
+        'watchDim',
       ],
       'no extra keys were introduced by a hostile payload',
     );
@@ -1665,6 +1710,7 @@ media:
     assert.equal(t.panel.prefs.lastRoom, null, 'nor a room id that is not one');
     assert.equal(t.panel.prefs.lastControlPage, null, 'nor a macro page id that is not one');
     assert.equal(t.panel.prefs.plexRoom, null, 'nor an Apple TV id that is not one');
+    assert.equal(t.panel.prefs.watchDim, 'off', 'nor did anything that is not a level dim the panel');
     assert.equal(t.panel.prefs.plexShowOnTv, true, 'and the string "false" did not turn it off');
     assert.equal(t.panel.prefs.plexAutoSkip, false, 'nor did anything but a real true start skipping intros');
     assert.equal(t.panel.prefs.plexScreensaver, true, 'nor did a string take Plex off the idle screen');

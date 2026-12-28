@@ -399,6 +399,36 @@
   animation: toast-in var(--t-base) var(--ease-out-back) both;
 }
 
+/* ── The screen, turned down ──────────────────────────────────────────────
+   components/DimVeil.tsx: black over everything while a film plays in the
+   panel's room, on a panel set to dim itself for that. Above the sheets and
+   the idle screen; under nothing but the setup bar, which is never on a
+   panel that has this.
+
+   Down slowly, as the panel getting out of the way. Up at once for a touch
+   (`is-snapped`), slowly when it is only that the film stopped. An opacity
+   transition, so it costs frames for as long as it takes and none after. */
+.dim-veil {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 900;
+  background: #000;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 1.6s var(--ease);
+}
+
+.dim-veil.is-on {
+  opacity: var(--dim, 0.9);
+  /* What a finger lands on, so that nothing under it is pressed unseen. */
+  pointer-events: auto;
+}
+
+.dim-veil.is-snapped { transition: none; }
+
 .toast[data-kind='error'] {
   border-color: rgba(248, 113, 113, 0.4);
   color: var(--danger);

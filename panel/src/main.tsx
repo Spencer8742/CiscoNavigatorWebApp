@@ -9,6 +9,7 @@ import { refreshPush, startPush } from '~/net/push.ts';
 import { deviceInfo } from '~/lib/device.ts';
 import { installKineticScroll, prefersNativeTouchScroll } from '~/lib/kinetic.ts';
 import { resyncClock, startClock } from '~/state/clock.ts';
+import { startWatchDim } from '~/state/dim.ts';
 import { startIdleMonitor } from '~/state/idle.ts';
 import { startPlaceMemory } from '~/state/place.ts';
 import { startPlexAutoSkip, startPlexPauseHold } from '~/state/plex.ts';
@@ -87,6 +88,8 @@ if (!isSetup()) {
 }
 // A film paused in this panel's room keeps the idle screen for a few minutes.
 startPlexPauseHold();
+// And one playing there turns the screen down, on a panel set to.
+startWatchDim();
 connect();
 // After connect(): registering the worker is the least urgent thing at boot.
 startPush();

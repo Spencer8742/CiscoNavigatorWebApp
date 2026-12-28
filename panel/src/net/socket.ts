@@ -854,6 +854,7 @@ export function setPref(
   key: 'screensaverMode',
   value: PanelPrefs['screensaverMode'],
 ): boolean;
+export function setPref(key: 'watchDim', value: PanelPrefs['watchDim']): boolean;
 export function setPref(key: 'visiblePages', value: PanelPrefs['visiblePages']): boolean;
 export function setPref(key: 'lastPage', value: PanelPrefs['lastPage']): boolean;
 export function setPref(key: RememberedId, value: string | null): boolean;
@@ -874,6 +875,7 @@ export function setPref(
     | 'backdropSlot'
     | 'backdropScene'
     | 'screensaverMode'
+    | 'watchDim'
     | 'visiblePages'
     | 'lastPage'
     | RememberedId
@@ -892,6 +894,7 @@ export function setPref(
     | PanelPrefs['backdropSlot']
     | PanelPrefs['backdropScene']
     | PanelPrefs['screensaverMode']
+    | PanelPrefs['watchDim']
     | PanelPrefs['visiblePages']
     | PanelPrefs['lastPage']
     | string
@@ -927,6 +930,9 @@ export function setPref(
       key,
       value: value as PanelPrefs['screensaverMode'],
     });
+  }
+  if (key === 'watchDim') {
+    return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['watchDim'] });
   }
   if (key === 'visiblePages') {
     return send({ t: 'pref', id: nextId(), key, value: value as PanelPrefs['visiblePages'] });
