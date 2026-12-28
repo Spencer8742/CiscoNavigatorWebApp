@@ -1300,6 +1300,8 @@ worth taking literally:
 | A lock or garage door is not in the list when editing a room | By design: a panel cannot put a way into the house on the dashboard | Name it in `dashboard.yaml`. Once the file names it, Settings can move it between rooms |
 | Panel re-downloads everything daily | `RoomCleanup` still on | `xConfiguration RoomCleanup AutoRun ContentType WebData: Off` |
 | Home screen side card shows the wrong thing | It is a per-installation setting, not YAML | Settings → Home & idle. Stored in `panel-prefs.json` beside `dashboard.yaml` |
+| A panel goes dark, or nearly, while a film is on | Settings → Home & idle → **While the TV is playing** is on for that panel | Touch it: the first touch only lights it. Set it to **As it is** to stop |
+| A panel dims for a film in another room | It is following the wrong television | The setting says which one it follows. Choose the panel's own in the Room mode setup, or under Settings → Plex |
 | A setting reverts overnight | Should not happen — preferences are stored on the server, not in the browser | If it does, check the appdata volume is writable; the log warns when it cannot persist |
 | Speakers missing from the Media screen | Sonos not reachable, or UPnP off | Settings → Status names the reason. See [Sonos](#1b-sonos) |
 | Grouping does nothing | The join was refused | Check the log: every zone id is validated against the household the backend actually read |

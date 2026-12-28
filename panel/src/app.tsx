@@ -1,5 +1,6 @@
 import { ControlDock, Nav, pagesDocked } from '~/components/Nav.tsx';
 import { Backdrop } from '~/components/Backdrop.tsx';
+import { DimVeil } from '~/components/DimVeil.tsx';
 import { RevealCorner } from '~/components/RevealCorner.tsx';
 import { Toast } from '~/components/Toast.tsx';
 import { ErrorBoundary } from '~/components/ErrorBoundary.tsx';
@@ -183,6 +184,10 @@ export function App() {
       <NavScrim />
       <TimerAlerts />
       <Toast />
+      {/* Last, and over all of it: the screen turned down while a film plays
+          in this panel's room. Not on a cast display, which nobody can touch
+          to bring it back, nor in a browser setting a panel up. */}
+      {!CAST && !isSetup() ? <DimVeil /> : null}
     </ErrorBoundary>
   );
 }

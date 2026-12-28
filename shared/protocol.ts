@@ -1793,6 +1793,7 @@ export type ClientMessage =
       key: 'screensaverMode';
       value: PanelPrefs['screensaverMode'];
     }
+  | { t: 'pref'; id: number; key: 'watchDim'; value: PanelPrefs['watchDim'] }
   | { t: 'pref'; id: number; key: 'theme'; value: PanelPrefs['theme'] }
   | { t: 'pref'; id: number; key: 'look'; value: PanelPrefs['look'] }
   | { t: 'pref'; id: number; key: 'backdropSlot'; value: PanelPrefs['backdropSlot'] }
@@ -1995,6 +1996,25 @@ export interface PanelPrefs {
    * setting existed, and an upgrade should not change what is on a wall.
    */
   screensaverMode: 'photos' | 'music' | 'both' | 'landscape';
+  /**
+   * How far this panel's screen is turned down while its room's television
+   * is playing.
+   *
+   * A panel beside the sofa is the brightest thing in the room once a film
+   * starts. With this on, the whole screen is dimmed a few seconds after it
+   * was last touched for as long as something plays on the television this
+   * panel belongs to (`plexHome`: Plex there, or anything else on that Apple
+   * TV), and comes back when it is paused or stops. A touch lights it at
+   * once, and does nothing else: see state/dim.ts and state/idle.ts.
+   *
+   * `dim` still reads at a glance, `low` is a glow, `black` is nothing at
+   * all. It is drawn, not the backlight: a web page has no say over that on
+   * RoomOS, so on an LCD `black` is as dark as a black picture is.
+   *
+   * `off` by default: a panel does what it did before this existed, and only
+   * a panel that shares a room with a television wants it.
+   */
+  watchDim: 'off' | 'dim' | 'low' | 'black';
   /** Pages shown in primary navigation. */
   visiblePages: PanelPage[];
   /**
@@ -2447,6 +2467,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   backdropSlot: 'solo',
   backdropScene: 'mountains',
   screensaverMode: 'music',
+  watchDim: 'off',
   visiblePages: [...PANEL_PAGES],
   homeTime: true,
   photoScreensaverTime: true,
@@ -2515,6 +2536,7 @@ export const PREF_VALUES: Record<string, readonly string[]> = {
   backdropSlot: ['solo', '1', '2', '3', '4'],
   backdropScene: BACKDROP_SCENES,
   screensaverMode: ['photos', 'music', 'both', 'landscape'],
+  watchDim: ['off', 'dim', 'low', 'black'],
 };
 
 /**

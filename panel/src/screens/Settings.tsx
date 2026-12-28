@@ -43,6 +43,7 @@ import { Scene } from '~/components/Backdrop.tsx';
 import { SCENE_LABELS } from '~/lib/scenes.ts';
 import { theme } from '~/state/theme.ts';
 import { entityCount } from '~/state/entities.ts';
+import { plexHome, plexTargetName } from '~/state/plex.ts';
 import { speakers } from '~/state/selectors.ts';
 import { formatRelative } from '~/lib/format.ts';
 import { deviceInfo, heapInfo } from '~/lib/device.ts';
@@ -380,6 +381,8 @@ function IdlePane({ plex }: { plex: boolean }) {
           </div>
         </div>
       </Section>
+
+      <WatchDimSection />
 
       {/* Three groups of switches that were the same switch three times: one
           line of a full-screen view, on or off. As a grid they are one group
@@ -1061,6 +1064,79 @@ function ThemeItem({ value, label }: { value: PanelPrefs['theme']; label: string
       onPress={() => setPref('theme', value)}
       ariaPressed={active}
       ariaLabel={`Theme: ${label}`}
+    >
+      {label}
+    </Pressable>
+  );
+}
+
+/**
+ * How far this panel turns its screen down while its room's television
+ * plays (state/dim.ts).
+ *
+ * Says which television, because that is the thing that goes wrong: a panel
+ * that was never told its room works one out, and a panel dimming for the
+ * film in the next room is a fault somebody would look for everywhere but
+ * here. A panel with no television to follow says that instead, and keeps
+ * the keys: the setting is still the panel's, and a television may be
+ * chosen for it tomorrow.
+ */
+function WatchDimSection() {
+  const level = prefs.value.watchDim;
+  const tv = plexTargetName(plexHome.value);
+  return (
+    <Section
+      title="While the TV is playing"
+      help={
+        <>
+          <p>
+            Turns this panel's screen down while something is playing on the television in its
+            room, so it is not the brightest thing beside the sofa. It dims a few seconds after it
+            was last touched, and comes back when the film is paused or stops.
+          </p>
+          <p>
+            Touch it and it lights at once. That first touch only lights it: nothing is pressed.{' '}
+            <strong>Dim</strong> can still be read, <strong>Very dim</strong> is a faint glow, and{' '}
+            <strong>Black</strong> shows nothing. The screen's own backlight stays on, so black is
+            as dark as a black picture. Music does not dim the panel, only the television.
+          </p>
+        </>
+      }
+    >
+      <div class="rows">
+        <div class="rows-row">
+          <span class="rows-key">Screen</span>
+          <div class="segmented" role="group" aria-label="Screen while the TV is playing">
+            <WatchDimItem value="off" label="As it is" />
+            <WatchDimItem value="dim" label="Dim" />
+            <WatchDimItem value="low" label="Very dim" />
+            <WatchDimItem value="black" label="Black" />
+          </div>
+        </div>
+      </div>
+      {tv === null ? (
+        <p class="settings-note">
+          This panel has no television to follow yet. Give it one in the Room mode setup, or under
+          Plex as the room this panel is in.
+        </p>
+      ) : level !== 'off' ? (
+        <p class="settings-note">
+          Following <strong>{tv}</strong>. If that is not the television in this panel's room,
+          choose the right one in the Room mode setup, or under Plex.
+        </p>
+      ) : null}
+    </Section>
+  );
+}
+
+function WatchDimItem({ value, label }: { value: PanelPrefs['watchDim']; label: string }) {
+  const active = prefs.value.watchDim === value;
+  return (
+    <Pressable
+      class={active ? 'seg-item is-active' : 'seg-item'}
+      onPress={() => setPref('watchDim', value)}
+      ariaPressed={active}
+      ariaLabel={`Screen while the TV is playing: ${label}`}
     >
       {label}
     </Pressable>
