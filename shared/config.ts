@@ -468,10 +468,18 @@ export const KEY_LIGHT_OPS: readonly KeyLightOp[] = [
   'temperature',
 ];
 
-/** Colour weight of a button. `danger` is for hang-up and all-off. */
-export type ControlTone = 'default' | 'accent' | 'danger';
+/**
+ * Colour weight of a button. `danger` is for hang-up and all-off, and
+ * `green` for the key opposite it: the one that turns a room on.
+ *
+ * `green` is a colour where the others are roles, on purpose. `accent` is
+ * whatever the look's accent is, so a key written `accent` to be the "on"
+ * beside a red "off" changes colour with the look and the theme; green is
+ * what was meant, and the one name nobody has to look up.
+ */
+export type ControlTone = 'default' | 'accent' | 'green' | 'danger';
 
-export const CONTROL_TONES: readonly ControlTone[] = ['default', 'accent', 'danger'];
+export const CONTROL_TONES: readonly ControlTone[] = ['default', 'accent', 'green', 'danger'];
 
 export interface ControlButton {
   type: 'button';

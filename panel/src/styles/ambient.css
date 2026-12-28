@@ -58,10 +58,37 @@ html[data-look='ambient'] {
 
   --scrim: rgba(6, 7, 14, 0.72);
 
-  /* What "on" looks like: a white key, dark type. */
-  --on: #f4f5f7;
-  --on-text: #0c0e14;
-  --on-text-dim: #454b57;
+  /* What "on" looks like: a solid key in a colour nothing else on the
+     glass is. Two of them, because the two things a room is asked about are
+     different questions. A LIGHT that is on is the yellow of a lamp, with
+     dark type; anything else that is on, or chosen, is blue with white type.
+     Both are the same by day and at dusk: a lit lamp does not change colour
+     with the sky, and each pair reads on either glass (white on the blue is
+     5.2:1, the brown on the yellow 9.6:1).
+
+     It used to be one key the other way up from the glass round it, white at
+     dusk and near-black by day, which was unmistakable and said nothing: a
+     row of black keys in a sunlit room reads as a row of holes. */
+  --on: #2563eb;
+  --on-text: #ffffff;
+  --on-text-dim: #e9f0fe;
+  /* The icon's own square, on a key that is already a solid colour. */
+  --on-chip: rgba(255, 255, 255, 0.2);
+
+  --lit: #ffd24d;
+  --lit-text: #3b2a00;
+  --lit-text-dim: #6b5200;
+  --lit-chip: rgba(59, 42, 0, 0.12);
+  /* A level of light, drawn as a bar: deeper than the key, so a brightness
+     slider at a tenth is still a bar and not a pale edge. */
+  --lit-bar: #ffcf5a;
+
+  /* What a coloured key (accent, green, danger) is tinted OVER. A tint
+     straight on the picture takes its colour from the sky behind it: green
+     over a blue sky is grey. */
+  --key-glass: var(--surface-3);
+  --key-danger: rgba(248, 113, 113, 0.16);
+  --key-danger-edge: rgba(248, 113, 113, 0.4);
 
   /* Anything that covers a screen, and so is not glass; see Overlays. */
   --solid: #171a26;
@@ -97,30 +124,41 @@ html[data-look='ambient'][data-theme='light'] {
 
   --scrim: rgba(28, 32, 42, 0.45);
 
-  /* "On" is the dark key now, and the one unmistakable thing again. */
-  --on: #141926;
-  --on-text: #ffffff;
-  --on-text-dim: #c5cbd8;
+  /* "On" keeps its two colours; only the bar and the glass under a coloured
+     key turn with the theme. */
+  --lit-bar: #f0a800;
+  --key-glass: rgba(255, 255, 255, 0.9);
+  --key-danger: rgba(220, 38, 38, 0.12);
+  --key-danger-edge: rgba(220, 38, 38, 0.34);
 
   --solid: #ffffff;
   --wash: 244, 246, 250;
 }
 
-/* The picture's own accent, unless dashboard.yaml chose one. Declared on
-   `body` because the configured accent is an inline style on the root, which
-   no stylesheet rule there could override; everything drawn is inside body. */
+/* The look's own accent, unless dashboard.yaml chose one: the blue of
+   everything that is on, as a level and as type. Declared on `body` because
+   the configured accent is an inline style on the root, which no stylesheet
+   rule there could override; everything drawn is inside body.
+
+   It was the picture's warmth: gold at dusk and a burnt orange by day. Warm
+   is what a LIGHT is here (see `--lit`), and a volume slider in the colour of
+   a lamp said a lamp was on.
+
+   At dusk it is a paler blue than the key, because it is also type and icons
+   on dark glass that can have a sunset behind it; dark type goes on it. */
 html[data-look='ambient'][data-accent='stock'] body {
-  --accent: #ffc56b;
-  --accent-soft: rgba(255, 197, 107, 0.18);
-  --accent-dim: rgba(255, 197, 107, 0.36);
+  --accent: #7fb2ff;
+  --accent-soft: rgba(127, 178, 255, 0.18);
+  --accent-dim: rgba(127, 178, 255, 0.36);
   --accent-text: #0c0e14;
 }
 
-/* The same warmth, deep enough to be read as type on white glass. */
+/* By day it is the key's own blue, deep enough to be read as type on white
+   glass. */
 html[data-look='ambient'][data-theme='light'][data-accent='stock'] body {
-  --accent: #c2570c;
-  --accent-soft: rgba(194, 87, 12, 0.14);
-  --accent-dim: rgba(194, 87, 12, 0.34);
+  --accent: #2563eb;
+  --accent-soft: rgba(37, 99, 235, 0.13);
+  --accent-dim: rgba(37, 99, 235, 0.34);
   --accent-text: #ffffff;
 }
 
@@ -351,9 +389,9 @@ html[data-look='ambient'] .screen-sub {
    sat on top of a device tile's power key. */
 
 /* ── On ───────────────────────────────────────────────────────────────────
-   A thing that is on is a solid key the other way up from everything round
-   it: white with dark type at dusk, dark with white type by day. It is the
-   one unmistakable state on a screen where everything else is glass. */
+   A thing that is on is a solid key, on a screen where everything else is
+   glass: yellow for a light, blue for anything else (see `--on` and `--lit`
+   above). */
 html[data-look='ambient'] .tile[aria-pressed='true'] {
   background: var(--on);
   border-color: transparent;
@@ -364,23 +402,79 @@ html[data-look='ambient'] .tile[aria-pressed='true'] .tile-name {
   color: var(--on-text);
 }
 
-/* A light key whose light is on, and the input a screen is showing: the same
-   solid key, for the same reason. */
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-value,
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-more {
+  color: var(--on-text-dim);
+}
+
+/* The icon's square is a lighter patch of the key it is on. It was the
+   accent, which is now the key's own colour and would not show. */
+html[data-look='ambient'] .tile[aria-pressed='true'] .tile-icon[data-active] {
+  background: var(--on-chip);
+  color: var(--on-text);
+}
+
+/* A light. `is-light` is on the tile because the tone is on the icon inside
+   it, and Chromium 102 has no :has() to ask a child. */
+html[data-look='ambient'] .tile.is-light[aria-pressed='true'] {
+  background: var(--lit);
+  color: var(--lit-text);
+}
+
+html[data-look='ambient'] .tile.is-light[aria-pressed='true'] .tile-name {
+  color: var(--lit-text);
+}
+
+html[data-look='ambient'] .tile.is-light[aria-pressed='true'] .tile-value,
+html[data-look='ambient'] .tile.is-light[aria-pressed='true'] .tile-more {
+  color: var(--lit-text-dim);
+}
+
+html[data-look='ambient'] .tile.is-light[aria-pressed='true'] .tile-icon[data-active] {
+  background: var(--lit-chip);
+  color: var(--lit-text);
+}
+
+/* On the Controls pages: a key whose light is on, and a key light's own
+   power key, are the same yellow... */
 html[data-look='ambient'] .macro-btn-face[data-on],
+html[data-look='ambient'] .keylight:not(.is-volume):not([data-off]) .keylight-power {
+  background: var(--lit);
+  border-color: transparent;
+  color: var(--lit-text);
+}
+
+html[data-look='ambient'] .macro-btn-face[data-on] .macro-btn-more {
+  color: var(--lit-text);
+}
+
+/* ...its brightness is a bar of it... */
+html[data-look='ambient'] .slider-warm .slider-fill {
+  background: var(--lit-bar);
+}
+
+/* ...and the input a screen is showing is the blue of anything else that is
+   on. */
 html[data-look='ambient'] .card-input[aria-pressed='true'] .card-input-face {
   background: var(--on);
   border-color: transparent;
   color: var(--on-text);
 }
 
-html[data-look='ambient'] .tile[aria-pressed='true'] .tile-value,
-html[data-look='ambient'] .tile[aria-pressed='true'] .tile-more {
-  color: var(--on-text-dim);
+/* A coloured key is tinted over glass and not over the picture, so green is
+   green whatever the sky is doing behind it. Classic needs none of this: its
+   keys sit on a flat page. */
+html[data-look='ambient'] .macro-btn-face[data-tone='accent'] {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--key-glass);
 }
 
-html[data-look='ambient'] .tile[aria-pressed='true'] .tile-icon[data-active] {
-  background: var(--accent);
-  color: var(--accent-text);
+html[data-look='ambient'] .macro-btn-face[data-tone='green'] {
+  background: linear-gradient(var(--green-soft), var(--green-soft)), var(--key-glass);
+}
+
+html[data-look='ambient'] .macro-btn-face[data-tone='danger'] {
+  background: linear-gradient(var(--key-danger), var(--key-danger)), var(--key-glass);
+  border-color: var(--key-danger-edge);
 }
 
 /* ── Home ─────────────────────────────────────────────────────────────────

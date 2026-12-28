@@ -353,8 +353,14 @@ where the sun is.
 A scene is a few kilobytes of vector paths, not a photograph, and nothing in
 it moves: it is rasterised once and costs the compositor one texture
 ([`docs/ROOMOS.md`](docs/ROOMOS.md) §2). There is still no blur and no shadow
-anywhere. Ambient brings its own warm accent; set `ui.accent` in
-`dashboard.yaml` to anything but the stock blue and it is used instead.
+anywhere.
+
+Ambient has its own colours for what is on. A **light** that is on is a
+yellow key, on Rooms, Home and a Controls page alike; anything else that is
+on or chosen — a switch, the input a screen is showing, the page in the dock —
+is blue, and so is every slider. Both are the same by day and at night. Set
+`ui.accent` in `dashboard.yaml` to anything but the stock blue and that is
+used for the sliders and the accent instead; the two "on" colours stay.
 
 ### The landscape as the screensaver
 
@@ -498,7 +504,7 @@ A page can carry a whole room without becoming a wall of keys:
       columns: 6
       size: fit                 # the rows share the panel's height
       items:
-        - { id: office_on,  name: Office On,  icon: power, tone: accent, actions: [...] }
+        - { id: office_on,  name: Office On,  icon: power, tone: green,  actions: [...] }
         - { id: office_off, name: Office Off, icon: moon,  tone: danger, actions: [...] }
         - { display: dell,  name: Monitor, span: 2 }   # power, and its inputs as keys
         - { tv: office_lg,  name: TV,      span: 2 }
@@ -513,7 +519,11 @@ A page can carry a whole room without becoming a wall of keys:
   at the columns that fit.
 - A **`display:` or `tv:` card shows the screen's listed inputs as keys**, the
   current one lit from the screen's own report, so a page needs no input keys
-  beside the card (`inputs: false` leaves them out).
+  beside the card (`inputs: false` leaves them out). They are in the order the
+  screen's `inputs:` lists them, left to right, and on a `size: fit` page with
+  the height they get a row of their own under the name.
+- **`tone:`** colours a key: `accent`, `green` or `danger`. `green` is for the
+  key that turns a room on, beside the `danger` one that turns it off.
 - A key that **toggles one Home Assistant light is lit while the light is on**,
   from Home Assistant's state rather than the press; hold it for brightness and
   colour.

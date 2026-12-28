@@ -272,6 +272,17 @@ describe('control pages', () => {
     assert.deepEqual(join.actions, [{ kind: 'webhook', id: '' }]);
   });
 
+  test('a key can be green, and an unknown colour is a plain key', () => {
+    const tones = Object.fromEntries(
+      page('deskpro').items.filter((i) => i.type === 'button').map((i) => [i.id, i.tone]),
+    );
+    assert.equal(tones['deskpro.wake'], 'green', 'the key that turns the room on');
+    assert.equal(tones['deskpro.hangup'], 'danger', 'the one beside it keeps its red');
+    // `tone: purple` is a typo or a wish. The key still works; it is drawn as
+    // any other, where failing the config would take the whole page with it.
+    assert.equal(tones['deskpro.loud'], 'default');
+  });
+
   test('a Companion step is dropped, and named in the log', () => {
     // Companion support is gone. A key that only pressed Companion has no
     // step left, so it is not a key; the log says why.
