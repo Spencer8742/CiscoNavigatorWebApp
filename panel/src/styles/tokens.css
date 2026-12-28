@@ -143,6 +143,14 @@
   --danger: #f87171;
   --info: #60a5fa;
 
+  /* A key that is green: `tone: green` on a Controls page. A truer green
+     than --ok, which leans teal to stay apart from warn for the colour-blind
+     and is a STATE; this one is a key somebody chose a colour for, beside a
+     red one, and is told from it by its icon and its name as well. */
+  --green: #4ade80;
+  --green-soft: rgba(74, 222, 128, 0.14);
+  --green-dim: rgba(74, 222, 128, 0.36);
+
   /* Domain accents — used for the "on" glow of each entity class so a room
      card is scannable without reading labels. */
   --light-on: #ffd28a;
@@ -184,6 +192,10 @@ html[data-theme='light'] {
   --warn: #b45309;
   --danger: #dc2626;
   --info: #2563eb;
+
+  --green: #15803d;
+  --green-soft: rgba(22, 163, 74, 0.18);
+  --green-dim: rgba(22, 163, 74, 0.42);
 
   --light-on: #d98a00;
   --light-on-soft: rgba(245, 158, 11, 0.16);

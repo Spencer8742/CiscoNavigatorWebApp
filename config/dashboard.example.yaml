@@ -972,6 +972,9 @@ controls:
   #    items:
   #      - name: Wake
   #        icon: phone
+  #        # A key's colour: accent | green | danger, or leave it out for a
+  #        # plain key. `green` is for the key that turns something on,
+  #        # beside a `danger` one that turns it off.
   #        tone: accent
   #        wide: true          # spans two columns
   #        roomos: desk_pro
@@ -1041,7 +1044,7 @@ controls:
   #      - id: office_on          # an id you write stays put when keys move —
   #        name: Office On        # and is what POST /api/controls/<id>/press takes
   #        icon: power
-  #        tone: accent
+  #        tone: green
   #        actions:
   #          - { roomos: desk_pro, command: Standby Deactivate }
   #          - { tv: office_lg, action: on }

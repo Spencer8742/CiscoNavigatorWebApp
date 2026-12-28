@@ -2939,9 +2939,21 @@
 }
 
 /* A screen's inputs, in its card: a row of keys after the name, the one the
-   screen is on lit. The target is the full touch height; the face drawn in
-   it is shorter, so three of them in a card the height of a key still have
-   air round them. */
+   screen is on lit. Each is a key the height of a page tab: the face fills
+   the touch target. It has no least width of its own — in a card with no
+   room it ends in an ellipsis, as the name beside it does, where a face that
+   refused to shrink would lie across its neighbour.
+
+   The face used to be drawn a third shorter inside the target, to leave air
+   round three of them in a one-row card. Changing input is what these cards
+   are pressed for, and the small face read as a label about the screen
+   instead of a key.
+
+   Beside the name, in a one-row card, they are taller and no wider: the
+   width is what such a card is short of, and three wider keys cost the
+   screen its name. Where a card has a second line (a tall card, a phone)
+   they get it to themselves, and are as wide as the card allows; see
+   `[data-tall]` below. */
 .card-inputs {
   flex: 0 1 auto;
   min-width: 0;
@@ -2959,15 +2971,21 @@
 }
 
 .card-input-face {
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
-  padding: var(--s-2) var(--s-3);
+  min-height: var(--touch-min);
+  padding: 0 var(--s-3);
+  /* The label is centred by line height and not by a flex face: `truncate`
+     needs the face to be the text's own block to end it in an ellipsis. */
+  line-height: var(--touch-min);
+  text-align: center;
   border-radius: var(--r-full);
   background: var(--surface-3);
   border: 1px solid var(--border-subtle);
   color: var(--text-dim);
-  font-size: 0.875rem;
-  font-weight: 580;
-  line-height: 1.3;
+  font-size: 0.9375rem;
+  font-weight: 600;
   transition:
     background-color var(--t-fast) var(--ease),
     border-color var(--t-fast) var(--ease);
@@ -3050,6 +3068,15 @@
   background: var(--light-on-soft);
   border-color: rgba(245, 158, 11, 0.42);
   color: var(--light-on);
+}
+
+/* `tone: green`: the key that starts something, beside the red one that
+   stops it. Tinted like the accent key, not filled, for the reason the red
+   one is not. */
+.macro-btn-face[data-tone='green'] {
+  background: var(--green-soft);
+  border-color: var(--green-dim);
+  color: var(--green);
 }
 
 .macro-btn-face[data-tone='danger'] {
@@ -3186,19 +3213,47 @@
   min-width: 0;
 }
 .keylight-head[data-inputs] .keylight-titles {
-  flex: 1 1 3rem;
+  flex: 1 1 4.5rem;
 }
 /* A card tall enough for two lines (`size: fit`, on a panel with the height)
-   puts the inputs under the name when they do not fit beside it, instead of
-   squeezing "Mac Studio" down to "Ma…". Where they fit, nothing wraps. */
+   gives the inputs a row of their own under the name, sharing the card's
+   width between them: the biggest keys the card can hold, and the same
+   layout on every card whatever its inputs are called. `order` puts the row
+   after the mute key, which follows the inputs in the markup and would
+   otherwise be pushed onto a third line.
+
+   They used to go under the name only when they did not fit beside it, so of
+   two cards side by side one could wrap and the other not. */
 .macro-grid[data-tall] .macro-volume .keylight-head[data-inputs] {
+  /* Two thirds of a card that has a slider as well, and all of one that has
+     not. Sized from nothing and not from its content: a row of inputs is as
+     wide as it is allowed to be, and left to ask it takes the card and
+     leaves a volume slider too short to drag. */
+  flex: 2 1 0;
   flex-wrap: wrap;
   align-content: center;
-  row-gap: var(--s-1);
+  row-gap: var(--s-2);
+}
+.macro-grid[data-tall] .macro-volume .keylight-head[data-inputs] + .slider {
+  flex: 1 1 0;
+  min-width: 8rem;
 }
 .macro-grid[data-tall] .keylight-head[data-inputs] .card-inputs {
-  flex: 0 1 auto;
+  order: 3;
+  flex: 1 0 100%;
   max-width: 100%;
+}
+.macro-grid[data-tall] .keylight-head[data-inputs] .card-input {
+  flex: 1 1 0;
+}
+/* As tall as the card can spare over the touch height: the row above is the
+   power key, and the card's own padding is a rem. */
+.macro-grid[data-tall] .keylight-head[data-inputs] .card-input-face {
+  min-height: var(--touch-min);
+  min-height: max(var(--touch-min), min(3.25rem, calc(var(--face, 7.5rem) - 4.5rem)));
+  line-height: var(--touch-min);
+  line-height: max(var(--touch-min), min(3.25rem, calc(var(--face, 7.5rem) - 4.5rem)));
+  font-size: 1.0625rem;
 }
 
 /* ...and a slider after it keeps enough track to drag. */
@@ -3982,6 +4037,23 @@ html[data-theme='light'] .joinprompt {
   }
   .macro-volume.is-light .slider {
     flex: 1 1 40%;
+  }
+  /* ...and its inputs a line of their own between the two, sharing it, as on
+     a tall card: three keys beside a name in 340px are three syllables. */
+  .macro-volume .keylight-head[data-inputs] {
+    flex-wrap: wrap;
+    row-gap: var(--s-2);
+  }
+  .keylight-head[data-inputs] .card-inputs {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: 100%;
+  }
+  .keylight-head[data-inputs] .card-input {
+    flex: 1 1 0;
+  }
+  .keylight-head[data-inputs] .card-input-face {
+    font-size: 1.0625rem;
   }
 
   /* The head wraps rather than shrinking the device's own name to "De…".

@@ -51,6 +51,17 @@ controls:
           icon: phoneDown
           tone: danger
           webhook: deskpro_hangup
+        # The key opposite the red one, and one with a colour nobody ever
+        # offered: an unknown tone is a plain key, not a broken page.
+        - id: deskpro.wake
+          name: Wake
+          icon: power
+          tone: green
+          webhook: deskpro_wake
+        - id: deskpro.loud
+          name: Loud
+          tone: purple
+          webhook: deskpro_loud
         # A step that can only fail: no such key light.
         - id: deskpro.missing
           name: Gone

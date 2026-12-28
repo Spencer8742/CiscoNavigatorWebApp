@@ -53,7 +53,10 @@ export function EntityTile({ item, size = 'md' }: EntityTileProps) {
   return (
     <Pressable
       as="div"
-      class={`tile p-lg tile-${size}`}
+      // `is-light` is for the Ambient look, where a light that is on is a
+      // yellow key and anything else that is on a blue one. The tone is on
+      // the icon below, which a stylesheet cannot ask from up here.
+      class={`tile p-lg tile-${size}${item.tone === 'light' ? ' is-light' : ''}`}
       onPress={onPress}
       onLongPress={tapOpens ? undefined : openSheet}
       ariaLabel={`${item.name}, ${item.value}`}
