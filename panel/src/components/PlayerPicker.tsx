@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { mediaConfig } from '~/config/index.ts';
 import { prefs } from '~/state/ui.ts';
 import { setPlayerLayout } from '~/net/socket.ts';
@@ -33,6 +34,7 @@ export function PlayerPicker({
   onClose: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const layer = useSheetLayer();
   const sections = speakerSections.value;
   const hidden = hiddenSpeakers.value;
   const names = mediaConfig.value.sections;
@@ -83,16 +85,15 @@ export function PlayerPicker({
       [list[i], list[j]] = [list[j] as string, list[i] as string];
     });
 
+  // The scrim and the card side by side in a layer: see GroupSheet.
   return (
-    <div class="sheet-scrim" onPointerDown={onClose}>
-      <div
-        class="sheet group-sheet"
-        role="dialog"
-        aria-label="Choose a player"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
+    <div class="sheet-layer" ref={layer}>
+      <div class="sheet-scrim" onPointerDown={onClose} />
+      <div class="sheet group-sheet" role="dialog" aria-label="Choose a player" aria-modal="true">
         <div class="sheet-head">
-          <h2 class="sheet-title">{editing ? 'Organize' : 'Players'}</h2>
+          <div class="sheet-titles">
+            <h2 class="sheet-title truncate">{editing ? 'Organize' : 'Players'}</h2>
+          </div>
           <Pressable
             class="sheet-edit p-sm"
             onPress={() => setEditing((v) => !v)}

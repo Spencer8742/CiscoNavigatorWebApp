@@ -1,5 +1,6 @@
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
+import { useSheetLayer } from '~/components/Sheet.tsx';
 import { Slider } from '~/components/Slider.tsx';
 import { MemberVolume, ROW, useGroupVolume } from '~/components/GroupVolume.tsx';
 import { speakers, speakerGroups, type SpeakerInfo } from '~/state/selectors.ts';
@@ -65,17 +66,22 @@ export function GroupSheet({
   };
 
   const byId = (id: string): SpeakerInfo | undefined => all.find((s) => s.id === id);
+  const layer = useSheetLayer();
 
+  /*
+   * A layer with the scrim and the card side by side in it, like every other
+   * sheet. This one was still a card inside its own scrim when sheets became
+   * centred cards, and a scrim is not a box that centres anything: it came
+   * up against the top left corner, over the nav, and ran off the bottom.
+   */
   return (
-    <div class="sheet-scrim" onPointerDown={onClose}>
-      <div
-        class="sheet group-sheet"
-        role="dialog"
-        aria-label="Group players"
-        onPointerDown={(e) => e.stopPropagation()}
-      >
+    <div class="sheet-layer" ref={layer}>
+      <div class="sheet-scrim" onPointerDown={onClose} />
+      <div class="sheet group-sheet" role="dialog" aria-label="Group players" aria-modal="true">
         <div class="sheet-head">
-          <h2 class="sheet-title">Group Players</h2>
+          <div class="sheet-titles">
+            <h2 class="sheet-title truncate">Group Players</h2>
+          </div>
           <Pressable class="sheet-close p-sm" onPress={onClose} ariaLabel="Close">
             <Icon name="close" size="1.3rem" weight={2} />
           </Pressable>

@@ -334,11 +334,28 @@ export class MockSonos {
    * looks like a success — and the transport is then aimed at a queue with
    * nothing in it, so `Play` has no transition to make.
    *
-   * A container is meant to go straight to `SetAVTransportURI`, which is what
-   * the Sonos app's own "Play now" does and what makes this list irrelevant
-   * rather than merely survivable.
+   * It is the default so that the suite keeps a household like that one in
+   * it: a container that will not queue has to be played the other way.
+   * `directRefusals` is the opposite household, and a real one has been each.
    */
   enqueueRefusals = ['x-rincon-cpcontainer:'];
+
+  /** A PNG every speaker answers `/getaa` with, for whoever wants to look at one. */
+  cover = null;
+
+  /**
+   * Actions this household answers with a UPnP fault, action → code. For the
+   * refusals that depend on what is playing — `Next` on a station is 711 —
+   * without teaching the mock every source a speaker can be on.
+   */
+  faults = {};
+
+  /**
+   * URI prefixes a speaker will not be pointed straight at: `SetAVTransportURI`
+   * answers UPnP 714, "illegal MIME type". What a real speaker says to most
+   * collections handed to its transport rather than to its queue.
+   */
+  directRefusals = [];
 
   /**
    * The music services this household's speakers know about.
@@ -377,6 +394,11 @@ export class MockSonos {
    *   carry on with the music under the first of them, and the one that left
    *   is silent with nothing loaded.
    * - `refuseJoin`: uuids of speakers that fault when told to join a group.
+   * - `notYet`: how many times a speaker answers `Play` with UPnP 701 after
+   *   being given a new source, while it is still fetching it. With
+   *   `startsItself`, it is playing by the time it is asked again.
+   * - `unpausable`: URI prefixes of sources that cannot be paused, only
+   *   stopped: a live station. `Pause` on one answers UPnP 701.
    */
   realism = {
     latency: {},
@@ -385,7 +407,13 @@ export class MockSonos {
     strictJoin: false,
     handover: false,
     refuseJoin: [],
+    notYet: 0,
+    startsItself: false,
+    unpausable: [],
   };
+
+  /** With `realism.notYet`: refusals each speaker still owes. uuid → count. */
+  #loading = new Map();
 
   /** With `realism.queue`: what each speaker's queue holds. uuid → [{ uri, title }]. */
   queues = new Map();
@@ -560,6 +588,18 @@ export class MockSonos {
       return;
     }
 
+    // Album art is a plain GET on the speaker too. Nothing to give by default.
+    if (req.method === 'GET' && (req.url ?? '').startsWith('/getaa')) {
+      req.resume();
+      if (!this.cover) {
+        res.writeHead(404).end();
+        return;
+      }
+      res.writeHead(200, { 'content-type': 'image/png', 'content-length': this.cover.length });
+      res.end(this.cover);
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.writeHead(405).end();
       return;
@@ -592,6 +632,11 @@ export class MockSonos {
       if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       if (this.#stopped) {
         res.destroy();
+        return;
+      }
+
+      if (this.faults[action] !== undefined) {
+        this.#fault(res, this.faults[action]);
         return;
       }
 
@@ -805,13 +850,23 @@ export class MockSonos {
         if (pointedAtQueue && (this.queueLength.get(zone.uuid) ?? 0) === 0) {
           return { fault: 701 };
         }
+        // Still fetching what it was just pointed at: "not yet", the same 701.
+        const owed = this.#loading.get(zone.uuid) ?? 0;
+        if (owed > 0) {
+          this.#loading.set(zone.uuid, owed - 1);
+          if (this.realism.startsItself) void this.set(zone.uuid, { transportState: 'PLAYING' });
+          return { fault: 701 };
+        }
         void this.set(zone.uuid, { transportState: 'PLAYING' });
         return ack(action);
       }
 
-      case 'Pause':
+      case 'Pause': {
+        const source = this.transport.get(zone.uuid) ?? '';
+        if (this.realism.unpausable.some((prefix) => source.startsWith(prefix))) return { fault: 701 };
         void this.set(zone.uuid, { transportState: 'PAUSED_PLAYBACK' });
         return ack(action);
+      }
 
       case 'Stop':
         void this.set(zone.uuid, { transportState: 'STOPPED' });
@@ -891,7 +946,15 @@ export class MockSonos {
         if (leader && this.realism.strictJoin && this.zone(leader).coordinator !== leader) {
           return { fault: 800 };
         }
+        if (this.directRefusals.some((prefix) => uri.startsWith(prefix))) return { fault: 714 };
         this.transport.set(zone.uuid, uri);
+        if (!leader) {
+          this.#loading.set(zone.uuid, this.realism.notYet);
+          // Given something new, a speaker stops what it was doing until told
+          // to play. Modelled only for the household that is slow about it,
+          // which is the one where "is it playing?" is asked in between.
+          if (this.realism.notYet > 0) void this.set(zone.uuid, { transportState: 'STOPPED' });
+        }
 
         if (leader) {
           /*

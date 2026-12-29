@@ -1,9 +1,11 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { AppleTvMedia, AppleTvPad, Pairing, appleTvStatus } from '~/components/AppleTvRemote.tsx';
+import { artUrl } from '~/components/Artwork.tsx';
 import { Browse } from '~/components/Browse.tsx';
 import { Empty } from '~/components/Empty.tsx';
 import { EntityTile } from '~/components/EntityTile.tsx';
+import { GroupSheet } from '~/components/GroupSheet.tsx';
 import { hasIcon, Icon } from '~/components/Icon.tsx';
 import { PlexBrowser } from '~/components/PlexBrowser.tsx';
 import { PlexNow } from '~/components/PlexRemote.tsx';
@@ -12,11 +14,12 @@ import { Queue } from '~/components/Queue.tsx';
 import { mediaConfig } from '~/config/index.ts';
 import { attrNumber } from '~/domains/registry.ts';
 import { plex } from '~/net/socket.ts';
-import { NowPlaying } from '~/screens/Media.tsx';
+import { describeGroup, NowPlaying } from '~/screens/Media.tsx';
 import * as act from '~/state/actions.ts';
 import { entity } from '~/state/entities.ts';
 import { queues } from '~/state/players.ts';
 import { plexRemote } from '~/state/plex.ts';
+import { speakers } from '~/state/selectors.ts';
 import {
   roomActivity,
   roomAsk,
@@ -81,7 +84,7 @@ export function Room() {
   /** The library, asked for while something is already on. */
   const [library, setLibrary] = useState(false);
   /** A sheet of the music's, opened from Listen. */
-  const [sheet, setSheet] = useState<'search' | 'library' | 'queue' | null>(null);
+  const [sheet, setSheet] = useState<ListenSheet | null>(null);
 
   // Something else is in front of the library: a film, or another app's.
   const front = playing !== null || (tv !== null && appInFront(tv));
@@ -228,9 +231,19 @@ export function Room() {
       {speaker?.queueId && sheet === 'queue' ? (
         <Queue playerId={speaker.id} queueId={speaker.queueId} onClose={() => setSheet(null)} />
       ) : null}
+      {/* Always from the room's own speaker: it is the one this panel plays
+          on, so the others are what join it. There is no "make another the
+          active one" here (`onSelect`): the panel has one, and Sonos has no
+          standing groups to offer in any case. */}
+      {speaker && sheet === 'rooms' ? (
+        <GroupSheet leader={speaker.id} onSelect={() => undefined} onClose={() => setSheet(null)} />
+      ) : null}
     </div>
   );
 }
+
+/** What Listen can open over the stage. */
+type ListenSheet = 'search' | 'library' | 'queue' | 'rooms';
 
 /**
  * Whether another app has something on: playing or paused, with a name.
@@ -269,6 +282,10 @@ function HeadKey({ icon, label, onPress, pressed, tone }: {
  * with: the film that was being watched, the album that was paused. That is
  * what somebody sitting down most often wants, and it is one press from the
  * first screen they see rather than three.
+ *
+ * And that thing is what the door is a picture of: the film's own backdrop,
+ * the album's cover. A door with nothing to carry on with has a drawing of
+ * what is behind it instead, so that neither is ever an empty card.
  */
 function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; plexOn: boolean }) {
   const target = roomTarget.value;
@@ -289,6 +306,10 @@ function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; ple
 
   const paused = speaker?.media?.title ?? null;
 
+  // What is on the television now, when the question is asked over it;
+  // otherwise what there is to carry on with.
+  const film = roomPlex.value?.playing?.item ?? carryOn;
+
   return (
     <div class="room-doors">
       {target !== null ? (
@@ -296,6 +317,8 @@ function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; ple
           icon="tv"
           title="Watch"
           line={plexOn ? 'Movies, shows and apps, on the TV' : `Apps on ${tv?.name ?? 'the TV'}, with the remote`}
+          // Widest first: the card is wide, and a poster cut to it is a chin.
+          art={film ? (film.backdrop ?? film.still ?? film.art) : null}
           onPress={() => onGo('watch')}
         >
           {carryOn ? (
@@ -320,6 +343,7 @@ function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; ple
           icon="media"
           title="Listen"
           line={`Music, on ${speaker.name}`}
+          art={paused ? (speaker.media?.art ?? null) : null}
           onPress={() => onGo('listen')}
         >
           {paused ? (
@@ -347,16 +371,41 @@ function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; ple
 /**
  * One of the two. The card is not itself a key: the door and its carry-on
  * key sit in it as two keys, because a key inside a key is pressed twice.
+ *
+ * Behind both is the picture: `art` when there is some and it loads, and the
+ * door's own glyph drawn large when there is not. A cover that fails is the
+ * second case rather than a broken image, for the reason `Artwork` gives.
  */
-function Door({ icon, title, line, onPress, children }: {
+function Door({ icon, title, line, art, onPress, children }: {
   icon: string;
   title: string;
   line: string;
+  /** An already-proxied picture on this origin, or null. */
+  art: string | null;
   onPress: () => void;
   children?: ComponentChildren;
 }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [art]);
+  const picture = art !== null && !failed ? art : null;
+
   return (
-    <div class="room-door">
+    <div class="room-door" data-art={picture ? '' : undefined}>
+      {picture ? (
+        <img
+          class="room-door-art"
+          key={picture}
+          src={artUrl(picture)}
+          alt=""
+          decoding="async"
+          draggable={false}
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <span class="room-door-blank" aria-hidden="true">
+          <Icon name={icon} size="100%" weight={0.7} />
+        </span>
+      )}
       <Pressable class="room-door-main p-lg" onPress={onPress} ariaLabel={title}>
         <span class="room-door-icon"><Icon name={icon} size="2.5rem" weight={1.5} /></span>
         <span class="room-door-title">{title}</span>
@@ -484,17 +533,23 @@ function Remote({ tv }: { tv: AppleTvState }) {
 /* ── Listen ───────────────────────────────────────────────────────────── */
 
 /**
- * The room's speaker: what is on it, and three ways to put something else
- * on. No speaker to choose and no rooms to group: this panel has one.
+ * The room's speaker: what is on it, three ways to put something else on,
+ * and which other rooms hear it too.
+ *
+ * No speaker to choose: this panel has one. But the music is not only ever
+ * wanted in one room, and "play this in the kitchen as well" is asked from
+ * wherever somebody is standing, so the other speakers can be joined to this
+ * one from here. Not offered in a house with a single speaker.
  */
-function Listen({ onSheet }: { onSheet: (sheet: 'search' | 'library' | 'queue') => void }) {
+function Listen({ onSheet }: { onSheet: (sheet: ListenSheet) => void }) {
   const speaker = roomSpeaker.value;
   if (!speaker) return null;
   const queue = queues.value.find((q) => q.id === speaker.queueId);
-  const open = (sheet: 'search' | 'library' | 'queue') => () => {
+  const open = (sheet: ListenSheet) => () => {
     markActivity();
     onSheet(sheet);
   };
+  const grouped = speaker.members.length > 1;
 
   return (
     <div class="room-listen">
@@ -511,6 +566,14 @@ function Listen({ onSheet }: { onSheet: (sheet: 'search' | 'library' | 'queue') 
             line={!queue || queue.count === 0 ? 'Nothing queued' : queue.count === 1 ? '1 track' : `${queue.count} tracks`}
             onPress={open('queue')}
             disabled={!queue || queue.count === 0}
+          />
+        ) : null}
+        {speaker.canGroup ? (
+          <Find
+            icon="speaker"
+            label={grouped ? 'Playing in' : 'Other rooms'}
+            line={grouped ? describeGroup(speaker, speakers.value) : 'Play in more of the house'}
+            onPress={open('rooms')}
           />
         ) : null}
       </div>

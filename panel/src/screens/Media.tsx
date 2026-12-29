@@ -588,7 +588,7 @@ function nextRepeat(value: string): 'off' | 'one' | 'all' {
  * "Living Room + Kitchen", or "3 rooms" once that gets too long to read at a
  * glance from across the room.
  */
-function describeGroup(player: SpeakerInfo, all: SpeakerInfo[]): string {
+export function describeGroup(player: SpeakerInfo, all: SpeakerInfo[]): string {
   const ids = player.members.length > 0 ? player.members : [player.id];
   const names = ids.map((id) => all.find((s) => s.id === id)?.name ?? id);
   if (names.length === 1) return names[0] ?? '';
