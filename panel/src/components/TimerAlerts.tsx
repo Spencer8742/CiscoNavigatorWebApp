@@ -2,13 +2,6 @@ import { useEffect } from 'preact/hooks';
 import { ringingTimers } from '~/state/timers.ts';
 import { markActivity, openTimerPopup } from '~/state/ui.ts';
 
-declare global {
-  interface Window {
-    /** The Android wrapper's bridge: its own chime, on the device's media stream. */
-    CiscoNavigatorAndroid?: { playTimerAlert?(): void };
-  }
-}
-
 let context: AudioContext | null = null;
 
 export function TimerAlerts() {
@@ -21,10 +14,6 @@ export function TimerAlerts() {
     const pulse = (): void => {
       if (cancelled) return;
       try {
-        if (window.CiscoNavigatorAndroid?.playTimerAlert) {
-          window.CiscoNavigatorAndroid.playTimerAlert();
-          return;
-        }
         const ctx = context ?? new AudioContext();
         context = ctx;
         void ctx.resume().then(() => {
@@ -74,7 +63,6 @@ export function TimerAlerts() {
      * touch until the panel reboots.
      */
     const unlock = (): void => {
-      if (window.CiscoNavigatorAndroid?.playTimerAlert) return;
       try {
         context ??= new AudioContext();
         void context

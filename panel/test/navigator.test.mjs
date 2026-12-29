@@ -46,13 +46,14 @@ const contains = (tree, name) => nodes(tree).some((node) => node.type?.name === 
 /*
  * Voice is gone from every device, not switched off on some. The panel used
  * to carry a microphone key, an Assist popup and a wake listener everywhere
- * but a Room Navigator; the Echo's wrapper and a desktop browser are the two
- * that had them, so they are the two worth asking.
+ * but a Room Navigator; an Echo Show and a desktop browser are the two that
+ * had them, so they are the two worth asking. The Echo is asked with the
+ * address its old Android app used, which a device may still have saved.
  */
 test('no device has a microphone key, an Assist popup or a wake listener', async (t) => {
   for (const [name, ua, search] of [
     ['a Room Navigator', navigatorUa, ''],
-    ['the Echo wrapper', echoUa, '?panel=echo-show&nativeWake=1'],
+    ['an Echo Show', echoUa, '?panel=echo-show&nativeWake=1'],
     ['a desktop browser', 'Mozilla/5.0 Chrome/125.0.0.0', ''],
   ]) {
     await t.test(name, async (child) => {
@@ -80,7 +81,7 @@ test('Navigator user agent variants are recognized without disabling other RoomO
     ['Mozilla/5.0 (Linux; Cisco Webex Room Navigator)', true],
     ['Mozilla/5.0 (Linux; RoomOS; Cisco Desk Pro)', false],
     ['Mozilla/5.0 (Linux; RoomOS; Cisco Room Bar)', false],
-    [echoUa + ' CiscoNavigatorAndroid/2.2', false],
+    [echoUa, false],
   ]) {
     await t.test(ua, async (child) => {
       const app = await setup(child, ua);

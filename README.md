@@ -346,9 +346,11 @@ numeric mode.
   waits in the editor's tray until it is placed.
 
 There is no voice control: the microphone key, the Assist popup and the wake
-word were removed, and a timer is set by hand on every panel. The Echo Show
-wrapper is a plain full-screen shell that adds a chime for a timer that ends:
-[`docs/ANDROID.md`](docs/ANDROID.md).
+word were removed, and a timer is set by hand on every panel.
+
+The panel is a web app and nothing else. The Android app that wrapped it for
+an Echo Show has been removed; that device, like any other, opens the
+panel's address in a browser.
 
 ## The look
 
