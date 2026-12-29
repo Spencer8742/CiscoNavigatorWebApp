@@ -1734,6 +1734,7 @@ media:
     assert.deepEqual(
       Object.keys(t.panel.prefs).sort(),
       [
+        'appleTvSwipePad',
         'backdropScene',
         'backdropSlot',
         'homeDate',

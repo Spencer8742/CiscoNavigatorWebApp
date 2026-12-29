@@ -2585,6 +2585,53 @@
   opacity: 0.22;
   pointer-events: none;
 }
+/*
+ * The direction pad, in the pad's place and taking the height it took. Three
+ * rows of three with the corners left empty: each key is a third of the box
+ * each way, which on a wall panel is a key nobody has to aim at.
+ */
+.apple-tv-dpad {
+  flex: 1 1 auto;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-rows: repeat(3, minmax(var(--touch-min), 1fr));
+  grid-template-areas:
+    '. up .'
+    'left ok right'
+    '. down .';
+  gap: var(--s-2);
+  width: 100%;
+  padding: var(--s-2);
+  border-radius: var(--r-xl);
+  border: 1px solid var(--border);
+  background: linear-gradient(145deg, var(--surface-3), var(--surface-2));
+}
+.apple-tv-dpad-key,
+.apple-tv-dpad-ok {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  color: var(--text);
+}
+/* A held arrow is a hold: the page under it does not scroll or zoom. */
+.apple-tv-dpad-key { touch-action: none; }
+.apple-tv-dpad-key[data-dir='up'] { grid-area: up; }
+.apple-tv-dpad-key[data-dir='left'] { grid-area: left; }
+.apple-tv-dpad-key[data-dir='right'] { grid-area: right; }
+.apple-tv-dpad-key[data-dir='down'] { grid-area: down; }
+.apple-tv-dpad-ok {
+  grid-area: ok;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-dim);
+  font-size: 1.15rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
 .apple-tv-touch-hint {
   display: block;
   margin-top: var(--s-2);

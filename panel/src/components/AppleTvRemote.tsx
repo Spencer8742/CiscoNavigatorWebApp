@@ -5,7 +5,8 @@ import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { appleTvCommand, appleTvTouch, launchAppleTvApp, pairAppleTv } from '~/net/socket.ts';
 import { padTouch, type PadTouch } from '~/lib/touchpad.ts';
-import { markActivity } from '~/state/ui.ts';
+import { holdKey, type HeldKey } from '~/lib/keyrepeat.ts';
+import { markActivity, prefs } from '~/state/ui.ts';
 import { getToken } from '~/net/auth.ts';
 import { controlsConfig } from '~/config/index.ts';
 import { AppleTvServiceLogo, appleTvServiceLogoUrl } from '~/components/AppleTvServiceLogo.tsx';
@@ -189,6 +190,9 @@ export function AppleTvMedia({ tv }: { tv: AppleTvState }) {
 /**
  * The remote itself: the pad, Back and Home, the volume, and the apps.
  *
+ * The pad is four arrows round a Select key unless this panel asked for the
+ * swipe pad (`appleTvSwipePad`, Settings › Devices). See `DirectionPad`.
+ *
  * `volume` replaces what the two volume keys do. An Apple TV's own turn the
  * television up and down over HDMI, which is right until the television is
  * heard through a speaker that does not listen to it; a room that knows
@@ -205,7 +209,7 @@ export function AppleTvPad({ tv, volume }: {
   };
   return (
     <div class="apple-tv-remote" aria-label={`${tv.name} remote`}>
-      <SwipePad tv={tv} send={send} />
+      {prefs.value.appleTvSwipePad ? <SwipePad tv={tv} send={send} /> : <DirectionPad send={send} />}
       <div class="apple-tv-keys">
         <Pressable onPress={() => send('menu')} ariaLabel="Back">Back</Pressable>
         <Pressable onPress={() => send('home')} ariaLabel="Home"><Icon name="home" size="1.2rem" /> Home</Pressable>
@@ -230,9 +234,138 @@ export function AppleTvPad({ tv, volume }: {
   );
 }
 
+/** How long a tapped arrow stays visibly pushed in. See `MIN_PRESS_MS` in Pressable. */
+const ARROW_PRESS_MS = 110;
+
+const ARROWS = [
+  { op: 'up', label: 'Up', icon: 'chevronUp' },
+  { op: 'left', label: 'Left', icon: 'chevronLeft' },
+  { op: 'right', label: 'Right', icon: 'chevronRight' },
+  { op: 'down', label: 'Down', icon: 'chevronDown' },
+] as const;
+
 /**
- * The pad. The gesture itself — what a finger on it means to the Apple TV —
- * is lib/touchpad.ts; this is the element, and the glow under the finger.
+ * The direction pad: four arrows round a Select key.
+ *
+ * The swipe pad hands a finger to the Apple TV and lets it decide how far
+ * focus moves, which is only as good as the screen's account of the finger.
+ * A Room Navigator's is uneven enough that the same swipe moved focus one
+ * tile, or four, or none. An arrow is a command, not a gesture: one press
+ * is one step, whatever the screen and however the network is doing, and a
+ * held arrow keeps stepping (lib/keyrepeat.ts).
+ *
+ * The keyboard's arrows work from anywhere in it, as they did on the pad.
+ */
+function DirectionPad({ send }: { send: (op: AppleTvCommand) => void }) {
+  const keyboard = (event: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+    const commands: Record<string, AppleTvCommand> = {
+      ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+    };
+    const command = commands[event.key];
+    if (!command) return;
+    event.preventDefault();
+    send(command);
+  };
+  return (
+    <div class="apple-tv-touch-wrap">
+      <div class="apple-tv-dpad" role="group" aria-label="Direction pad" onKeyDown={keyboard}>
+        {ARROWS.map((arrow) => (
+          <DirectionKey key={arrow.op} {...arrow} send={send} />
+        ))}
+        <Pressable class="apple-tv-dpad-ok" onPress={() => send('select')} ariaLabel="Select">OK</Pressable>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * One arrow. It presses as the finger comes down, not as it lifts: there is
+ * nothing under it to scroll, and a remote that waits for the lift feels a
+ * beat behind. Held, it repeats.
+ *
+ * The finger is followed by its pointer id and every way it can go is a
+ * release — lifted, taken by the browser, capture lost, the key itself
+ * going away — because the one thing this key must not do is keep pressing
+ * for a finger that has gone.
+ */
+function DirectionKey({ op, label, icon, send }: {
+  op: AppleTvCommand;
+  label: string;
+  icon: string;
+  send: (op: AppleTvCommand) => void;
+}) {
+  const el = useRef<HTMLButtonElement>(null);
+  const held = useRef<{ id: number; key: HeldKey; at: number } | null>(null);
+  const lifting = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const release = () => {
+    const was = held.current;
+    if (!was) return;
+    held.current = null;
+    was.key.release();
+    // Written straight to the element, as Pressable does: a press is seen in
+    // the frame it is made, and a tap stays down long enough to be seen.
+    const left = ARROW_PRESS_MS - (performance.now() - was.at);
+    clearTimeout(lifting.current);
+    if (left <= 0) el.current?.removeAttribute('data-pressed');
+    else lifting.current = setTimeout(() => el.current?.removeAttribute('data-pressed'), left);
+  };
+  useEffect(
+    () => () => {
+      held.current?.key.release();
+      held.current = null;
+      clearTimeout(lifting.current);
+    },
+    [],
+  );
+
+  const finish = (event: JSX.TargetedPointerEvent<HTMLButtonElement>) => {
+    if (held.current?.id !== event.pointerId) return;
+    const key = event.currentTarget;
+    if (key.hasPointerCapture(event.pointerId)) key.releasePointerCapture(event.pointerId);
+    release();
+  };
+
+  return (
+    <button
+      ref={el}
+      type="button"
+      class="pressable apple-tv-dpad-key"
+      data-dir={op}
+      aria-label={label}
+      onPointerDown={(event) => {
+        if (!event.isPrimary || event.button !== 0) return;
+        // An up that never arrived must not leave the last hold running.
+        release();
+        const key = event.currentTarget;
+        try {
+          key.setPointerCapture(event.pointerId);
+        } catch {
+          /* capture unsupported; the key still hears its own up */
+        }
+        clearTimeout(lifting.current);
+        key.setAttribute('data-pressed', '');
+        held.current = { id: event.pointerId, at: performance.now(), key: holdKey(() => send(op)) };
+      }}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onLostPointerCapture={finish}
+      // A press from the keyboard or a screen reader has no pointer: one step.
+      onClick={(event) => {
+        if (event.detail === 0) send(op);
+      }}
+      // A long press is a hold here, not a request for the browser's menu.
+      onContextMenu={(event) => event.preventDefault()}
+    >
+      <Icon name={icon} size="2.25rem" />
+    </button>
+  );
+}
+
+/**
+ * The swipe pad, for a panel that asked for it. The gesture itself — what a
+ * finger on it means to the Apple TV — is lib/touchpad.ts; this is the
+ * element, and the glow under the finger.
  *
  * Nothing here is state. A finger moves sixty times a second, and each of
  * those is a message to send and a glow to move, not a reason to render: both

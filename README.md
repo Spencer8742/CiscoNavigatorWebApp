@@ -669,7 +669,22 @@ the backend verifies both the configuration and the Apple TV's installed app
 list before launching it. Pairing credentials are stored in
 `/config/apple-tv.json` and never sent to the panel.
 
-**The pad is the remote's touch surface.** A swipe is sent to the Apple TV
+**The remote moves around the Apple TV with four arrows and OK.** One press of
+an arrow is one step, on any screen and however the network is doing, and an
+arrow that is held keeps stepping, about six a second, until it is let go. A
+hold stops by itself after about eight seconds, so a wall panel that never
+hears a finger lift cannot walk focus across the television for ever. The
+arrows need nothing but the direction commands, which every Apple TV protocol
+carries.
+
+**Swipe pad** (Settings › Devices › *Apple TV remote on this panel*) swaps the
+arrows for a pad to swipe across, as on Apple's own remote. It is quicker over
+a long list on a screen that follows a finger smoothly, a phone or a tablet.
+A Room Navigator reports a finger unevenly enough that the same swipe moves
+focus one tile or four, which is why the arrows are what a panel starts with.
+Each panel keeps its own choice.
+
+**The swipe pad is the remote's touch surface.** A swipe is sent to the Apple TV
 while the finger is still down, so the television follows the finger and coasts
 from a flick the way it does under Apple's own remote. The pad *is* the
 surface: its longer side runs the length of the Apple TV's, travel counts the
@@ -740,8 +755,9 @@ direction, playback and volume command, and power with it. Only the screensaver
 button, app shortcuts and the touch surface are Companion's alone. pyatv fails a
 whole connect if any one protocol fails, so a set whose buttons MRP could still
 drive looks completely dead — the bridge drops Companion instead and keeps the
-rest. The pad still works without the touch surface: a swipe presses the
-direction buttons, one for each fifth of the surface it crosses.
+rest. The arrows are unaffected, and the swipe pad still works without the
+touch surface: a swipe presses the direction buttons, one for each fifth of
+the surface it crosses.
 The panel says what is unavailable, and the Companion-only buttons refuse with
 a reason rather than looking broken. `APPLE_TV_COMPANION=force` keeps Companion
 even when it is what is stopping the connection; `disable` never uses it.
