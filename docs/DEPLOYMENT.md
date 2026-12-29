@@ -401,8 +401,8 @@ whatever Plex is playing in each room.
   the device page becomes Plex's: the poster, a scrub bar you can drag,
   back 10 s / play-pause / forward 30 s / previous / next / stop, **Skip
   Intro** and **Skip Credits** while Plex's markers are on screen, **Up
-  Next** for an episode, and **audio** and **subtitle** pickers. The swipe
-  pad stays beside it. The same remote opens from the Plex page.
+  Next** for an episode, and **audio** and **subtitle** pickers. The Apple
+  TV remote's arrows stay beside it. The same remote opens from the Plex page.
 - **Scrub previews and chapters.** Dragging the scrub bar shows the frame
   under your finger and the chapter it is in, and *Chapter* lists a film's
   chapters to jump to. The frames are the server's own *video preview

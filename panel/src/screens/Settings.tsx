@@ -614,6 +614,34 @@ function DevicesPane({ plex }: { plex: boolean }) {
         </Section>
       ) : null}
 
+      {cfg.controls.appleTvs.length > 0 ? (
+        <Section
+          title="Apple TV remote on this panel"
+          help={
+            <p>
+              The remote moves around the Apple TV with <strong>four arrows and OK</strong>: one
+              press is one step, and a held arrow keeps stepping. <strong>Swipe pad</strong> swaps
+              them for a pad you swipe across, as on Apple's own remote. It is quicker over a long
+              list on a screen that follows a finger smoothly, a phone or a tablet, and hard to
+              place on one that does not, which is why a wall panel starts with the arrows. Each
+              panel keeps its own choice.
+            </p>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="Apple TV remote">
+            <Pressable
+              class={prefs.value.appleTvSwipePad ? 'settings-page is-active' : 'settings-page'}
+              onPress={() => setPref('appleTvSwipePad', !prefs.value.appleTvSwipePad)}
+              ariaPressed={prefs.value.appleTvSwipePad}
+              ariaLabel={`Swipe pad ${prefs.value.appleTvSwipePad ? 'on' : 'off'}`}
+            >
+              <span class="truncate">Swipe pad</span>
+              <span class="settings-page-state">{prefs.value.appleTvSwipePad ? 'On' : 'Off'}</span>
+            </Pressable>
+          </div>
+        </Section>
+      ) : null}
+
       {cfg.controls.roomos.length + cfg.controls.displays.length > 0 ? (
         <Section
           title="Devices in use, on every panel"

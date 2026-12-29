@@ -2184,6 +2184,18 @@ export interface PanelPrefs {
    */
   plexRequests: boolean;
   /**
+   * Draw the Apple TV remote's swipe pad in place of its direction pad.
+   *
+   * Off by default. The swipe pad passes a finger through to the Apple TV's
+   * own touch surface, and how well that goes is down to how evenly the
+   * screen under the finger reports it: a phone does it well, a wall panel
+   * that reports a finger in fits and starts moves focus too far or not at
+   * all. Four arrows and Select move focus one step a press on anything.
+   * So the arrows are what a panel gets, and the pad is a choice for a
+   * screen it works on.
+   */
+  appleTvSwipePad: boolean;
+  /**
    * Room mode: the room this panel has been given over to — a room's id out
    * of dashboard.yaml — or null, the default, for an ordinary panel.
    *
@@ -2450,6 +2462,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexSound: null,
   plexLibraries: null,
   plexRequests: true,
+  appleTvSwipePad: false,
   roomMode: null,
   roomSpeaker: null,
   roomScenes: null,
@@ -2524,6 +2537,7 @@ export const BOOLEAN_PREFS = [
   'plexOtherPlayers',
   'plexServerDetails',
   'plexRequests',
+  'appleTvSwipePad',
 ] as const;
 
 /** Application-level heartbeat interval. A Wi-Fi roam can leave a socket
