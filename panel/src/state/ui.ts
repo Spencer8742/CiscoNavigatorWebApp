@@ -388,6 +388,28 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
  */
 export const navHidden = computed(() => visibleRoutes.value.length <= 1);
 
+/**
+ * A panel kept to one page of Controls: nothing else in the navigation, and
+ * one page behind Controls (Settings → Pages).
+ *
+ * That is the full-screen lock (`kiosk`) made permanent, so the panel is
+ * drawn that way from the start — a device tile takes the height the
+ * navigation gave back — and it has no full-screen key: there is nothing
+ * left for the key to hide, and nowhere it could let anybody go.
+ *
+ * The way out is the one every finished panel has, the corner
+ * (components/RevealCorner.tsx). It brings Settings and the navigation back,
+ * and with them back this is false again and the key returns. Somebody
+ * setting the panel up from a computer always has Settings, so this is
+ * never true there.
+ */
+export const pinnedToPage = computed(
+  () => navHidden.value && route.value === 'controls' && panelControlPages.value.length === 1,
+);
+
+/** Whether the screen is drawn full screen: the lock, or a panel that is one page anyway. */
+export const fullScreen = computed(() => kiosk.value || pinnedToPage.value);
+
 export function isRouteVisible(value: Route): boolean {
   return visibleRoutes.value.includes(value);
 }
@@ -397,6 +419,14 @@ export function isRouteVisible(value: Route): boolean {
 // destination that still exists, which is only Settings when nothing else is.
 effect(() => {
   if (!isRouteVisible(route.value)) route.value = visibleRoutes.value[0] ?? 'settings';
+});
+
+// The lock means nothing on a panel that is one page anyway, and its key is
+// not drawn there. Left on — pressed before the panel was given its one page
+// from another browser — it would outlive the corner bringing Settings back:
+// the navigation stays hidden under the lock, and there is no key to leave it.
+effect(() => {
+  if (pinnedToPage.value && kiosk.peek()) kiosk.value = false;
 });
 
 /**

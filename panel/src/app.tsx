@@ -27,6 +27,7 @@ import { MeetingAlerts } from '~/components/JoinPrompt.tsx';
 import { castConfig, ui } from '~/config/index.ts';
 import {
   connectionProblem,
+  fullScreen,
   kiosk,
   narrow,
   navHidden,
@@ -129,11 +130,14 @@ export function App() {
         data-nav={narrow.value ? 'bottom' : ui.value.navPosition}
         /* Kiosk collapses the nav track entirely rather than hiding the bar
            inside it — a hidden bar would leave its row in the grid and a
-           strip of dead space along the bottom of the screen. */
-        data-kiosk={kiosk.value ? '' : undefined}
+           strip of dead space along the bottom of the screen. A panel kept
+           to one page of Controls is drawn the same way without the lock
+           being pressed; see `pinnedToPage`. */
+        data-kiosk={fullScreen.value ? '' : undefined}
         /* Same collapse, different reason: nowhere else to go. Kept apart
            from `data-kiosk` because that also makes a device tile take the
-           screen, which is not what "one visible page" should mean. */
+           screen, which is not what one visible page of several things —
+           Home, Photos, a Controls with pages to choose from — should mean. */
         data-nonav={navHidden.value && !docked ? '' : undefined}
         data-cast={CAST_DASHBOARD ? '' : undefined}
         data-hidden={showScreensaver ? '' : undefined}

@@ -15,6 +15,7 @@ import {
   openEntity,
   openSources,
   panelControlPages,
+  pinnedToPage,
   prefs,
 } from '~/state/ui.ts';
 import { entity, peekEntity } from '~/state/entities.ts';
@@ -175,7 +176,9 @@ export function Controls() {
         {subject ? <DeviceStatus item={subject} /> : null}
         <div class="controls-head-end">
           {subject ? <DeviceHeadKeys item={subject} /> : null}
-          <FullScreenLock />
+          {/* A panel that is this one page is full screen already, with
+              nothing for the key to hide; see `pinnedToPage`. */}
+          {pinnedToPage.value ? null : <FullScreenLock />}
         </div>
       </div>
 
@@ -354,12 +357,17 @@ function tagPage(container: HTMLElement, page: ControlPage, added: readonly Page
  * a panel locked from the one page that had the button had no way back from
  * any other.
  *
- * **Always rendered, in both states.** Locking hides the nav and the page
+ * **Always rendered while it can be on.** Locking hides the nav and the page
  * strip, so this is the only control left that can undo it. A version of
- * this that could itself be conditional would be a panel on a wall with no
- * way out of the mode it is in. That is also why it sits in the head and not
- * in the scrolling body: it must not be possible to scroll the way out off
- * the screen.
+ * this that could be missing while the lock is on would be a panel on a wall
+ * with no way out of the mode it is in. That is also why it sits in the head
+ * and not in the scrolling body: it must not be possible to scroll the way
+ * out off the screen.
+ *
+ * The one place it is left out is a panel kept to this one page
+ * (`pinnedToPage`): that panel is full screen without it, the lock is taken
+ * off there (state/ui.ts), and the way out is the corner every finished
+ * panel has.
  */
 function FullScreenLock() {
   const locked = kiosk.value;
