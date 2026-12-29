@@ -28,30 +28,6 @@ export class MockHomeAssistant {
   /** Every call_service message received, for assertions. */
   serviceCalls = [];
 
-  /** Daily response data returned by weather.get_forecasts, keyed by entity. */
-  weatherForecasts = {};
-  weatherError = null;
-
-  /** Every conversation/process message received, for assertions. */
-  conversations = [];
-
-  /** Response text for conversation/process. */
-  conversationSpeech = 'Done';
-  conversationResponseType = 'action_done';
-  conversationResponseData = { success: [], failed: [] };
-
-  /** Every assist_pipeline/run message received, for assertions. */
-  assistPipelineRuns = [];
-
-  /** Raw PCM chunks received for assist_pipeline/run, without the handler byte. */
-  assistAudioChunks = [];
-
-  /** Transcript returned by the mock STT stage. */
-  assistTranscript = 'turn on the office lights';
-
-  /** Generated TTS audio returned by the mock TTS proxy. */
-  assistTtsAudio = Buffer.from('mock-tts-audio');
-
   /**
    * Every webhook POST received, as { id, body }.
    *
@@ -92,7 +68,6 @@ export class MockHomeAssistant {
         authed: false,
         subscriptionId: null,
         coalescing: false,
-        pipeline: null,
       };
 
       ws.on('close', () => this.#sockets.delete(ws));
@@ -111,12 +86,6 @@ export class MockHomeAssistant {
    * to do nothing means a missing automation rather than a broken panel.
    */
   #onRequest(req, res) {
-    if (req.method === 'GET' && /^\/api\/tts_proxy\/mock\.mp3/.test(req.url ?? '')) {
-      res.writeHead(200, { 'content-type': 'audio/mpeg' });
-      res.end(this.assistTtsAudio);
-      return;
-    }
-
     const match = /^\/api\/webhook\/([^/?]+)/.exec(req.url ?? '');
     if (!match || req.method !== 'POST') {
       res.writeHead(404).end();
@@ -134,11 +103,6 @@ export class MockHomeAssistant {
   }
 
   #onMessage(ws, session, data) {
-    if (session.pipeline && Buffer.isBuffer(data)) {
-      this.#onPipelineAudio(ws, session, data);
-      return;
-    }
-
     let msg;
     try {
       msg = JSON.parse(data.toString());
@@ -193,13 +157,6 @@ export class MockHomeAssistant {
       case 'call_service':
         this.serviceCalls.push(msg);
 
-        if (msg.domain === 'weather' && msg.service === 'get_forecasts') {
-          ws.send(JSON.stringify(this.weatherError
-            ? { id: msg.id, type: 'result', success: false, error: { code: 'home_assistant_error', message: this.weatherError } }
-            : { id: msg.id, type: 'result', success: true, result: { response: this.weatherForecasts } }));
-          break;
-        }
-
         // Behave like a real media player for grouping, so a test exercises the
         // whole round trip — tap, service call, state change, UI update —
         // rather than only asserting that a call went out.
@@ -219,206 +176,9 @@ export class MockHomeAssistant {
         ws.send(JSON.stringify({ id: msg.id, type: 'result', success: true, result: {} }));
         break;
 
-      case 'conversation/process':
-        this.conversations.push(msg);
-        ws.send(JSON.stringify({
-          id: msg.id,
-          type: 'result',
-          success: true,
-          result: {
-            conversation_id: msg.conversation_id ?? 'mock-conversation',
-            response: {
-              response_type: this.conversationResponseType,
-              speech: {
-                plain: {
-                  speech: this.conversationSpeech,
-                },
-              },
-              data: this.conversationResponseData,
-            },
-          },
-        }));
-        break;
-
-      case 'assist_pipeline/run':
-        this.assistPipelineRuns.push(msg);
-        if (msg.start_stage === 'intent') {
-          ws.send(JSON.stringify({ id: msg.id, type: 'result', success: true, result: null }));
-          ws.send(JSON.stringify({
-            id: msg.id,
-            type: 'event',
-            event: {
-              type: 'intent-end',
-              data: { intent_output: this.#intentOutput('mock-text-conversation') },
-            },
-          }));
-          ws.send(JSON.stringify({
-            id: msg.id,
-            type: 'event',
-            event: {
-              type: 'tts-end',
-              data: {
-                tts_output: {
-                  url: '/api/tts_proxy/mock.mp3',
-                  mime_type: 'audio/mpeg',
-                },
-              },
-            },
-          }));
-          ws.send(JSON.stringify({ id: msg.id, type: 'event', event: { type: 'run-end', data: {} } }));
-          break;
-        }
-
-        session.pipeline = {
-          id: msg.id,
-          handler: 7,
-          chunks: [],
-          mode: msg.start_stage,
-          endStage: msg.end_stage,
-          finished: false,
-        };
-        ws.send(JSON.stringify({ id: msg.id, type: 'result', success: true, result: null }));
-        ws.send(JSON.stringify({
-          id: msg.id,
-          type: 'event',
-          event: {
-            type: 'run-start',
-            data: {
-              runner_data: {
-                stt_binary_handler_id: 7,
-                timeout: msg.timeout ?? 45,
-              },
-            },
-          },
-        }));
-        if (msg.start_stage === 'wake_word') {
-          ws.send(JSON.stringify({
-            id: msg.id,
-            type: 'event',
-            event: {
-              type: 'wake_word-start',
-              data: {
-                engine: 'mock-wake-word',
-                metadata: { sample_rate: msg.input?.sample_rate },
-              },
-            },
-          }));
-          break;
-        }
-        ws.send(JSON.stringify({
-          id: msg.id,
-          type: 'event',
-          event: {
-            type: 'stt-start',
-            data: {
-              engine: 'mock-stt',
-              metadata: { sample_rate: msg.input?.sample_rate },
-            },
-          },
-        }));
-        break;
-
       default:
         ws.send(JSON.stringify({ id: msg.id, type: 'result', success: true, result: null }));
     }
-  }
-
-  #onPipelineAudio(ws, session, data) {
-    const pipeline = session.pipeline;
-    if (!pipeline) return;
-    if (data[0] !== pipeline.handler) return;
-
-    if (pipeline.mode === 'wake_word') {
-      pipeline.chunks.push(Buffer.from(data.subarray(1)));
-      const received = pipeline.chunks.reduce((total, chunk) => total + chunk.length, 0);
-      if (!pipeline.finished && received >= 4096) {
-        pipeline.finished = true;
-        this.assistAudioChunks.push(...pipeline.chunks);
-        const id = pipeline.id;
-        const endStage = pipeline.endStage;
-        session.pipeline = null;
-        ws.send(JSON.stringify({
-          id,
-          type: 'event',
-          event: {
-            type: 'wake_word-end',
-            data: {
-              wake_word_output: {
-                wake_word_id: 'okay_nabu',
-                timestamp: 250,
-              },
-            },
-          },
-        }));
-        this.#finishVoicePipeline(ws, id, 'mock-wake-conversation', endStage);
-      }
-      return;
-    }
-
-    if (data.length === 1) {
-      this.assistAudioChunks.push(...pipeline.chunks);
-      const id = pipeline.id;
-      const endStage = pipeline.endStage;
-      session.pipeline = null;
-      this.#finishVoicePipeline(ws, id, 'mock-voice-conversation', endStage);
-      return;
-    }
-
-    pipeline.chunks.push(Buffer.from(data.subarray(1)));
-  }
-
-  #finishVoicePipeline(ws, id, conversationId, endStage) {
-    ws.send(JSON.stringify({
-      id,
-      type: 'event',
-      event: {
-        type: 'stt-end',
-        data: { stt_output: { text: this.assistTranscript } },
-      },
-    }));
-    if (endStage === 'stt') {
-      ws.send(JSON.stringify({ id, type: 'event', event: { type: 'run-end', data: {} } }));
-      return;
-    }
-    ws.send(JSON.stringify({
-      id,
-      type: 'event',
-      event: {
-        type: 'intent-end',
-        data: {
-          intent_output: this.#intentOutput(conversationId),
-        },
-      },
-    }));
-    ws.send(JSON.stringify({
-      id,
-      type: 'event',
-      event: {
-        type: 'tts-end',
-        data: {
-          tts_output: {
-            url: '/api/tts_proxy/mock.mp3',
-            mime_type: 'audio/mpeg',
-          },
-        },
-      },
-    }));
-    ws.send(JSON.stringify({ id, type: 'event', event: { type: 'run-end', data: {} } }));
-  }
-
-  #intentOutput(conversationId) {
-    return {
-      conversation_id: conversationId,
-      response: {
-        response_type: this.conversationResponseType,
-        speech: {
-          plain: {
-            speech: this.conversationSpeech,
-          },
-        },
-        data: this.conversationResponseData,
-      },
-    };
   }
 
   /** Compressed add form. `lu` is omitted when it equals `lc`, as HA does. */

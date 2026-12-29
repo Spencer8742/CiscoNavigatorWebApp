@@ -277,10 +277,6 @@ export function socketUrl(): string {
   return wsUrl('/ws');
 }
 
-export function wakeSocketUrl(): string {
-  return wsUrl('/api/assist/wake');
-}
-
 function wsUrl(path: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const query = new URLSearchParams();

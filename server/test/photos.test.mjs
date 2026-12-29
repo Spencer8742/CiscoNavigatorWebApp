@@ -1420,34 +1420,25 @@ media: { players: [] }
     await t.stop();
   });
 
-  test('turning the microphone off is per panel, and survives a reconnect', async () => {
+  test('a preference file from when the panel had a microphone still loads, without the microphone', async () => {
     /*
-     * A panel in a bedroom with its microphone off must stay off after the
-     * container restarts, and must not silence the kitchen panel with it.
+     * The panel had a voice assistant, and "always listening" was a
+     * preference kept here for each panel. Voice was removed; the files it
+     * wrote were not. One of them must still load, keep everything else it
+     * holds, and not hand the old switch to a panel that no longer knows
+     * what it is. Nor may an older panel still on screen write it back.
      */
     rmSync(PREFS_FILE, { force: true });
+    writeFileSync(PREFS_FILE, JSON.stringify({ alwaysListening: false, homeSide: 'photos' }));
     const t = await isolated();
 
-    const bedroom = new PhotoPanel(t.panel.port, 'bedroom');
-    const kitchen = new PhotoPanel(t.panel.port, 'kitchen');
-    await bedroom.connect();
-    await kitchen.connect();
+    assert.equal(t.panel.prefs.homeSide, 'photos', 'the rest of the file is kept');
+    assert.equal('alwaysListening' in t.panel.prefs, false, 'the switch is not sent');
 
-    assert.equal(bedroom.prefs.alwaysListening, true, 'listening is on by default');
+    t.panel.send({ t: 'pref', id: 1, key: 'alwaysListening', value: true });
+    await waitFor(() => t.panel.errors.length > 0, 'the old preference to be refused');
+    assert.equal('alwaysListening' in t.panel.prefs, false, 'and is not stored again');
 
-    bedroom.send({ t: 'pref', id: 1, key: 'alwaysListening', value: false });
-    await waitFor(() => bedroom.prefs.alwaysListening === false, 'the bedroom microphone to go off');
-
-    await sleep(200);
-    assert.equal(kitchen.prefs.alwaysListening, true, 'the kitchen panel keeps listening');
-
-    bedroom.close();
-    const again = new PhotoPanel(t.panel.port, 'bedroom');
-    await again.connect();
-    assert.equal(again.prefs.alwaysListening, false, 'still off after reconnecting');
-
-    again.close();
-    kitchen.close();
     await t.stop();
   });
 
@@ -1662,7 +1653,6 @@ media:
     assert.deepEqual(
       Object.keys(t.panel.prefs).sort(),
       [
-        'alwaysListening',
         'backdropScene',
         'backdropSlot',
         'homeDate',

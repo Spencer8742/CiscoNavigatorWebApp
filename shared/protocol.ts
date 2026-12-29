@@ -482,50 +482,6 @@ export interface QueuePage {
 
 export type BrowseResult = BrowseList | BrowseGroups | QueuePage;
 
-/* ── Assist ───────────────────────────────────────────────────────────── */
-
-export type PanelCommand =
-  | { type: 'cancel-assist' }
-  | { type: 'timer-start'; durationMs: number; label?: string }
-  | { type: 'timer-control'; operation: 'pause' | 'resume' | 'cancel'; label?: string; all?: boolean }
-  | { type: 'timer-show' };
-
-export interface AssistResult {
-  /** A panel-owned action, intercepted before Home Assistant intent execution. */
-  panelCommand?: PanelCommand;
-  /** What the panel sent, echoed back so overlapping requests cannot confuse the UI. */
-  text: string;
-  /** Human-readable response from Home Assistant, when the agent returned one. */
-  speech: string | null;
-  /** Proxied TTS audio path on this origin, when the active Assist pipeline produced one. */
-  audioUrl?: string | null;
-  /** Keep multi-turn Assist context on this panel. */
-  conversationId: string | null;
-  /** HA response type, e.g. "action_done" or "query_answer". */
-  responseType: string | null;
-  /** False when HA understood the words but failed to complete the request. */
-  success: boolean;
-}
-
-export interface WeatherForecastDay {
-  /** Calendar date in the configured home timezone, not the panel's timezone. */
-  date: string;
-  available: boolean;
-  condition: string | null;
-  high: number | null;
-  low: number | null;
-  rainChance: number | null;
-}
-
-export interface WeatherForecast {
-  entityId: string;
-  temperatureUnit: string;
-  timezone: string;
-  fetchedAt: string;
-  /** Today and the following two calendar days. Missing days are explicit. */
-  days: WeatherForecastDay[];
-}
-
 /* ── Music commands ────────────────────────────────────────────────────── */
 
 /** What to do with the queue when playing something new. */
@@ -1620,8 +1576,6 @@ export type ServerMessage =
   | { t: 'plex'; ref: number; result: PlexResult }
   /** Answer to a `seerr` request. A refusal is an `error` with the same `ref`. */
   | { t: 'seerr'; ref: number; result: SeerrResult }
-  /** Answer to an Assist request. `ref` matches the request's id. */
-  | { t: 'assist'; ref: number; result: AssistResult }
   /**
    * Reload the page.
    *
@@ -1712,22 +1666,6 @@ export type ClientMessage =
    * sight of anything this backend is connected to.
    */
   | { t: 'link'; id: number; sid: number; op: 'begin' | 'poll' | 'forget' }
-  /**
-   * Send text to Home Assistant Assist.
-   *
-   * Voice capture happens locally on the panel when the browser supports it;
-   * the backend receives text only and forwards it over the existing HA
-   * WebSocket, so HA credentials never leave this process.
-   */
-  | {
-      t: 'assist';
-      id: number;
-      text: string;
-      panelCommands?: boolean;
-      language?: string;
-      agentId?: string;
-      conversationId?: string;
-    }
   /**
    * Run a macro button from `controls.pages`.
    *
@@ -2071,17 +2009,6 @@ export interface PanelPrefs {
    * breaking into the photos or the Lights page there is an interruption.
    */
   meetingPromptEverywhere: boolean;
-  /**
-   * Let the microphone listen for the wake word, and let the Assist button
-   * open it.
-   *
-   * On by default, which is how voice has always behaved. Off turns the
-   * microphone off entirely on this panel: no wake word listening (in the
-   * browser or the Android wrapper), and the Assist button in the navigation
-   * is shown disabled rather than hidden, so it is obvious the panel is not
-   * listening and where to look to change that.
-   */
-  alwaysListening: boolean;
   /**
    * The page this panel was last on, or null if it has not been anywhere.
    *
@@ -2480,7 +2407,6 @@ export const DEFAULT_PREFS: PanelPrefs = {
   showSettings: true,
   rememberPage: true,
   meetingPromptEverywhere: false,
-  alwaysListening: true,
   lastPage: null,
   lastRoom: null,
   lastControlPage: null,
@@ -2558,7 +2484,6 @@ export const BOOLEAN_PREFS = [
   'showSettings',
   'rememberPage',
   'meetingPromptEverywhere',
-  'alwaysListening',
   'layoutEditing',
   'plexShowOnTv',
   'plexAutoSkip',

@@ -195,13 +195,13 @@ fully documented reference.
 
 Everything a panel can be told by tapping is under **Settings**, one part at a
 time: *Appearance*, *Home & idle*, *Pages*, *Rooms*, *Room mode*, *Devices*, *Plex*,
-*Voice & alerts* and *Status* are named down the side (across the top on a phone), and
+*Notifications* and *Status* are named down the side (across the top on a phone), and
 only the chosen part is shown, each about a screen long. A group of switches
 says what it is; what it means is behind the **ⓘ** key at the end of its
 heading. *Status* is the diagnostics — what is connected, which build is
 running, what the device reports — and carries a dot when an update is
 waiting or a link is down. A part with nothing in it is not listed: a Room
-Navigator has no *Voice & alerts*, a house without Plex no *Plex*.
+Navigator has no *Notifications*, a house without Plex no *Plex*.
 
 ### Setting a panel up from your computer
 
@@ -223,8 +223,7 @@ editor's own Save.
 The browser is not the panel while it does this. It is not counted as the
 panel being connected, where it wanders is not recorded as where the panel
 was left, and it does none of what a panel does for its room — browsing Plex
-there puts nothing on the television, and "always listening" does not open
-the computer's microphone.
+there puts nothing on the television.
 
 **Add a panel** names one that does not exist yet, so it can be set up before
 the device is ever switched on; **Copy address** beside a panel copies the

@@ -1,14 +1,23 @@
 import { useEffect } from 'preact/hooks';
 import { ringingTimers } from '~/state/timers.ts';
-import { assistWakePaused, markActivity, openTimerPopup } from '~/state/ui.ts';
+import { markActivity, openTimerPopup } from '~/state/ui.ts';
+
+declare global {
+  interface Window {
+    /** The Android wrapper's bridge, where the panel runs inside it. */
+    CiscoNavigatorAndroid?: {
+      /** Sounds a timer through the tablet's own speaker, which a WebView may not. */
+      playTimerAlert?(): void;
+    };
+  }
+}
 
 let context: AudioContext | null = null;
 
 export function TimerAlerts() {
   const ids = ringingTimers.value.map((timer) => timer.id).join(',');
-  const quiet = assistWakePaused.value;
   useEffect(() => {
-    if (!ids || quiet) return;
+    if (!ids) return;
     markActivity();
     openTimerPopup();
     let cancelled = false;
@@ -55,7 +64,7 @@ export function TimerAlerts() {
        */
       void context?.suspend().catch(() => {});
     };
-  }, [ids, quiet]);
+  }, [ids]);
 
   useEffect(() => {
     /*

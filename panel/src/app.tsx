@@ -23,8 +23,6 @@ import { EntitySheet } from '~/components/EntitySheet.tsx';
 import { SourcesSheet } from '~/components/SourcesSheet.tsx';
 import { DeviceSourceSheet } from '~/components/DeviceSourceSheet.tsx';
 import { DeviceAlertsSheet } from '~/components/DeviceAlertsSheet.tsx';
-import { AssistSheet } from '~/components/AssistSheet.tsx';
-import { AssistWakeListener } from '~/components/AssistWakeListener.tsx';
 import { MeetingAlerts } from '~/components/JoinPrompt.tsx';
 import { castConfig, ui } from '~/config/index.ts';
 import {
@@ -39,7 +37,6 @@ import {
   screensaverActive,
 } from '~/state/ui.ts';
 import { isCastDashboard, isCastMode, startCastReceiver } from '~/lib/cast.ts';
-import { deviceInfo } from '~/lib/device.ts';
 import { isSetup } from '~/net/auth.ts';
 
 /**
@@ -67,8 +64,6 @@ import { isSetup } from '~/net/auth.ts';
 const CAST = isCastMode();
 /** `?cast=1&pane=dashboard` — the real dashboard, on a cast display. */
 const CAST_DASHBOARD = CAST && isCastDashboard();
-const NATIVE_WAKE = new URLSearchParams(window.location.search).get('nativeWake') === '1';
-const VOICE_ENABLED = !deviceInfo().isRoomNavigator;
 
 /*
  * Claim the Cast session as early as possible, for BOTH cast variants.
@@ -115,8 +110,8 @@ export function App() {
     <ErrorBoundary>
       {/*
         Unmount the covered screen so its photo rotation, timers and
-        subscriptions stop. The shell and route survive, and global voice
-        and timer sheets remain available while the screensaver is showing.
+        subscriptions stop. The shell and route survive, and the timer
+        sheet remains available while the screensaver is showing.
 
         Waking is handled by the global activity listener in state/idle.ts, so
         a touch anywhere on the photo brings the panel back.
@@ -174,10 +169,6 @@ export function App() {
       <SourcesSheet />
       <DeviceSourceSheet />
       <DeviceAlertsSheet />
-      {/* Not while setting a panel up from here: "always listening" is the
-          panel's setting, and must not open this computer's microphone. */}
-      {VOICE_ENABLED && !CAST && !NATIVE_WAKE && !isSetup() ? <AssistWakeListener /> : null}
-      {VOICE_ENABLED ? <AssistSheet /> : null}
       <TimerSheet />
       {/* The nav dims with the page behind any sheet, these or a screen's
           own. After the shell, which is how its styles find the nav. */}

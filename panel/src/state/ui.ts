@@ -2,7 +2,6 @@ import { signal, computed, effect } from '@preact/signals';
 import {
   DEFAULT_PREFS,
   PANEL_PAGES,
-  type AssistResult,
   type BackendHealth,
   type LinkState,
   type PanelPage,
@@ -11,7 +10,6 @@ import {
 import type { RoomConfig } from '@shared/config.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
 import { roomsById } from '~/config/index.ts';
-import { deviceInfo } from '~/lib/device.ts';
 import { isSetup } from '~/net/auth.ts';
 import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
 
@@ -118,39 +116,15 @@ export const openDeviceAlerts = signal<string | null>(null);
  */
 export const sheetsOpen = signal(0);
 
-/** Whether the Home Assistant Assist sheet is open. */
-export const assistOpen = signal(false);
+/** Whether the timer sheet is open. */
 export const timersOpen = signal(false);
 
 export function openTimerPopup(): void {
-  assistOpen.value = false;
   openEntity.value = null;
   openSources.value = null;
   openDeviceSource.value = null;
   openDeviceAlerts.value = null;
   timersOpen.value = true;
-  markActivity();
-}
-
-/** Incremented by any UI affordance that should open Assist and record now. */
-export const assistListenRequests = signal(0);
-
-/** Result supplied by the wake listener, which lives outside the Assist sheet. */
-export const assistWakeResult = signal<{ seq: number; result: AssistResult } | null>(null);
-
-/** Pauses wake listening during manual capture, request handling, and playback. */
-export const assistWakePaused = signal(false);
-
-export function openAssistAndListen(): void {
-  // Covers the Assist button and the Android wrapper's own wake word alike:
-  // with the microphone turned off in Settings, neither may start a capture.
-  // Nor may a browser that is only setting a panel up: the switch it sees is
-  // the panel's, and says nothing about this computer's microphone.
-  if (deviceInfo().isRoomNavigator || !prefs.value.alwaysListening || isSetup()) return;
-  timersOpen.value = false;
-  assistWakePaused.value = true;
-  assistOpen.value = true;
-  assistListenRequests.value += 1;
   markActivity();
 }
 
@@ -189,7 +163,6 @@ export function navigate(to: Route): void {
   // list rather than a room the user has forgotten they were in.
   if (to !== 'rooms') activeRoom.value = null;
   openEntity.value = null;
-  assistOpen.value = false;
   timersOpen.value = false;
   route.value = to;
   markActivity();

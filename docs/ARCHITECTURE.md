@@ -94,9 +94,8 @@ than the device (the banned list is in `ROOMOS.md` §1):
 
 ## 3. Backend/proxy: **yes — and it is not optional**
 
-A small Node service with five runtime dependencies: `ws`, `yaml`, `ssh2`
-for the SSH controls, and `parse-duration` plus `words-to-numbers` for spoken
-timer commands. It exists for six concrete reasons, in order of
+A small Node service with three runtime dependencies: `ws`, `yaml`, and
+`ssh2` for the SSH controls. It exists for six concrete reasons, in order of
 weight:
 
 **1. Credentials.** A Home Assistant long-lived access token in frontend code

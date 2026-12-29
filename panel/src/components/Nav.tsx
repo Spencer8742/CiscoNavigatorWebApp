@@ -2,8 +2,6 @@ import { computed } from '@preact/signals';
 import { hasIcon, Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { controlPages, ui } from '~/config/index.ts';
-import { deviceInfo } from '~/lib/device.ts';
-import { isSetup } from '~/net/auth.ts';
 import {
   controlPage,
   devicePage,
@@ -12,7 +10,6 @@ import {
   narrow,
   navHidden,
   navigate,
-  openAssistAndListen,
   prefs,
   roomModeRoom,
   route,
@@ -66,7 +63,6 @@ export function Nav() {
   const pos = narrow.value ? 'bottom' : ui.value.navPosition;
   const active = route.value;
   const status = linkStatus.value;
-  const listening = prefs.value.alwaysListening;
 
   return (
     <nav class="nav" data-pos={pos} aria-label="Primary">
@@ -94,22 +90,6 @@ export function Nav() {
           </Pressable>
         );
       })}
-
-      {/* Not while setting a panel up from here, where it could only do
-          nothing: this computer's microphone is not the panel's. */}
-      {!deviceInfo().isRoomNavigator && !isSetup() ? (
-        // Disabled, not hidden, when the microphone is off in Settings: a
-        // missing button reads as a broken panel, a crossed-out one as a
-        // choice somebody made.
-        <Pressable
-          class="nav-assist p-sm"
-          onPress={openAssistAndListen}
-          disabled={!listening}
-          ariaLabel={listening ? 'Assist' : 'Assist (microphone off in Settings)'}
-        >
-          <Icon name={listening ? 'mic' : 'micOff'} size="1.45rem" weight={1.9} />
-        </Pressable>
-      ) : null}
 
       {/*
         Connection indicator. A dot, not a banner: the link is healthy

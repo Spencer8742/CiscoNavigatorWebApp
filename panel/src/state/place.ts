@@ -35,7 +35,7 @@ import type { PanelPage } from '@shared/protocol.ts';
  * | the macro page | `controlPage` | which page of Controls |
  *
  * Sheets are not on that list and should not join it. `openEntity`,
- * `openSources`, the timer and Assist sheets are modal: a panel that boots
+ * `openSources` and the timer sheet are modal: a panel that boots
  * with a dialog over the screen has not restored anything, it has come up
  * broken, and on a wall there is nobody to dismiss it.
  *

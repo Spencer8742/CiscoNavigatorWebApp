@@ -11,13 +11,10 @@ import { panelConfig } from '~/config/panel.ts';
 import { StaticFiles } from '~/http/static.ts';
 import { applySecurityHeaders } from '~/http/headers.ts';
 import { PanelAuth } from '~/http/auth.ts';
-import { HaTtsProxy } from '~/http/ha-tts.ts';
-import { panelCommandResult } from '~/assist/commands.ts';
 import { MediaArt } from '~/http/media-art.ts';
 import { Hub } from '~/hub/index.ts';
-import { AssistPipelineError, HaClient } from '~/ha/client.ts';
+import { HaClient } from '~/ha/client.ts';
 import { HaStore, isEmptyPatch } from '~/ha/store.ts';
-import { WeatherForecasts } from '~/ha/weather.ts';
 import { MeetingRefresher } from '~/ha/meetings.ts';
 import { ServiceGuard } from '~/ha/services.ts';
 import { SonosClient } from '~/sonos/client.ts';
@@ -58,9 +55,6 @@ const log = logger('server');
 
 const VERSION = process.env['APP_VERSION'] ?? 'dev';
 const STARTED_AT = Date.now();
-const MAX_ASSIST_TEXT = 500;
-const ASSIST_AUDIO_SAMPLE_RATE = 16_000;
-const MAX_ASSIST_AUDIO_BYTES = ASSIST_AUDIO_SAMPLE_RATE * 2 * 20;
 /** A subscription is ~500 bytes and a notification is capped well under this. */
 const MAX_PUSH_BODY_BYTES = 16 * 1024;
 
@@ -122,7 +116,6 @@ async function main(): Promise<void> {
     keys: env.push.publicKey ? { publicKey: env.push.publicKey, privateKey: env.push.privateKey } : null,
   });
   await push.start();
-  const ttsAudio = new HaTtsProxy(env.ha);
   const mediaArt = new MediaArt();
 
   /*
@@ -368,9 +361,6 @@ async function main(): Promise<void> {
     send: (message, target) => push.send(message, target),
   });
 
-  const weatherForecasts = new WeatherForecasts((entityId) =>
-    haClient.callWithResponse('weather', 'get_forecasts', { entity_id: entityId }, { type: 'daily' }));
-
   /*
    * A preference change re-sends every panel ITS OWN preferences.
    *
@@ -555,68 +545,6 @@ async function main(): Promise<void> {
         entity: msg.entity,
         data: msg.data,
       }),
-    onAssist: async (msg) => {
-      const text = typeof msg.text === 'string' ? msg.text.trim() : '';
-      if (text.length === 0) throw new Error('Nothing to send');
-      if (text.length > MAX_ASSIST_TEXT) throw new Error('That request is too long');
-      const local = msg.panelCommands ? panelCommandResult(text) : null;
-      if (local) return local;
-
-      if (msg.agentId) {
-        return proxyAssistAudio(await haClient.processConversation({
-          text,
-          language: msg.language,
-          agentId: msg.agentId,
-          conversationId: msg.conversationId,
-        }));
-      }
-
-      return proxyAssistAudio(await haClient.processAssistText({
-        text,
-        conversationId: msg.conversationId,
-      }));
-    },
-
-    onWake: (socket) => {
-      const stream = haClient.startAssistWake({ sampleRate: ASSIST_AUDIO_SAMPLE_RATE });
-      let done = false;
-
-      socket.on('message', (data) => {
-        const chunk = rawAudio(data);
-        if (!chunk) return;
-        stream.write(chunk);
-      });
-
-      socket.on('close', () => {
-        if (!done) stream.cancel();
-      });
-
-      socket.on('error', () => {
-        if (!done) stream.cancel();
-      });
-
-      stream.result
-        .then((result) => {
-          done = true;
-          if (socket.readyState === 1) {
-            socket.send(JSON.stringify({ t: 'result', result: proxyAssistAudio(result) }));
-            socket.close(1000, 'ok');
-          }
-        })
-        .catch((err) => {
-          done = true;
-          if (socket.readyState !== 1) return;
-          if (err instanceof AssistPipelineError && err.code === 'wake-word-timeout') {
-            socket.send(JSON.stringify({ t: 'timeout' }));
-            socket.close(1000, 'timeout');
-            return;
-          }
-          const message = err instanceof Error ? err.message : 'Assist wake listener failed';
-          socket.send(JSON.stringify({ t: 'error', message }));
-          socket.close(1011, message.slice(0, 120));
-        });
-    },
-
     getPrefs: (panelId) => prefs.for(panelId),
     getPanelIds: () => prefs.panelIds(),
     onPref: (key, value, panelId) => prefs.set(key, value, panelId),
@@ -812,89 +740,6 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (req.method === 'POST' && path === '/api/assist/audio') {
-      if (!auth.check(req)) {
-        res.writeHead(401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'unauthorized' }));
-        return;
-      }
-
-      try {
-        const audio = await readLimitedBody(req, MAX_ASSIST_AUDIO_BYTES);
-        if (audio.length < ASSIST_AUDIO_SAMPLE_RATE) {
-          res.writeHead(400, { 'content-type': 'application/json' });
-          res.end(JSON.stringify({ error: 'Record a little longer and try again' }));
-          return;
-        }
-        const conversationId = query.get('conversationId') ?? undefined;
-        // End STT before deciding whether intent may run: "stop" must never reach HA controls.
-        const text = query.get('panelCommands') === '1' ? await haClient.transcribeAssistAudio({
-          pcm: audio, sampleRate: ASSIST_AUDIO_SAMPLE_RATE,
-        }) : null;
-        if (text !== null && !text.trim()) throw new Error('I did not hear a command. Try again.');
-        const result = text !== null
-          ? panelCommandResult(text) ?? await haClient.processAssistText({ text, conversationId })
-          : await haClient.processAssistAudio({ pcm: audio, sampleRate: ASSIST_AUDIO_SAMPLE_RATE, conversationId });
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify(proxyAssistAudio(result)));
-      } catch (err) {
-        const message = err instanceof Error ? err.message : 'Assist did not respond';
-        const status = message === 'Request body too large' ? 413 : 502;
-        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ error: message }));
-      }
-      return;
-    }
-
-    if (req.method === 'POST' && path === '/api/assist/wake-audio') {
-      if (!auth.check(req)) {
-        res.writeHead(401, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ error: 'unauthorized' }));
-        return;
-      }
-
-      try {
-        const audio = await readLimitedBody(req, MAX_ASSIST_AUDIO_BYTES);
-        if (audio.length < ASSIST_AUDIO_SAMPLE_RATE / 2) {
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          res.end(JSON.stringify({ matched: false, text: '' }));
-          return;
-        }
-
-        const text = await haClient.transcribeAssistAudio({
-          pcm: audio,
-          sampleRate: ASSIST_AUDIO_SAMPLE_RATE,
-        });
-        const command = commandAfterWakePhrase(text, config.current.assist.wakePhrases);
-        if (!command) {
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          res.end(JSON.stringify({ matched: false, text }));
-          return;
-        }
-
-        const local = query.get('panelCommands') === '1' ? panelCommandResult(command) : null;
-        const result = local ?? await haClient.processAssistText({ text: command });
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({
-          matched: true,
-          text,
-          command,
-          result: proxyAssistAudio(result),
-        }));
-      } catch (err) {
-        if (err instanceof AssistPipelineError && err.code === 'stt-no-text-recognized') {
-          res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-          res.end(JSON.stringify({ matched: false, text: '' }));
-          return;
-        }
-        const message = err instanceof Error ? err.message : 'Assist did not respond';
-        const status = message === 'Request body too large' ? 413 : 502;
-        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(JSON.stringify({ error: message }));
-      }
-      return;
-    }
-
     /*
      * Push notifications: subscribe, unsubscribe and test from the panel's
      * Settings, and `/api/notify` for anything outside this process — a Home
@@ -1061,38 +906,6 @@ async function main(): Promise<void> {
       return;
     }
 
-    if (path === '/api/assist/tts') {
-      await ttsAudio.serve(res, query.get('p'));
-      return;
-    }
-
-    if (path === '/api/weather/forecast') {
-      const entityId = config.current.home.weather;
-      const state = entityId ? store.get(entityId) : undefined;
-      const unavailable = !entityId ? 'No home weather source is configured'
-        : haClient.state !== 'connected' ? 'Home Assistant is not connected'
-        : !state || state.s === 'unavailable' || state.s === 'unknown' ? 'Home weather is unavailable' : null;
-      if (unavailable || !entityId || !state) {
-        res.writeHead(503, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ error: unavailable }));
-        return;
-      }
-      try {
-        const unit = state.a['temperature_unit'];
-        const forecast = await weatherForecasts.get({
-          entityId, timezone: config.current.ui.timezone,
-          temperatureUnit: typeof unit === 'string' ? unit.slice(0, 10) : '',
-        });
-        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(req.method === 'HEAD' ? undefined : JSON.stringify(forecast));
-      } catch (error) {
-        log.warn(`Home forecast failed: ${error instanceof Error ? error.message : 'unknown error'}`);
-        res.writeHead(502, { 'content-type': 'application/json', 'cache-control': 'no-store' });
-        res.end(req.method === 'HEAD' ? undefined : JSON.stringify({ error: 'Daily forecast is unavailable. Try again shortly.' }));
-      }
-      return;
-    }
-
     if (path === '/api/apple-tv-artwork') {
       appleTv.serveArtwork(res, query.get('id'));
       return;
@@ -1144,21 +957,6 @@ async function main(): Promise<void> {
     }
 
     await files.serve(req, res, path);
-  }
-
-  function proxyAssistAudio<T extends { audioUrl?: string | null }>(result: T): T {
-    if (!result.audioUrl) return result;
-    return {
-      ...result,
-      audioUrl: ttsAudio.pathFor(result.audioUrl),
-    };
-  }
-
-  function rawAudio(data: unknown): Buffer | null {
-    if (Buffer.isBuffer(data)) return data;
-    if (data instanceof ArrayBuffer) return Buffer.from(data);
-    if (Array.isArray(data) && data.every(Buffer.isBuffer)) return Buffer.concat(data);
-    return null;
   }
 
   /*
@@ -1300,31 +1098,6 @@ function resolvePanelRoot(): string {
     if (existsSync(join(dir, 'index.html'))) return dir;
   }
   return candidates[0] as string;
-}
-
-function commandAfterWakePhrase(text: string, phrases: string[]): string | null {
-  const heard = normalizeSpokenText(text);
-  if (!heard) return null;
-
-  for (const phrase of phrases) {
-    const wake = normalizeSpokenText(phrase);
-    if (!wake) continue;
-    if (heard === wake) return null;
-    if (heard.startsWith(`${wake} `)) {
-      const command = heard.slice(wake.length).trim();
-      return command || null;
-    }
-  }
-
-  return null;
-}
-
-function normalizeSpokenText(text: string): string {
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim()
-    .replace(/\s+/g, ' ');
 }
 
 function readLimitedBody(req: IncomingMessage, limit: number): Promise<Buffer> {

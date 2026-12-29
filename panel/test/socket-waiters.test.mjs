@@ -5,7 +5,7 @@ import { build } from 'esbuild';
 /**
  * What happens to an unanswered request when the socket goes away.
  *
- * Browse, link and assist all reject on close, so a spinner never outlives
+ * Browse and link requests reject on close, so a spinner never outlives
  * the connection that would have filled it. Photo requests were the
  * exception: they carry their own ten-second timeout and were left to it.
  *
@@ -233,24 +233,4 @@ test('a photo reply without a ref still answers the oldest request', async (t) =
   live.onmessage?.({ data: JSON.stringify({ t: 'photos', photos: [{ id: 'b', w: 1, h: 1 }] }) });
   assert.deepEqual((await first).map((p) => p.id), ['a']);
   assert.deepEqual((await second).map((p) => p.id), ['b']);
-});
-
-test('a wake clip the backend never answers fails after thirty seconds instead of hanging', async (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const socket = await setup(t);
-  // A fetch that never settles on its own, only on abort, as a wedged
-  // backend behaves.
-  t.mock.method(globalThis, 'fetch', (_url, init) => new Promise((_resolve, reject) => {
-    init.signal.addEventListener('abort', () => reject(new DOMException('The user aborted a request.', 'AbortError')));
-  }));
-
-  const pending = socket.askAssistWakeAudio(new ArrayBuffer(8));
-  let settled = false;
-  pending.catch(() => {}).finally(() => (settled = true));
-  t.mock.timers.tick(29_000);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(settled, false);
-
-  t.mock.timers.tick(1_000);
-  await assert.rejects(pending, { message: 'Assist did not respond' });
 });

@@ -455,9 +455,9 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   YouTube videos, `wxsd-sales/pwa-webapp` for speech). What the engine does
   with sound while it is Off, what it sounds like On, and whether it comes
   out of the Navigator or the device it is paired to, are not published:
-  **[unverified]**. Nothing in this app makes a sound on a Navigator: Assist
-  is not offered there, and the timer popup, whose alert is the only other
-  sound, opens from Assist. So the setting is left at its default.
+  **[unverified]**. Nothing in this app makes a sound on a Navigator: its
+  only sound is a timer's alert, and nothing on a Navigator starts a timer.
+  So the setting is left at its default.
 - Favicon for the web-app tile must be **between 60 and 1200 px**; smaller
   icons are silently ignored. We ship a 192 px PNG plus `apple-touch-icon`,
   which is the first thing RoomOS looks for.

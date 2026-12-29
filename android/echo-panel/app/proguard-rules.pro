@@ -1,3 +1,1 @@
-# Keep ONNX-backed wake-word model classes intact for release builds.
--keep class com.rementia.openwakeword.** { *; }
--keep class ai.onnxruntime.** { *; }
+# Nothing to keep: the app has no reflection and no native libraries.

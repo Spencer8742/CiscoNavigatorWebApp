@@ -12,7 +12,6 @@ import type {
   AppleTvSwipe,
   AppleTvTouch,
   AppleTvState,
-  AssistResult,
   BrowseRequest,
   BrowseResult,
   PlexLive,
@@ -163,10 +162,6 @@ export interface HubDeps {
   onLink?: (sid: number, op: 'begin' | 'poll' | 'forget') => Promise<ServiceLink>;
   /** Run a macro button by id. Returns an error string, or null. */
   onControl?: (button: string) => Promise<string | null>;
-  /** Send text to Home Assistant Assist. */
-  onAssist?: (msg: Extract<ClientMessage, { t: 'assist' }>) => Promise<AssistResult>;
-  /** Accept an authenticated wake-word audio socket. */
-  onWake?: (socket: WebSocket, req: IncomingMessage) => void;
   /** Drive a key light. Returns an error string, or null. */
   onKeyLight?: (light: string, op: KeyLightOp, value?: number) => Promise<string | null>;
   /** Choose an input on a `sources:` key. Returns an error string, or null. */
@@ -226,20 +221,6 @@ export class Hub {
 
     server.on('upgrade', (req, socket, head) => {
       const url = req.url ?? '';
-      if (url.startsWith('/api/assist/wake')) {
-        if (!deps.auth.check(req)) {
-          log.warn('Rejected unauthenticated wake listener upgrade');
-          socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-          socket.destroy();
-          return;
-        }
-        this.#wss.handleUpgrade(req, socket, head, (ws) => {
-          if (deps.onWake) deps.onWake(ws, req);
-          else ws.close(1011, 'Assist wake is not configured');
-        });
-        return;
-      }
-
       if (!url.startsWith('/ws')) {
         socket.destroy();
         return;
@@ -570,30 +551,6 @@ export class Hub {
         const error = await this.#deps.onCall(msg);
         if (error) {
           this.#send(panel, { t: 'error', ref: msg.id, code: 'call_failed', message: error });
-        }
-        break;
-      }
-
-      case 'assist': {
-        if (!this.#deps.onAssist) {
-          this.#send(panel, {
-            t: 'error',
-            ref: msg.id,
-            code: 'assist_unavailable',
-            message: 'Assist is not configured',
-          });
-          return;
-        }
-        try {
-          const result = await this.#deps.onAssist(msg);
-          this.#send(panel, { t: 'assist', ref: msg.id, result });
-        } catch (err) {
-          this.#send(panel, {
-            t: 'error',
-            ref: msg.id,
-            code: 'assist_failed',
-            message: err instanceof Error ? err.message : 'Assist did not respond',
-          });
         }
         break;
       }

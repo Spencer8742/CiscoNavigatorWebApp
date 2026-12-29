@@ -18,7 +18,6 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { DeviceSettings } from '~/components/DeviceSettings.tsx';
-import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { PanelSettings } from '~/components/PanelSettings.tsx';
@@ -28,7 +27,6 @@ import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, isSetup, reloadPanel } from '~/net/auth.ts';
 import { panelLabel, panelList } from '~/state/setup.ts';
 import { pushStatus } from '~/net/push.ts';
-import { readWakeSensitivity } from '~/assist/native.ts';
 import {
   BACKDROP_SCENES,
   BOOLEAN_PREFS,
@@ -72,7 +70,7 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * behind the key at the end of its heading (`SettingsSection`).
  */
 
-type SettingsTab = 'look' | 'idle' | 'pages' | 'rooms' | 'room' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
+type SettingsTab = 'look' | 'idle' | 'pages' | 'rooms' | 'room' | 'devices' | 'plex' | 'alerts' | 'panels' | 'status';
 
 interface TabSpec {
   id: SettingsTab;
@@ -124,22 +122,13 @@ export function Settings() {
   const stale = backendVersion !== undefined && backendVersion !== __APP_VERSION__;
   const link = linkStatus.value;
 
-  // A part with nothing in it is not listed. A Room Navigator has no
-  // microphone switch, no wake word and nothing to notify, so it has no
-  // Voice part at all rather than an empty one.
+  // A part with nothing in it is not listed. A Room Navigator is the screen,
+  // not something to notify, so it has no Notifications part at all rather
+  // than an empty one.
   //
-  // Setting a panel up from elsewhere, the device that matters is the
-  // panel's and not this one: its microphone switch is offered unless the
-  // panel is known to be a Navigator, and nothing else is, since the wake
-  // word's tuning and the permission to notify belong to a device and can
-  // only be given on it.
-  const setup = isSetup();
-  const microphone = setup ? remotePanel()?.about?.device !== 'navigator' : !dev.isRoomNavigator;
-  const voice = setup
-    ? microphone
-    : microphone ||
-      pushStatus.value !== 'unsupported' ||
-      (prefs.value.alwaysListening && readWakeSensitivity() !== null);
+  // Nor has a browser that is setting a panel up from elsewhere: the
+  // permission to notify belongs to a device, and can only be given on it.
+  const alerts = !isSetup() && pushStatus.value !== 'unsupported';
 
   const tabs: TabSpec[] = [
     { id: 'look', label: 'Appearance', icon: 'sun' },
@@ -151,7 +140,7 @@ export function Settings() {
     { id: 'room', label: 'Room mode', icon: 'sofa' },
     { id: 'devices', label: 'Devices', icon: 'tv' },
     ...(plex ? [{ id: 'plex' as const, label: 'Plex', icon: 'plex' }] : []),
-    ...(voice ? [{ id: 'voice' as const, label: 'Voice & alerts', icon: 'mic' }] : []),
+    ...(alerts ? [{ id: 'alerts' as const, label: 'Notifications', icon: 'alert' }] : []),
     // Every panel, and the way in to set one up from here. A browser's part:
     // see components/PanelSettings.tsx for why a RoomOS device has none.
     ...(dev.isRoomOS ? [] : [{ id: 'panels' as const, label: 'Panels', icon: 'desktop' }]),
@@ -227,8 +216,8 @@ export function Settings() {
             <DevicesPane plex={plex} />
           ) : tab === 'plex' ? (
             <PlexSettings />
-          ) : tab === 'voice' ? (
-            <VoicePane microphone={microphone} />
+          ) : tab === 'alerts' ? (
+            <NotificationSettings />
           ) : tab === 'panels' ? (
             <PanelSettings />
           ) : (
@@ -611,41 +600,6 @@ function DevicesPane({ plex }: { plex: boolean }) {
           <OverlayToggle pref="meetingPromptEverywhere" what="meeting prompt" label="Show over every screen" />
         </div>
       </Section>
-    </>
-  );
-}
-
-/** The microphone, the wake word and notifications: none of them on a Room Navigator. */
-function VoicePane({ microphone }: { microphone: boolean }) {
-  return (
-    <>
-      {microphone ? (
-        <Section
-          title="Microphone"
-          help={
-            <p>
-              Listens for the wake word so you can talk to Assist hands-free. Turn it off and this
-              panel stops using the microphone altogether — the Assist button in the navigation is
-              disabled until it is turned back on.
-            </p>
-          }
-        >
-          <div class="settings-page-grid" role="group" aria-label="Microphone">
-            <OverlayToggle pref="alwaysListening" what="microphone" label="Always listening" />
-          </div>
-        </Section>
-      ) : null}
-      {isSetup() ? (
-        <p class="settings-note">
-          How sensitive the wake word is, and whether the device may show notifications, are kept
-          by the device itself and can only be set on it. A Room Navigator has neither.
-        </p>
-      ) : (
-        <>
-          {prefs.value.alwaysListening ? <WakeSettings /> : null}
-          <NotificationSettings />
-        </>
-      )}
     </>
   );
 }

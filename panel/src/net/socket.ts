@@ -36,7 +36,6 @@ import {
   type DeviceSetupResult,
   type RoomEditRequest,
   type RoomEditResult,
-  type AssistResult,
   type BrowseRequest,
   type BrowseResult,
   type ServiceLink,
@@ -122,7 +121,6 @@ const browseWaiters = new Map<number, Waiter<BrowseResult>>();
  * a refused browse both arrive as `t: 'error'` carrying the same `ref`.
  */
 const linkWaiters = new Map<number, Waiter<ServiceLink>>();
-const assistWaiters = new Map<number, Waiter<AssistResult>>();
 const plexWaiters = new Map<number, Waiter<PlexResult>>();
 const seerrWaiters = new Map<number, Waiter<SeerrResult>>();
 /** In-flight device setup requests from Settings: a search, an add, a rename. */
@@ -430,16 +428,6 @@ function handle(msg: ServerMessage): void {
       break;
     }
 
-    case 'assist': {
-      const waiter = assistWaiters.get(msg.ref);
-      if (waiter) {
-        assistWaiters.delete(msg.ref);
-        clearTimeout(waiter.timer);
-        waiter.resolve(msg.result);
-      }
-      break;
-    }
-
     case 'pong':
       clearTimeout(pongTimer);
       pongTimer = undefined;
@@ -492,13 +480,6 @@ function handle(msg: ServerMessage): void {
         roomWaiters.delete(msg.ref);
         clearTimeout(roomWaiter.timer);
         roomWaiter.reject(new Error(msg.message));
-        break;
-      }
-      const assistWaiter = msg.ref === undefined ? undefined : assistWaiters.get(msg.ref);
-      if (assistWaiter && msg.ref !== undefined) {
-        assistWaiters.delete(msg.ref);
-        clearTimeout(assistWaiter.timer);
-        assistWaiter.reject(new Error(msg.message));
         break;
       }
       if (waiter && msg.ref !== undefined) {
@@ -572,7 +553,7 @@ export function probe(): void {
 }
 
 function failBrowseWaiters(): void {
-  for (const map of [browseWaiters, linkWaiters, assistWaiters, plexWaiters, seerrWaiters] as Map<number, Waiter<unknown>>[]) {
+  for (const map of [browseWaiters, linkWaiters, plexWaiters, seerrWaiters] as Map<number, Waiter<unknown>>[]) {
     for (const [id, waiter] of map) {
       map.delete(id);
       clearTimeout(waiter.timer);
@@ -1203,116 +1184,6 @@ export function link(sid: number, op: 'begin' | 'poll' | 'forget'): Promise<Serv
     }, 30_000);
     linkWaiters.set(id, { resolve, reject, timer });
   });
-}
-
-export function askAssist(req: {
-  text: string;
-  conversationId?: string | null;
-  language?: string;
-  agentId?: string;
-}): Promise<AssistResult> {
-  return new Promise((resolve, reject) => {
-    const text = req.text.trim();
-    if (!text) {
-      reject(new Error('Nothing to send'));
-      return;
-    }
-
-    const id = nextId();
-    if (
-      !send({
-        t: 'assist',
-        id,
-        text,
-        panelCommands: true,
-        ...(req.conversationId ? { conversationId: req.conversationId } : {}),
-        ...(req.language ? { language: req.language } : {}),
-        ...(req.agentId ? { agentId: req.agentId } : {}),
-      })
-    ) {
-      reject(new Error('Not connected'));
-      return;
-    }
-    const timer = setTimeout(() => {
-      if (assistWaiters.delete(id)) reject(new Error('Assist did not respond'));
-    }, 30_000);
-    assistWaiters.set(id, { resolve, reject, timer });
-  });
-}
-
-export async function askAssistAudio(audio: ArrayBuffer, req: {
-  conversationId?: string | null;
-} = {}): Promise<AssistResult> {
-  const query = new URLSearchParams();
-  query.set('panelCommands', '1');
-  if (req.conversationId) query.set('conversationId', req.conversationId);
-  const res = await fetch(`/api/assist/audio${query.toString() ? `?${query}` : ''}`, {
-    method: 'POST',
-    headers: {
-      ...authHeaders(),
-      'content-type': 'application/octet-stream',
-    },
-    body: audio,
-  });
-  const body = (await res.json().catch(() => null)) as { error?: unknown } | AssistResult | null;
-  if (!res.ok) {
-    const message =
-      body && 'error' in body && typeof body.error === 'string'
-        ? body.error
-        : 'Assist did not respond';
-    throw new Error(message);
-  }
-  return body as AssistResult;
-}
-
-export type AssistWakeAudioResponse =
-  | { matched: false; text: string }
-  | { matched: true; text: string; command: string; result: AssistResult };
-
-/**
- * How long a wake clip may take to be answered. Transcribing a few seconds of
- * speech takes a second or two; this is for the request that never settles.
- */
-const WAKE_AUDIO_TIMEOUT_MS = 30_000;
-
-export async function askAssistWakeAudio(
-  audio: ArrayBuffer,
-  timeoutMs = WAKE_AUDIO_TIMEOUT_MS,
-): Promise<AssistWakeAudioResponse> {
-  // The always-listening loop sends one clip at a time and drops audio while
-  // one is out. A request that never settles (a backend wedged mid-transcribe,
-  // a half-open connection) would leave it waiting forever: the wake word
-  // silently stops working on a panel nobody can reload.
-  const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), timeoutMs);
-  try {
-    const res = await fetch('/api/assist/wake-audio?panelCommands=1', {
-      method: 'POST',
-      headers: {
-        ...authHeaders(),
-        'content-type': 'application/octet-stream',
-      },
-      body: audio,
-      signal: abort.signal,
-    });
-    const body = (await res.json().catch(() => null)) as
-      | { error?: unknown }
-      | AssistWakeAudioResponse
-      | null;
-    if (!res.ok || !body || abort.signal.aborted) {
-      const message =
-        body && 'error' in body && typeof body.error === 'string'
-          ? body.error
-          : 'Assist did not respond';
-      throw new Error(message);
-    }
-    return body as AssistWakeAudioResponse;
-  } catch (err) {
-    // An abort surfaces as "The user aborted a request", which no user did.
-    throw abort.signal.aborted ? new Error('Assist did not respond') : err;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** Request the next batch of slideshow photos. Resolves empty on timeout. */
