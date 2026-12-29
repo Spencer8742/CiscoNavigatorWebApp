@@ -20,6 +20,7 @@ import {
 } from '~/state/ui.ts';
 import { entity, peekEntity } from '~/state/entities.ts';
 import {
+  cardInputs,
   displayStateOf,
   keyLightFor,
   liveLabelOf,
@@ -951,7 +952,7 @@ function VolumeCard({ item, span, large }: { item: ControlVolume; span: number; 
  * Volume is sent on release only, like the other sliders here: every step of
  * a drag would be a frame to a device that answers one at a time.
  */
-function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number; large: boolean }) {
+export function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number; large: boolean }) {
   const state = displayStateOf(item.display);
   const cfg = controlsConfig.value.displays.find((d) => d.id === item.display);
   const reachable = state?.reachable === true;
@@ -966,8 +967,9 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
 
   /* The inputs the config lists, as keys in the card, the one the display
      says it is on lit. Two or more: one input is not a choice, and the line
-     under the name already says what it is. */
-  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cfg.inputs : [];
+     under the name already says what it is. In the order every card has
+     them, so a name is in one place from card to card: see `cardInputs`. */
+  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cardInputs(cfg.inputs) : [];
   const current =
     on && state?.input ? (inputs.find((i) => squash(i.source) === squash(state.input!)) ?? null) : null;
 
@@ -1077,14 +1079,14 @@ function DisplayCard({ item, span, large }: { item: ControlDisplay; span: number
  * goes out while the set's state is not known: turning on a set that is on
  * does nothing, and turning off one the panel cannot see would be a guess.
  */
-function TvCard({ item, span }: { item: ControlTv; span: number }) {
+export function TvCard({ item, span }: { item: ControlTv; span: number }) {
   const state = tvStateOf(item.tv);
   const cfg = controlsConfig.value.tvs.find((t) => t.id === item.tv);
   const configured = cfg !== undefined;
   const on = state?.power === true;
   const input = on ? tvInputOf(item.tv) : null;
   // The listed inputs as keys in the card — see DisplayCard.
-  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cfg.inputs : [];
+  const inputs = item.inputs && cfg && cfg.inputs.length > 1 ? cardInputs(cfg.inputs) : [];
   const current = on && state?.input ? (inputs.find((i) => i.source === state.input) ?? null) : null;
 
   const status = !configured
