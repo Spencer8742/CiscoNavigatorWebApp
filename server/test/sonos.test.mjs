@@ -364,6 +364,11 @@ class TestPanel {
     return null;
   }
 
+  /** Every command refusal so far, oldest first: for counting a new one in. */
+  get toasts() {
+    return this.messages.filter((msg) => msg.t === 'error' && msg.code === 'music_failed');
+  }
+
   since(i) {
     return this.messages.slice(i);
   }
@@ -1560,7 +1565,7 @@ describe('browsing', () => {
       'a stream must never be queued',
     );
 
-    // A real track, which is the only thing the queue path was ever right for.
+    // A track, which is what the queue is for.
     const tracks = await panel.browse({ kind: 'library', media: 'track' });
     const track = tracks.items[0];
 
@@ -1590,25 +1595,29 @@ describe('browsing', () => {
     );
     assert.ok(sent.includes('Play'));
 
-    // The container is a third path, proved next.
+    // The container has two ways in, proved next.
     assert.ok(playlist, 'the fixture has a container favourite');
 
     panel.close();
   });
 
   /*
-   * The bug a real household found, and the reason the mock now models a
-   * refusal that looks like a success.
+   * A favourited playlist is a CONTAINER, and two real households have
+   * disagreed about how one is played.
    *
-   * A favourited playlist is a CONTAINER: the speaker resolves it for itself.
-   * Sent down the track path it was enqueued — except the service answered
-   * "added 0 tracks" with a 200, so the transport was pointed at an empty
-   * queue and `Play` came back UPnP 701.
+   * In the first, the service answered `AddURIToQueue` with "added 0 tracks"
+   * and a 200, so the transport was pointed at an empty queue and `Play` came
+   * back UPnP 701. Pointing the speaker straight at the container worked.
    *
-   * `SetAVTransportURI` with the container is what the Sonos app's own "Play
-   * now" does, and it never touches the queue.
+   * In the second, pointing the speaker straight at a playlist is what was
+   * refused — "the speaker did not accept that", with a station beside it
+   * playing happily — and the queue is what would have taken it.
+   *
+   * So a container is offered to the queue first, which is how every other
+   * controller plays one, and handed over directly when the queue will not
+   * have it. The mock's default is the first household.
    */
-  test('a container plays without going near the queue', async () => {
+  test('a container the service will not queue is handed to the speaker directly', async () => {
     const panel = new TestPanel(ctx.port);
     await panel.connect();
     await waitFor(() => panel.players.length > 0, 'players');
@@ -1624,27 +1633,139 @@ describe('browsing', () => {
       enqueue: 'replace',
     });
 
-    const set = await waitFor(
-      () => ctx.sonos.calls.slice(before).find((c) => c.action === 'SetAVTransportURI'),
-      'the container to be set',
-    );
-    assert.match(set.args.CurrentURI, /^x-rincon-cpcontainer:/);
-
-    // The `<desc>` naming the service is what tells the speaker which account
-    // to play through. Without it the command is accepted and plays silence.
-    assert.ok(set.args.CurrentURIMetaData.includes('SA_RINCON'), 'the service descriptor rides along');
-
     await waitFor(
       () => ctx.sonos.calls.slice(before).some((c) => c.action === 'Play'),
       'it to start',
     );
 
-    const sent = ctx.sonos.calls.slice(before).map((c) => c.action);
-    assert.ok(!sent.includes('AddURIToQueue'), 'a container is never enqueued to be played');
-    assert.ok(!sent.includes('RemoveAllTracksFromQueue'), 'and never clears the queue to do it');
+    const sent = ctx.sonos.calls.slice(before);
+    const actions = sent.map((c) => c.action);
+    assert.ok(
+      actions.indexOf('AddURIToQueue') < actions.indexOf('SetAVTransportURI'),
+      'the queue is asked first',
+    );
+
+    // Pointed at the container itself, not at the queue that took nothing:
+    // that is the 701 the first household got.
+    const sets = sent.filter((c) => c.action === 'SetAVTransportURI');
+    assert.equal(sets.length, 1);
+    assert.match(sets[0].args.CurrentURI, /^x-rincon-cpcontainer:/);
+
+    // The `<desc>` naming the service is what tells the speaker which account
+    // to play through. Without it the command is accepted and plays silence.
+    assert.ok(sets[0].args.CurrentURIMetaData.includes('SA_RINCON'), 'the service descriptor rides along');
 
     // No refusal reached the panel: the speaker actually started.
     assert.equal(panel.lastToast, null, `played cleanly, got: ${panel.lastToast}`);
+
+    panel.close();
+  });
+
+  test('a container the speaker will not be pointed at plays from the queue', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const favourites = await panel.browse({ kind: 'library', media: 'track', favorite: true });
+    const playlist = favourites.items.find((i) => i.k === 'playlist');
+
+    // The second household: the queue takes it, the transport would not.
+    ctx.sonos.enqueueRefusals = [];
+    ctx.sonos.directRefusals = ['x-rincon-cpcontainer:'];
+    try {
+      const before = ctx.sonos.calls.length;
+      panel.music({
+        verb: 'playItem',
+        player: 'RINCON_LIVING',
+        item: playlist.u,
+        enqueue: 'replace',
+      });
+
+      await waitFor(
+        () => ctx.sonos.calls.slice(before).some((c) => c.action === 'Play'),
+        'it to start',
+      );
+
+      const sent = ctx.sonos.calls.slice(before);
+      const actions = sent.map((c) => c.action);
+      assert.ok(actions.includes('RemoveAllTracksFromQueue'), 'replace clears first');
+
+      const queued = sent.find((c) => c.action === 'AddURIToQueue');
+      assert.match(queued.args.EnqueuedURI, /^x-rincon-cpcontainer:/);
+      assert.ok(queued.args.EnqueuedURIMetaData.includes('SA_RINCON'), 'the service descriptor rides along');
+
+      // The one thing the transport is pointed at is the speaker's own queue.
+      const sets = sent.filter((c) => c.action === 'SetAVTransportURI');
+      assert.deepEqual(
+        sets.map((c) => c.args.CurrentURI),
+        ['x-rincon-queue:RINCON_LIVING#0'],
+      );
+
+      assert.equal(panel.lastToast, null, `played cleanly, got: ${panel.lastToast}`);
+    } finally {
+      ctx.sonos.enqueueRefusals = ['x-rincon-cpcontainer:'];
+      ctx.sonos.directRefusals = [];
+    }
+
+    panel.close();
+  });
+
+  /*
+   * Refused both ways, there is nothing left to try, and what the panel is
+   * told is about the item rather than about a transition two steps later.
+   */
+  test('a container refused both ways is reported once, and nothing is started', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const favourites = await panel.browse({ kind: 'library', media: 'track', favorite: true });
+    const playlist = favourites.items.find((i) => i.k === 'playlist');
+
+    ctx.sonos.directRefusals = ['x-rincon-cpcontainer:'];
+    try {
+      const before = ctx.sonos.calls.length;
+      panel.music({
+        verb: 'playItem',
+        player: 'RINCON_LIVING',
+        item: playlist.u,
+        enqueue: 'replace',
+      });
+
+      const toast = await waitFor(() => panel.lastToast, 'a refusal to reach the panel');
+      assert.match(toast, /would not add/i);
+      assert.ok(
+        !ctx.sonos.calls.slice(before).some((c) => c.action === 'Play'),
+        'nothing was started on a speaker with nothing to play',
+      );
+    } finally {
+      ctx.sonos.directRefusals = [];
+    }
+
+    panel.close();
+  });
+
+  /*
+   * "Add to queue" is a request about the queue. A container the queue will
+   * not take is not then played over what is on instead.
+   */
+  test('adding a container the queue will not take does not play it instead', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    const favourites = await panel.browse({ kind: 'library', media: 'track', favorite: true });
+    const playlist = favourites.items.find((i) => i.k === 'playlist');
+
+    const before = ctx.sonos.calls.length;
+    panel.music({ verb: 'playItem', player: 'RINCON_LIVING', item: playlist.u, enqueue: 'add' });
+
+    const toast = await waitFor(() => panel.lastToast, 'a refusal to reach the panel');
+    assert.match(toast, /would not add/i);
+
+    const actions = ctx.sonos.calls.slice(before).map((c) => c.action);
+    assert.ok(!actions.includes('SetAVTransportURI'), 'what is playing is left alone');
+    assert.ok(!actions.includes('RemoveAllTracksFromQueue'), 'and so is the queue');
 
     panel.close();
   });
@@ -1666,15 +1787,22 @@ describe('browsing', () => {
     const before = ctx.sonos.calls.length;
     panel.music({ verb: 'playItem', player: 'RINCON_LIVING', item: bare.u, enqueue: 'replace' });
 
-    const set = await waitFor(
-      () => ctx.sonos.calls.slice(before).find((c) => c.action === 'SetAVTransportURI'),
-      'the album to be set',
+    const queued = await waitFor(
+      () => ctx.sonos.calls.slice(before).find((c) => c.action === 'AddURIToQueue'),
+      'the album to be queued',
     );
     assert.equal(
-      set.args.CurrentURI,
+      queued.args.EnqueuedURI,
       'x-rincon-playlist:RINCON_LIVING#A:ALBUM/Kind%20of%20Blue',
       'built against the coordinator that will play it',
     );
+
+    // And then played from the queue it went into.
+    const set = await waitFor(
+      () => ctx.sonos.calls.slice(before).find((c) => c.action === 'SetAVTransportURI'),
+      'the speaker to be pointed at its queue',
+    );
+    assert.equal(set.args.CurrentURI, 'x-rincon-queue:RINCON_LIVING#0');
 
     panel.close();
   });
@@ -3438,6 +3566,228 @@ describe('playing what was picked', () => {
     await waitFor(() => panel.queue(STUDY).rev !== before.rev, 'a new revision');
     assert.equal(panel.queue(STUDY).count, before.count, 'the count alone would not have said so');
     assert.equal(panel.lastToast, null);
+
+    panel.close();
+  });
+});
+
+/*
+ * What a speaker says when the answer is "not like that" or "not yet".
+ *
+ * A real household's first evening with the panel ended in "The speaker did
+ * not accept that" over a station that was plainly playing, which is a
+ * sentence that names neither the speaker, nor what was asked of it, nor what
+ * it said. Each of these is a refusal a real speaker makes for an ordinary
+ * reason, and what is done about it instead of passing it on.
+ */
+describe('a speaker that says not yet, or not like that', () => {
+  const ctx = isolated();
+
+  const STUDY = 'RINCON_STUDY';
+  const actions = (from) =>
+    ctx.sonos.calls
+      .slice(from)
+      .filter((c) => c.uuid === STUDY)
+      .map((c) => c.action);
+
+  async function station(panel) {
+    const favourites = await panel.browse({ kind: 'library', media: 'track', favorite: true });
+    const radio = favourites.items.find((i) => i.k === 'radio');
+    assert.ok(radio, 'the fixture has a station');
+    return radio;
+  }
+
+  /*
+   * Pointed at a station, a speaker has to go and fetch it, and a `Play` that
+   * arrives before it has is answered 701: no transition available, YET. The
+   * same command a second later is accepted.
+   */
+  test('a speaker still fetching a station is asked again, not given up on', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+    const radio = await station(panel);
+
+    ctx.sonos.realism.notYet = 2;
+    try {
+      const from = ctx.sonos.calls.length;
+      panel.music({ verb: 'playItem', player: STUDY, item: radio.u, enqueue: 'replace' });
+
+      await waitFor(
+        () => actions(from).filter((a) => a === 'Play').length === 3,
+        'a third attempt, the first two having been refused',
+        4000,
+      );
+      await waitFor(() => ctx.sonos.zone(STUDY).transportState === 'PLAYING', 'the station to start');
+      // Nothing further once it has been accepted.
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      assert.equal(actions(from).filter((a) => a === 'Play').length, 3);
+      assert.equal(panel.lastToast, null, `nobody is told about a wait, got: ${panel.lastToast}`);
+    } finally {
+      ctx.sonos.realism.notYet = 0;
+    }
+
+    panel.close();
+  });
+
+  /*
+   * Some speakers start on their own once the source has loaded, having
+   * refused the `Play` that came too early. Asking again is then asking a
+   * playing speaker to play, and reporting the 701 is reporting a failure
+   * over music that is audibly on — the evening above.
+   */
+  test('a speaker that started by itself after refusing is left alone', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+    const radio = await station(panel);
+
+    ctx.sonos.realism.notYet = 9;
+    ctx.sonos.realism.startsItself = true;
+    try {
+      const from = ctx.sonos.calls.length;
+      panel.music({ verb: 'playItem', player: STUDY, item: radio.u, enqueue: 'replace' });
+
+      await waitFor(() => actions(from).includes('GetTransportInfo'), 'the speaker to be asked how it is doing');
+      // Long enough for a retry to have gone out, had one been going to.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+
+      assert.equal(actions(from).filter((a) => a === 'Play').length, 1, 'it was not told twice');
+      assert.equal(panel.lastToast, null, `it is playing; got: ${panel.lastToast}`);
+    } finally {
+      ctx.sonos.realism.notYet = 0;
+      ctx.sonos.realism.startsItself = false;
+    }
+
+    panel.close();
+  });
+
+  /*
+   * And a speaker that goes on refusing has refused. What the panel is told
+   * names the speaker, what was asked, and the code — enough to tell this
+   * from every other thing that could have gone wrong, from across the room.
+   */
+  test('a speaker that keeps refusing is named, with what was asked and what it said', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+    const radio = await station(panel);
+    const name = panel.players.find((p) => p.id === STUDY).name;
+
+    ctx.sonos.realism.notYet = 9;
+    try {
+      panel.music({ verb: 'playItem', player: STUDY, item: radio.u, enqueue: 'replace' });
+
+      const toast = await waitFor(() => panel.lastToast, 'the refusal', 4000);
+      assert.equal(toast, `${name} would not play that (Sonos error 701)`);
+    } finally {
+      ctx.sonos.realism.notYet = 0;
+    }
+
+    panel.close();
+  });
+
+  /*
+   * A live station has no place to come back to, so it cannot be paused: the
+   * speaker offers Stop and answers Pause with 701. To whoever pressed the
+   * key, those are one wish.
+   */
+  test('a station that cannot be paused is stopped instead', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+    const radio = await station(panel);
+
+    panel.music({ verb: 'playItem', player: STUDY, item: radio.u, enqueue: 'replace' });
+    await waitFor(() => ctx.sonos.zone(STUDY).transportState === 'PLAYING', 'the station to start');
+    await waitFor(
+      () => panel.players.find((p) => p.id === STUDY)?.state === 'playing',
+      'the panel to hear it is playing',
+    );
+
+    ctx.sonos.realism.unpausable = ['x-sonosapi-stream:', 'x-rincon-mp3radio:', 'x-sonosapi-radio:'];
+    try {
+      for (const verb of ['pause', 'playPause']) {
+        if (ctx.sonos.zone(STUDY).transportState !== 'PLAYING') {
+          await ctx.sonos.set(STUDY, { transportState: 'PLAYING' });
+          await waitFor(
+            () => panel.players.find((p) => p.id === STUDY)?.state === 'playing',
+            'the panel to hear it is playing again',
+          );
+        }
+
+        const from = ctx.sonos.calls.length;
+        panel.music({ verb, player: STUDY });
+        await waitFor(() => ctx.sonos.zone(STUDY).transportState === 'STOPPED', `${verb} to stop it`);
+        assert.deepEqual(
+          actions(from).filter((a) => a === 'Pause' || a === 'Stop'),
+          ['Pause', 'Stop'],
+          `${verb}: asked to pause first, stopped when it would not`,
+        );
+      }
+      assert.equal(panel.lastToast, null, `it went quiet, which was the request; got: ${panel.lastToast}`);
+    } finally {
+      ctx.sonos.realism.unpausable = [];
+    }
+
+    panel.close();
+  });
+
+  /*
+   * Skip, on something with nothing after it, is refused with 711 (or 701 on
+   * a source that has no tracks at all). That is an answer, not a fault.
+   */
+  test('skipping where there is nothing to skip to says so in words', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+
+    ctx.sonos.faults = { Next: 711, Previous: 701, SetPlayMode: 712 };
+    try {
+      const said = [];
+      for (const cmd of [
+        { verb: 'next', player: STUDY },
+        { verb: 'previous', player: STUDY },
+        { verb: 'shuffle', player: STUDY, on: true },
+      ]) {
+        const had = panel.toasts.length;
+        panel.music(cmd);
+        await waitFor(() => panel.toasts.length > had, `an answer to ${cmd.verb}`);
+        said.push(panel.lastToast);
+      }
+
+      assert.match(said[0], /nothing after this/i);
+      assert.match(said[1], /nothing before this/i);
+      assert.match(said[2], /do not apply to what is playing/i);
+      for (const line of said) assert.doesNotMatch(line, /Sonos error|did not accept/i);
+    } finally {
+      ctx.sonos.faults = {};
+    }
+
+    panel.close();
+  });
+
+  /*
+   * Anything else a speaker refuses is passed on as what it is: which
+   * speaker, which request, which code. And a speaker that did not answer at
+   * all is told apart from one that answered no.
+   */
+  test('any other refusal names the speaker, the request and the code', async () => {
+    const panel = new TestPanel(ctx.port);
+    await panel.connect();
+    await waitFor(() => panel.players.length > 0, 'players');
+    const name = panel.players.find((p) => p.id === STUDY).name;
+
+    ctx.sonos.faults = { Next: 800, Seek: 402 };
+    try {
+      panel.music({ verb: 'next', player: STUDY });
+      await waitFor(() => panel.lastToast === `${name} would not skip (Sonos error 800)`, 'the skip refusal');
+
+      panel.music({ verb: 'seek', player: STUDY, seconds: 30 });
+      await waitFor(() => panel.lastToast === `${name} would not move to there (Sonos error 402)`, 'the seek refusal');
+    } finally {
+      ctx.sonos.faults = {};
+    }
 
     panel.close();
   });

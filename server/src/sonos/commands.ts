@@ -56,10 +56,35 @@ const log = logger('sonos-cmd');
  * group was asked before it (`#inOrder`). Volume and mute do not wait: they
  * belong to a speaker, they are one request, and a volume slider must not sit
  * behind a music service taking two seconds to answer.
+ *
+ * ## A refusal says who and what
+ *
+ * A guard's refusal is vague on purpose (`Not permitted`): a panel is not the
+ * place to explain the shape of a guard. A SPEAKER's refusal is the opposite
+ * case. "The speaker did not accept that" was the same sentence for a
+ * playlist the speaker would not load, a pause a radio station cannot take
+ * and a speaker that had gone off the network, and a photograph of it told
+ * nobody which. So what a speaker turns down is said with its name, what was
+ * asked of it and the code it answered with (`refusal`).
  */
 
 /** A group cannot sensibly be larger than a household. */
 const MAX_MEMBERS = 32;
+
+/**
+ * How long a speaker is given to answer when the answer depends on a music
+ * service: taking a playlist into its queue, or tuning to a station. The
+ * speaker asks the service before it replies, and a service having a slow
+ * moment takes longer than the ten seconds everything else gets, after which
+ * the speaker carried on and played it while the panel said it had not.
+ */
+const SERVICE_TIMEOUT_MS = 30_000;
+
+/**
+ * How long to wait before asking a speaker to play again, when it answered
+ * the first time that it could not yet (UPnP 701). See `#start`.
+ */
+const START_RETRY_MS = [350, 900];
 
 const REPEAT_MODES = new Set(['off', 'one', 'all']);
 
@@ -134,7 +159,7 @@ export class SonosCommands {
         if (QUEUE_EDITS.has(cmd.verb)) this.#store.commanded(now.coordinator, true);
         const message = err instanceof Error ? err.message : String(err);
         log.warn(`${cmd.verb} on ${now.name} failed: ${message}`);
-        return 'The speaker did not accept that';
+        return refusal(cmd.verb, now.name, err);
       }
     };
 
@@ -180,7 +205,7 @@ export class SonosCommands {
         return null;
 
       case 'pause':
-        await this.#av(lead, 'Pause');
+        await this.#pause(lead);
         return null;
 
       case 'stop':
@@ -193,19 +218,27 @@ export class SonosCommands {
         const playing = this.#store
           .snapshot()
           .players.find((p) => p.id === zone.uuid)?.state;
-        await this.#av(lead, playing === 'playing' ? 'Pause' : 'Play', {
-          ...(playing === 'playing' ? {} : { Speed: '1' }),
-        });
+        if (playing === 'playing') await this.#pause(lead);
+        else await this.#av(lead, 'Play', { Speed: '1' });
         return null;
       }
 
       case 'next':
-        await this.#av(lead, 'Next');
-        return null;
-
       case 'previous':
-        await this.#av(lead, 'Previous');
-        return null;
+        try {
+          await this.#av(lead, cmd.verb === 'next' ? 'Next' : 'Previous');
+          return null;
+        } catch (err) {
+          /*
+           * 701 from a source with no tracks to move among (a radio station,
+           * the TV), 711 from a queue at its last or first track. Neither is
+           * a fault: it is the answer to "is there one", and it is no.
+           */
+          if (!isFault(err, 701) && !isFault(err, 711)) throw err;
+          return cmd.verb === 'next'
+            ? 'There is nothing after this to skip to'
+            : 'There is nothing before this to go back to';
+        }
 
       case 'seek': {
         if (!Number.isFinite(cmd.seconds) || cmd.seconds < 0) return 'Not permitted';
@@ -253,7 +286,13 @@ export class SonosCommands {
 
         // Sonos has one setting for both, so changing either means sending the
         // combination — which is why the other half is read back first.
-        await this.#av(lead, 'SetPlayMode', { NewPlayMode: toPlayMode(shuffle, repeat) });
+        try {
+          await this.#av(lead, 'SetPlayMode', { NewPlayMode: toPlayMode(shuffle, repeat) });
+        } catch (err) {
+          // 712 is "play mode not supported": a station plays in its own order.
+          if (!isFault(err, 712) && !isFault(err, 701)) throw err;
+          return 'Shuffle and repeat do not apply to what is playing';
+        }
         return null;
       }
 
@@ -394,7 +433,7 @@ export class SonosCommands {
       const volume = known.get(id);
       if (zone && typeof volume === 'number') members.push({ zone, volume });
     }
-    if (members.length === 0) return 'The speaker did not accept that';
+    if (members.length === 0) return `${lead.name} has not said how loud it is yet`;
 
     const targets = scaleVolumes(
       members.map((m) => m.volume),
@@ -446,7 +485,7 @@ export class SonosCommands {
       });
       await this.#av(lead, 'Seek', seek);
     }
-    await this.#av(lead, 'Play', { Speed: '1' });
+    await this.#start(lead);
     return null;
   }
 
@@ -469,7 +508,7 @@ export class SonosCommands {
 
     try {
       await this.#av(zone, 'SetAVTransportURI', { CurrentURI: uri, CurrentURIMetaData: '' });
-      await this.#av(zone, 'Play', { Speed: '1' });
+      await this.#start(zone);
       return null;
     } catch (err) {
       log.warn(`${zone.name} refused the ${source} input: ${describe(err)}`);
@@ -483,17 +522,31 @@ export class SonosCommands {
    * Play something a browse produced.
    *
    * `item` is a key this backend minted, never a URI — see `uris.ts`. Which of
-   * the three sequences below runs is decided by `Playable.style`, and getting
-   * that wrong is not a cosmetic error:
+   * the sequences below runs is decided by `Playable.style`:
    *
-   * - A **stream** has no end and cannot go in a queue at all.
-   * - A **container** is resolved by the speaker itself. Enqueueing one and
-   *   then pointing the transport at the queue is how a favourited playlist
-   *   became `Play → UPnP 701`: the service declined to enqueue, so the
-   *   transport was aimed at an empty queue and there was no transition to
-   *   make. Handing the container straight to `SetAVTransportURI` is what the
-   *   Sonos app's own "Play now" does.
-   * - A **track** is the only one the queue path was ever right for.
+   * - A **stream** has no end and cannot go in a queue at all. The speaker is
+   *   pointed straight at it.
+   * - A **track** goes into the queue, and the speaker is pointed at its queue.
+   * - A **container** (a playlist, an album, an artist's songs) goes into the
+   *   queue too: the speaker asks the service what is in it and queues all of
+   *   that. Should the speaker decline, it is then pointed straight at the
+   *   container instead, as a stream is.
+   *
+   * ## Why a container is tried both ways
+   *
+   * Each way has failed in a real household. Queued, a favourited playlist
+   * once answered 200 with `NumTracksAdded: 0`, a refusal dressed as a
+   * success, and `Play` came back UPnP 701 from an empty queue; so containers
+   * were sent straight to `SetAVTransportURI`, and against a mock that was
+   * the end of it. But a real speaker turns most of those down: pointing the
+   * transport at a collection is the path that produces the 701 the Spotify
+   * search results were moved back to the queue to avoid (`sonosUri`), and
+   * every playlist and album in My Sonos was still on it, answering "the
+   * speaker did not accept that" where a station beside it played.
+   *
+   * The queue is the way every other controller plays a collection, so it
+   * goes first; the direct way stays behind it for the service that will not
+   * queue. Only when a speaker has refused both is anybody told.
    */
   async #playItem(lead: SonosZone, key: string, enqueue: Enqueue): Promise<string | null> {
     const playable = this.#uris.get(key);
@@ -515,17 +568,24 @@ export class SonosCommands {
 
     const playNow = enqueue === 'play' || enqueue === 'replace';
 
+    /** Point the speaker straight at it and start: a stream, or a container the queue would not take. */
+    const direct = async (): Promise<void> => {
+      await this.#av(
+        lead,
+        'SetAVTransportURI',
+        { CurrentURI: uri, CurrentURIMetaData: playable.metadata },
+        SERVICE_TIMEOUT_MS,
+      );
+      await this.#start(lead);
+    };
+
     /*
      * A stream replaces what is playing whichever option was chosen — there is
      * nothing sensible to queue it behind, so "add to queue" on a radio
      * station is treated as "play it" rather than refused.
      */
-    if (playable.style === 'stream' || (playable.style === 'container' && playNow)) {
-      await this.#av(lead, 'SetAVTransportURI', {
-        CurrentURI: uri,
-        CurrentURIMetaData: playable.metadata,
-      });
-      await this.#av(lead, 'Play', { Speed: '1' });
+    if (playable.style === 'stream') {
+      await direct();
       return null;
     }
 
@@ -536,39 +596,69 @@ export class SonosCommands {
      * decides where. Zero means "at the end", which is what "add" means.
      */
     const next = enqueue === 'next' || enqueue === 'replace_next';
-    let added: XmlNode;
+    let added: XmlNode | null = null;
+    let fault: SoapError | null = null;
     try {
-      added = await this.#av(lead, 'AddURIToQueue', {
-        EnqueuedURI: uri,
-        EnqueuedURIMetaData: playable.metadata,
-        DesiredFirstTrackNumberEnqueued: '0',
-        EnqueueAsNext: next ? '1' : '0',
-      });
+      added = await this.#av(
+        lead,
+        'AddURIToQueue',
+        {
+          EnqueuedURI: uri,
+          EnqueuedURIMetaData: playable.metadata,
+          DesiredFirstTrackNumberEnqueued: '0',
+          EnqueueAsNext: next ? '1' : '0',
+        },
+        SERVICE_TIMEOUT_MS,
+      );
     } catch (err) {
+      // A fault is the speaker saying no to this item, and there may be
+      // another way to hand it over. A speaker that did not answer at all is
+      // not going to answer the other way either.
+      if (!(err instanceof SoapError) || err.code === null) throw err;
+      fault = err;
+    }
+
+    /*
+     * Sonos answers 200 OK with `NumTracksAdded: 0` when it cannot resolve
+     * what it was handed — a stale service token, a share that is offline.
+     * Unchecked, the lines below aim the transport at an empty queue and
+     * the failure surfaces as a bare 701 several steps from its cause.
+     */
+    const queued = added !== null && integer(textOf(added, 'NumTracksAdded')) !== 0;
+
+    if (!queued) {
+      const why = fault ? `UPnP ${fault.code}` : 'it added nothing';
+
+      if (playable.style === 'container' && playNow) {
+        log.info(`${lead.name} would not queue ${uri.slice(0, 80)} (${why}); pointing it straight at it`);
+        try {
+          await direct();
+          return null;
+        } catch (err) {
+          if (!(err instanceof SoapError) || err.code === null) throw err;
+          log.warn(`${lead.name} would not play ${uri.slice(0, 80)} directly either: ${err.message}`);
+          // Neither way: report the first refusal, which was about the item.
+        }
+      }
+
       /*
        * 800 is the speaker refusing the item itself rather than the moment:
        * for a music service that is almost always the account the URI names
        * (`sid`, `sn`) or the token in its `<desc>`. Log both, since the bare
        * fault says nothing about which item or account was refused.
        */
-      if (!(err instanceof SoapError) || err.code !== 800) throw err;
-      const token = /SA_RINCON[^<>"'\s]*-Token/.exec(playable.metadata)?.[0] ?? 'none';
-      log.warn(`${lead.name} refused to queue ${uri.slice(0, 160)} (UPnP 800, desc ${token})`);
-      // Whoever built it may know why — Spotify search re-learns the account.
-      this.#uris.noteRefusal(playable);
-      return playable.sid !== null
-        ? 'Sonos refused that — check the service is linked in the Sonos app'
-        : 'The speaker did not accept that';
-    }
+      if (fault && fault.code !== 800) throw fault;
+      if (fault) {
+        const token = /SA_RINCON[^<>"'\s]*-Token/.exec(playable.metadata)?.[0] ?? 'none';
+        log.warn(`${lead.name} refused to queue ${uri.slice(0, 160)} (UPnP 800, desc ${token})`);
+        // Whoever built it may know why — Spotify search re-learns the account.
+        this.#uris.noteRefusal(playable);
+        // A favourite is registered without its service; the URI still names it.
+        return playable.sid !== null || /[?&]sid=\d+/.test(uri)
+          ? 'Sonos refused that — check the service is linked in the Sonos app'
+          : `${lead.name} cannot play that`;
+      }
 
-    /*
-     * Sonos answers 200 OK with `NumTracksAdded: 0` when it cannot resolve
-     * what it was handed — a stale service token, a share that is offline.
-     * Unchecked, the next two lines aim the transport at an empty queue and
-     * the failure surfaces as a bare 701 several steps from its cause.
-     */
-    const count = integer(textOf(added, 'NumTracksAdded'));
-    if (count === 0) {
       log.warn(`Nothing enqueued for ${uri.slice(0, 80)}`);
       return 'Sonos would not add that to the queue';
     }
@@ -591,10 +681,75 @@ export class SonosCommands {
 
     // Where Sonos actually put it, which is only 1 when the queue was cleared
     // first. Assuming 1 starts an "add and play" at somebody else's track.
-    const first = integer(textOf(added, 'FirstTrackNumberEnqueued')) ?? 1;
+    const first = (added ? integer(textOf(added, 'FirstTrackNumberEnqueued')) : null) ?? 1;
     await this.#av(lead, 'Seek', { Unit: 'TRACK_NR', Target: String(first) });
-    await this.#av(lead, 'Play', { Speed: '1' });
+    await this.#start(lead);
     return null;
+  }
+
+  /**
+   * Start a speaker that has just been given something to play.
+   *
+   * `Play` straight after a new source is the one request a speaker answers
+   * "not yet" to: UPnP 701, no such transition, while it is still asking the
+   * service for the first song of a station or the tracks of a playlist it
+   * was handed a moment ago. Often it then starts by itself. Reported as a
+   * failure, that was a toast saying the speaker had refused over the music
+   * it was playing.
+   *
+   * So a 701 is looked into rather than believed: a speaker that is already
+   * starting has done what was asked, and one that is not is asked twice
+   * more, a moment apart. Any other answer is the answer.
+   */
+  async #start(zone: SonosZone): Promise<void> {
+    let first: unknown;
+    try {
+      await this.#av(zone, 'Play', { Speed: '1' });
+      return;
+    } catch (err) {
+      if (!isFault(err, 701)) throw err;
+      first = err;
+    }
+
+    for (const wait of START_RETRY_MS) {
+      if (await this.#starting(zone)) return;
+      await sleep(wait);
+      try {
+        await this.#av(zone, 'Play', { Speed: '1' });
+        return;
+      } catch (err) {
+        if (!isFault(err, 701)) throw err;
+      }
+    }
+    if (await this.#starting(zone)) return;
+    throw first;
+  }
+
+  /** Whether a speaker says it is playing, or on its way to. */
+  async #starting(zone: SonosZone): Promise<boolean> {
+    try {
+      const info = await this.#av(zone, 'GetTransportInfo');
+      const state = textOf(info, 'CurrentTransportState');
+      return state === 'PLAYING' || state === 'TRANSITIONING';
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Pause, or for what cannot be paused, stop.
+   *
+   * A live station has no "where it was" to come back to, so a speaker on
+   * one offers Stop and answers Pause with UPnP 701. To whoever pressed the
+   * key those are one wish: make it quiet.
+   */
+  async #pause(lead: SonosZone): Promise<void> {
+    try {
+      await this.#av(lead, 'Pause');
+    } catch (err) {
+      if (!isFault(err, 701)) throw err;
+      await this.#av(lead, 'Stop');
+    }
   }
 
   /**
@@ -800,8 +955,13 @@ export class SonosCommands {
     return this.#client.household.zones.get(zone.coordinator) ?? zone;
   }
 
-  #av(zone: SonosZone, action: string, args: Record<string, string> = {}): Promise<XmlNode> {
-    return this.#client.call(zone.host, 'AVTransport', action, { InstanceID: 0, ...args });
+  #av(
+    zone: SonosZone,
+    action: string,
+    args: Record<string, string> = {},
+    timeoutMs?: number,
+  ): Promise<XmlNode> {
+    return this.#client.call(zone.host, 'AVTransport', action, { InstanceID: 0, ...args }, timeoutMs);
   }
 }
 
@@ -822,6 +982,56 @@ function clampTone(raw: unknown): number | null {
 
 function describe(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Whether a speaker answered with this UPnP fault. */
+function isFault(err: unknown, code: number): boolean {
+  return err instanceof SoapError && err.code === code;
+}
+
+/** What each verb was asking for, as the rest of "Kitchen would not …". */
+const ASKED: Partial<Record<MusicCommand['verb'], string>> = {
+  play: 'play',
+  playPause: 'play or pause',
+  pause: 'pause',
+  stop: 'stop',
+  next: 'skip',
+  previous: 'go back',
+  seek: 'move to there',
+  volume: 'change its volume',
+  mute: 'mute',
+  shuffle: 'change shuffle',
+  repeat: 'change repeat',
+  ungroup: 'leave the group',
+  playItem: 'play that',
+  handoff: 'hand the music over',
+  queueJump: 'play that',
+  queueRemove: 'take that out of the queue',
+  queueMove: 'move that in the queue',
+  queueClear: 'clear the queue',
+  bass: 'change its bass',
+  treble: 'change its treble',
+  loudness: 'change loudness',
+  crossfade: 'change crossfade',
+  sleep: 'set the sleep timer',
+};
+
+/**
+ * What to say when a speaker turned something down, or never answered.
+ *
+ * The code is Sonos's own and is in the sentence on purpose: it is short, it
+ * is what a search turns up an explanation for, and it is the one part of a
+ * photograph of the panel that says which of a dozen causes this was. The
+ * log line beside it has the action and the address.
+ */
+export function refusal(verb: MusicCommand['verb'], name: string, err: unknown): string {
+  // No fault code: nothing came back that could be read as an answer.
+  if (!(err instanceof SoapError) || err.code === null) return `${name} did not answer`;
+  return `${name} would not ${ASKED[verb] ?? 'do that'} (Sonos error ${err.code})`;
 }
 
 /**

@@ -623,6 +623,13 @@
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--r-xl);
+  /* What is in the card is stacked in the card. Cover Flow puts its covers a
+     thousand layers up and a turned-over cover two thousand (see `.cf-cover`,
+     `.cf-flip-wrap`), which is an order among themselves; without this it was
+     an order against the whole layer, and the play options a cover opens (a
+     sheet of their own, at 60) came up underneath the covers that opened
+     them, with both taking presses. Not a transform: see the animation. */
+  isolation: isolate;
   /* Not `both`: a transform left on the card when the animation ends would
      make it the box every `position: fixed` descendant is laid out against,
      and a picker opened from inside a sheet (the Plex remote's subtitles)

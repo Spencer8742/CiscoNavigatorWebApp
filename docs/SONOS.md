@@ -869,6 +869,50 @@ the mock's fixtures were what hid it: they carried the inner class on the outer
 row, which is tidier than reality and made a favourite that could not play in a
 real household play perfectly in CI. The fixtures now say what a speaker says.
 
+**And then a second household disagreed about the middle row.** There a
+station played and a playlist beside it answered *The speaker did not accept
+that*: pointing the transport straight at a collection is the path `spotify.ts`
+had already written down as the one real speakers answer with a fault, and it
+is why Spotify's own containers were being sent as `track`. So one household
+refuses a container the queue, and another refuses it the transport. Play now
+is therefore **both, in the order every other controller uses**:
+
+| Style | Play now | Add to queue |
+|---|---|---|
+| `stream` | `SetAVTransportURI`, `Play` | impossible — treated as play |
+| `container` | `AddURIToQueue`, then point at the queue; **if the queue takes nothing, `SetAVTransportURI` on the container itself** | `AddURIToQueue` |
+| `track` | `AddURIToQueue`, then point at the queue | `AddURIToQueue` |
+
+Only when a speaker has refused a container both ways is anybody told, and
+what they are told is about the item (`Sonos would not add that to the queue`,
+or the service-is-not-linked line for an 800) rather than about a transition
+two commands later. *Add to queue* never falls back: it is a request about the
+queue, and a container the queue will not take is not played over what is on
+instead.
+
+**A refusal says who, what and which code.** The catch-all was one sentence
+for every failure in the file. It is now `<speaker> would not <what was asked>
+(Sonos error <code>)`, or `<speaker> did not answer` when nothing came back at
+all — the two are different problems and used to read the same. The refusals
+that are really answers never reach it:
+
+| A speaker says | Because | What happens |
+|---|---|---|
+| 701 to `Play`, straight after a new source | it is still fetching it | asked again twice (350 ms, 900 ms); left alone if it reports `PLAYING`/`TRANSITIONING` in between, since some start by themselves |
+| 701 to `Pause` | a live station cannot be paused | `Stop`, which is the same wish |
+| 701 / 711 to `Next` / `Previous` | a station has no tracks; a queue has ends | *There is nothing after this to skip to* |
+| 712 / 701 to `SetPlayMode` | a station cannot be shuffled | *Shuffle and repeat do not apply to what is playing* |
+
+`AddURIToQueue` and `SetAVTransportURI` on a new source get thirty seconds
+rather than the usual few: both make the speaker ask a music service before it
+answers, and a slow answer that was about to be yes had been reported as a
+failure over music that then started.
+
+None of the second half was confirmed against the household that reported it —
+this backend cannot reach its speakers from where it is developed. The line to
+look for if it happens again is `sonos-cmd … <verb> on <speaker> failed:` in
+the backend log, which carries the action and the fault code.
+
 **Music services arrived (SMAPI).** Favourites carry everything needed to play
 anything from any service with no login on this side — but they cannot be
 searched, and they cannot answer "what else does this artist have". Three

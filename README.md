@@ -247,7 +247,9 @@ answer:
   remote and the same space shows that instead. *Library* brings the shelves
   back without stopping anything.
 - **Listen** is the room's speaker: what is on it, and *Find music*,
-  *Recently played* and *Up next*.
+  *Recently played* and *Up next*. In a house with more than one speaker
+  there is a fourth key, *Other rooms*, which joins the others to this one
+  and sets each one's volume — the same sheet the Media page has.
 - **Along the bottom**, always: the room's lights (one key that opens every
   light and control in the room as tiles), the scenes you chose, the blinds,
   the heating, and **Everything off** — lights, music and television,
@@ -256,7 +258,8 @@ answer:
 
 The panel does not ask when it does not have to. With a film on it opens on
 Watch; with music on, Listen; with both idle, the question, each door with a
-*Carry on* key for what was last on. Left alone until the idle screen comes
+*Carry on* key for what was last on and that film's or album's artwork behind
+it. Left alone until the idle screen comes
 up, it forgets where the last person left it and starts from what the room
 is doing. A room with only a television, or only a speaker, never asks at
 all, and a room with neither is its lights.

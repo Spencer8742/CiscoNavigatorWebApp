@@ -108,6 +108,7 @@
 }
 
 .room-door {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -118,7 +119,77 @@
   border-radius: var(--r-xl);
 }
 
+/* What the door is a picture of: the film to carry on with, the album that
+   was paused. Cut to the card rather than fitted in it — a backdrop is made
+   to be cropped, and a cover loses a band top and bottom that the shade
+   below was going to cover anyway. Kept a little high, where a cover's
+   subject and a still's faces are. */
+.room-door-art {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 30%;
+}
+
+/* The words are white on whatever the picture is, so the picture is made
+   dark where the words are: nearly solid under the carry-on key, clear over
+   the middle, and a little again at the top for the icon. A photograph is
+   not a theme, and this card is the same in the light one. */
+.room-door[data-art] {
+  background: #14161c;
+  border-color: rgba(255, 255, 255, 0.1);
+  color: #fff;
+}
+
+.room-door[data-art]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: linear-gradient(
+    to top,
+    rgba(8, 9, 12, 0.94) 0%,
+    rgba(8, 9, 12, 0.72) 34%,
+    rgba(8, 9, 12, 0.16) 68%,
+    rgba(8, 9, 12, 0.3) 100%
+  );
+  pointer-events: none;
+}
+
+/* And with no picture, a drawing of what is behind the door: its own glyph,
+   very large and very faint, running off the corner the words are not in.
+   The card was an empty square with an icon in one corner of it. */
+.room-door-blank {
+  position: absolute;
+  top: -10%;
+  right: -7%;
+  bottom: -4%;
+  width: 62%;
+  color: var(--accent);
+  opacity: 0.13;
+  pointer-events: none;
+}
+
+.room-door-blank svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.room-door:not([data-art]) {
+  background-image: radial-gradient(120% 95% at 88% 12%, var(--accent-soft), transparent 62%);
+}
+
 .room-door-main {
+  /* Over the picture and its shade. */
+  position: relative;
+  z-index: 1;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
@@ -156,6 +227,8 @@
 }
 
 .room-door-quick {
+  position: relative;
+  z-index: 1;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -184,6 +257,31 @@
   font-weight: 650;
   letter-spacing: 0.06em;
   text-transform: uppercase;
+}
+
+/* On a picture, nothing is the theme's colour: an accent chosen against the
+   panel's own surfaces has no promise to keep against somebody's album. */
+.room-door[data-art] .room-door-icon {
+  background: rgba(10, 12, 16, 0.58);
+  color: #fff;
+}
+
+.room-door[data-art] .room-door-line {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+.room-door[data-art] .room-door-quick {
+  background: rgba(20, 23, 30, 0.72);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #fff;
+}
+
+.room-door[data-art] .room-door-quick-text {
+  color: #fff;
+}
+
+.room-door[data-art] .room-door-quick-label {
+  color: rgba(255, 255, 255, 0.76);
 }
 
 /* ── Watch ────────────────────────────────────────────────────────────────*/

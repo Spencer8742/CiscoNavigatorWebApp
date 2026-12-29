@@ -208,9 +208,20 @@ export class SonosClient {
     this.#setState('disconnected');
   }
 
-  /** Run one SOAP action against a specific speaker. */
-  call(host: string, service: SonosService, action: string, args?: SoapArgs): Promise<XmlNode> {
-    return soapCall(host, service, action, args);
+  /**
+   * Run one SOAP action against a specific speaker.
+   *
+   * `timeoutMs` is for the few actions a speaker answers only after asking a
+   * music service something: see `SERVICE_TIMEOUT_MS` in commands.ts.
+   */
+  call(
+    host: string,
+    service: SonosService,
+    action: string,
+    args?: SoapArgs,
+    timeoutMs?: number,
+  ): Promise<XmlNode> {
+    return soapCall(host, service, action, args, timeoutMs);
   }
 
   /**
