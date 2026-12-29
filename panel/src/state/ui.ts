@@ -2,16 +2,14 @@ import { signal, computed, effect } from '@preact/signals';
 import {
   DEFAULT_PREFS,
   PANEL_PAGES,
-  type AssistResult,
   type BackendHealth,
   type LinkState,
   type PanelPage,
   type PanelPrefs,
 } from '@shared/protocol.ts';
-import type { RoomConfig } from '@shared/config.ts';
+import type { ControlPage, RoomConfig } from '@shared/config.ts';
 import type { ConnectionProblem } from '~/net/diagnose.ts';
-import { roomsById } from '~/config/index.ts';
-import { deviceInfo } from '~/lib/device.ts';
+import { controlPages, roomsById } from '~/config/index.ts';
 import { isSetup } from '~/net/auth.ts';
 import { appleTvs, selectedAppleTv } from '~/state/controls.ts';
 
@@ -118,39 +116,14 @@ export const openDeviceAlerts = signal<string | null>(null);
  */
 export const sheetsOpen = signal(0);
 
-/** Whether the Home Assistant Assist sheet is open. */
-export const assistOpen = signal(false);
 export const timersOpen = signal(false);
 
 export function openTimerPopup(): void {
-  assistOpen.value = false;
   openEntity.value = null;
   openSources.value = null;
   openDeviceSource.value = null;
   openDeviceAlerts.value = null;
   timersOpen.value = true;
-  markActivity();
-}
-
-/** Incremented by any UI affordance that should open Assist and record now. */
-export const assistListenRequests = signal(0);
-
-/** Result supplied by the wake listener, which lives outside the Assist sheet. */
-export const assistWakeResult = signal<{ seq: number; result: AssistResult } | null>(null);
-
-/** Pauses wake listening during manual capture, request handling, and playback. */
-export const assistWakePaused = signal(false);
-
-export function openAssistAndListen(): void {
-  // Covers the Assist button and the Android wrapper's own wake word alike:
-  // with the microphone turned off in Settings, neither may start a capture.
-  // Nor may a browser that is only setting a panel up: the switch it sees is
-  // the panel's, and says nothing about this computer's microphone.
-  if (deviceInfo().isRoomNavigator || !prefs.value.alwaysListening || isSetup()) return;
-  timersOpen.value = false;
-  assistWakePaused.value = true;
-  assistOpen.value = true;
-  assistListenRequests.value += 1;
   markActivity();
 }
 
@@ -189,7 +162,6 @@ export function navigate(to: Route): void {
   // list rather than a room the user has forgotten they were in.
   if (to !== 'rooms') activeRoom.value = null;
   openEntity.value = null;
-  assistOpen.value = false;
   timersOpen.value = false;
   route.value = to;
   markActivity();
@@ -311,6 +283,42 @@ export const devicePage = computed<{ label: string; icon: string }>(() => {
   return { label: only ? only.name : 'Apple TV', icon: 'tv' };
 });
 
+/* ── Controls pages ──────────────────────────────────────────────────────
+   Controls is one item in the navigation and several pages behind it: the
+   Desk Pro's, the lights', a television's. `visiblePages` can keep a panel
+   to Controls; `prefs.shownControlPages` keeps it to a page of Controls,
+   which is what a Navigator standing beside one device is for.
+
+   The list is the whole answer, as it is for the playback devices above. A
+   page this panel was not given is not on the strip across the top of
+   Controls, not in the dock, and not somewhere the panel can be sent — by a
+   remembered place, or by the link in a notification. */
+
+/** Whether this panel has one of the Controls pages. No list is every page. */
+export function controlPageShown(id: string): boolean {
+  const chosen = prefs.value.shownControlPages;
+  return chosen === null || chosen.includes(id);
+}
+
+/** The Controls pages this panel has, in config order. */
+export const panelControlPages = computed<ControlPage[]>(() =>
+  controlPages.value.filter((page) => controlPageShown(page.id)),
+);
+
+/**
+ * What Controls is called in the navigation and in Settings.
+ *
+ * A panel given one page of Controls has, in effect, a page for that device,
+ * so it is named after it — "Desk Pro" — exactly as the device page is. A
+ * panel that was given no list keeps "Controls", however many pages the
+ * config has: nothing was chosen there, so nothing is renamed.
+ */
+export const controlsPage = computed<{ label: string; icon: string | null }>(() => {
+  const pages = panelControlPages.value;
+  const only = prefs.value.shownControlPages !== null && pages.length === 1 ? pages[0] : undefined;
+  return only ? { label: only.name, icon: only.icon } : { label: 'Controls', icon: null };
+});
+
 /**
  * Room mode: the room this panel has been given over to, or null.
  *
@@ -350,11 +358,15 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
   // The device page is one only while this panel has a device to put on it.
   // With no device in the config at all it stays, to say what to add.
   const devices = playbackDevices.value.length === 0 || panelDevices.value.length > 0;
+  // Controls likewise: a route only while this panel has a page of it. With
+  // no page in the config at all it stays, to say what to add.
+  const controls = controlPages.value.length === 0 || panelControlPages.value.length > 0;
   const pages = PANEL_PAGES.filter(
     (page) =>
       prefs.value.visiblePages.includes(page) &&
       (page !== 'plex' || plexEnabled) &&
-      (page !== 'apple-tv' || devices),
+      (page !== 'apple-tv' || devices) &&
+      (page !== 'controls' || controls),
   );
   const routes: Route[] = settings ? [...pages, 'settings'] : [...pages];
 

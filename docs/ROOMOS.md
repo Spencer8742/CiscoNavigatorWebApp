@@ -459,8 +459,8 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   out of the Navigator or the device it is paired to, are not published:
   **[unverified]**. One thing in this app tries to make a sound on a
   Navigator: a timer set from Home's timer key, when it ends
-  (`panel/src/components/TimerAlerts.tsx`). Assist, the only other source of
-  sound, is not offered there. The app leaves the setting at its default, so
+  (`panel/src/components/TimerAlerts.tsx`). Nothing else in the app makes a
+  sound. The app leaves the setting at its default, so
   out of the box a timer that ends is seen and not heard: the panel wakes,
   the popup opens over the page and stays until it is dismissed. Turn the
   setting On for the tone; whether it then sounds, and from which device,

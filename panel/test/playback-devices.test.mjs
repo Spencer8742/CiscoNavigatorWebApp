@@ -43,7 +43,6 @@ const bundle = await build({
       builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
         contents: `export const writes = [];
           export function setPref(key, value) { writes.push({ key, value }); return true; }
-          export function assist() {}
           export function control() { return true; }`,
         loader: 'js',
       }));

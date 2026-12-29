@@ -195,13 +195,13 @@ fully documented reference.
 
 Everything a panel can be told by tapping is under **Settings**, one part at a
 time: *Appearance*, *Home & idle*, *Pages*, *Rooms*, *Room mode*, *Devices*, *Plex*,
-*Voice & alerts* and *Status* are named down the side (across the top on a phone), and
+*Notifications* and *Status* are named down the side (across the top on a phone), and
 only the chosen part is shown, each about a screen long. A group of switches
 says what it is; what it means is behind the **ⓘ** key at the end of its
 heading. *Status* is the diagnostics — what is connected, which build is
 running, what the device reports — and carries a dot when an update is
 waiting or a link is down. A part with nothing in it is not listed: a Room
-Navigator has no *Voice & alerts*, a house without Plex no *Plex*.
+Navigator has no *Notifications*, a house without Plex no *Plex*.
 
 ### Setting a panel up from your computer
 
@@ -223,8 +223,7 @@ editor's own Save.
 The browser is not the panel while it does this. It is not counted as the
 panel being connected, where it wanders is not recorded as where the panel
 was left, and it does none of what a panel does for its room — browsing Plex
-there puts nothing on the television, and "always listening" does not open
-the computer's microphone.
+there puts nothing on the television, and nothing is dimmed for a film.
 
 **Add a panel** names one that does not exist yet, so it can be set up before
 the device is ever switched on; **Copy address** beside a panel copies the
@@ -346,8 +345,10 @@ numeric mode.
   it. On a Home page that has been arranged in the layout editor, the key
   waits in the editor's tray until it is placed.
 
-Panels with a microphone can also ask for one out loud:
-[`docs/ANDROID_WAKE.md`](docs/ANDROID_WAKE.md).
+There is no voice control: the microphone key, the Assist popup and the wake
+word were removed, and a timer is set by hand on every panel. The Echo Show
+wrapper is a plain full-screen shell that adds a chime for a timer that ends:
+[`docs/ANDROID.md`](docs/ANDROID.md).
 
 ## The look
 
@@ -515,7 +516,7 @@ controls:
       items:
         - { name: Wake,     icon: phone,     tone: accent, wide: true, roomos: desk_pro, command: Standby Deactivate }
         - { name: Share,    icon: share,     roomos: desk_pro, action: next }
-        - { name: Listen,   icon: mic,       webhook: office_voice_listen }
+        - { name: Focus,    icon: moon,      webhook: office_focus }
         - { name: Meeting,  entity: scene.office_meeting }
         - { light: all, name: Key Lights }   # power + brightness + temperature
 ```
@@ -566,6 +567,32 @@ A page can carry a whole room without becoming a wall of keys:
 - A page whose only item is a **`device:` tile is that device's page**: the tile
   fills it, and its state and power key sit in the screen's head beside the page
   tabs rather than under a second heading.
+
+### A panel for one page of Controls
+
+Every panel has every page of Controls until it is told otherwise. **Settings
+→ Pages → Controls pages on this panel** has a switch for each page, kept per
+panel, and a page switched off there is gone from that panel: it is not on the
+strip across the top of Controls, not in the dock, and neither a restart nor
+the link in a notification brings the panel back to it. The pages themselves,
+and every other panel, are untouched.
+
+So a Navigator beside a Desk Pro can be that device's panel and nothing else:
+
+1. Under **Visible pages**, leave **Controls** the only page on. The
+   navigation bar goes, as it does for any panel with one page.
+2. Under **Controls pages on this panel**, leave **Desk Pro** the only page
+   on. The strip of pages goes too; what is left is that one screen.
+3. Turn **Show Settings** off. The way back in is to press and hold the
+   top-right corner of the screen for two seconds.
+
+It can all be done from a computer, under **Settings → Panels → Set up**. With
+one page left the navigation calls Controls by that page's name, and the
+*meeting about to start* prompt, where it is set to show over every screen, is
+only for the devices on that panel's pages. With every page on — the default —
+a page added to `dashboard.yaml` later appears by itself; once a panel has a
+list of its own, a new page is off there until it is switched on. Switch every
+page off and the panel has no Controls page at all.
 Passwords and SSH keys come from `.env`, never this file, because this file is
 sent to the panel.
 

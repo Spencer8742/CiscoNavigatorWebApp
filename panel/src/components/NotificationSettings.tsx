@@ -17,7 +17,7 @@ import {
 } from '@shared/protocol.ts';
 
 /**
- * Settings → Voice & alerts → Notifications.
+ * Settings → Notifications.
  *
  * Absent on RoomOS: a wall panel is the screen, not something to notify. On
  * every other device it says plainly what this device can do, because the

@@ -462,7 +462,7 @@ test('anything that says somebody is here lights the panel', () => {
     mod.dimWanted.value = 'go';
     wait(DIM_AFTER_MS);
     assert.equal(mod.dimmed.value, true);
-    // The wake word, say: no touch at all.
+    // A timer ending, say: no touch at all.
     mod.markActivity();
     assert.equal(mod.dimmed.value, false);
     wait(DIM_AFTER_MS);

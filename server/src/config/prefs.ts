@@ -7,6 +7,7 @@ import {
   ENTITY_ID_MAX,
   PLEX_LIBRARIES_MAX,
   ROOM_SCENES_MAX,
+  SHOWN_CONTROL_PAGES_MAX,
   SHOWN_DEVICES_MAX,
   LAYOUT_LIMITS,
   PAGE_BUTTON_LIMITS,
@@ -296,6 +297,23 @@ export class PrefsStore {
     }
 
     /*
+     * Which pages of Controls this panel has. Page ids out of the user's
+     * YAML, held to the same shape and bound as the devices above.
+     */
+    if (key === 'shownControlPages') {
+      const pages = idListOf(value, SHOWN_CONTROL_PAGES_MAX);
+      if (pages === undefined) {
+        return `Invalid shownControlPages (expected null, or up to ${SHOWN_CONTROL_PAGES_MAX} page ids)`;
+      }
+      const now = current.shownControlPages;
+      if (pages === null ? now === null : now !== null && sameStrings(now, pages)) return null;
+
+      this.#apply(panelId, { shownControlPages: pages });
+      log.info(`Preference shownControlPages = ${pages === null ? 'every page' : pages.join(', ') || '(none)'} (${who})`);
+      return null;
+    }
+
+    /*
      * What plays Plex in this panel's room: an Apple TV, or a player like
      * Plex HTPC. Chosen in Settings, so unlike the two above it is
      * announced: another panel sharing the id should follow.
@@ -540,6 +558,9 @@ function readScope(
   // kept; only "absent" and `null` mean every device.
   const shownDevices = idListOf(stored['shownDevices'], SHOWN_DEVICES_MAX);
   if (shownDevices) scope.shownDevices = shownDevices;
+  // The same for the pages of Controls.
+  const shownControlPages = idListOf(stored['shownControlPages'], SHOWN_CONTROL_PAGES_MAX);
+  if (shownControlPages) scope.shownControlPages = shownControlPages;
   // The same for Plex's libraries: none at all is a choice.
   const plexLibraries = idListOf(stored['plexLibraries'], PLEX_LIBRARIES_MAX);
   if (plexLibraries) scope.plexLibraries = plexLibraries;

@@ -740,13 +740,23 @@ Settings → Pages → Remember page.
 Two things are deliberately never restored. **Settings**, because a panel that
 reboots into its own configuration screen looks broken — and on a finished
 panel it is not reachable anyway. And **any open sheet** — a device detail, the
-timer or Assist panels: those are modal, and a panel that boots with a dialog
+timer popup: those are modal, and a panel that boots with a dialog
 over the screen has not restored anything, it has come up broken, with nobody
 on a wall to dismiss it.
 
 A room or macro page that no longer exists is not restored either. Rename a
 room in `dashboard.yaml` and the panel lands on the room list rather than on
 an empty screen; the stored id is left alone, in case the rename was a typo.
+Nor is a macro page the panel has since been kept from (below): it comes back
+on the first page it does have.
+
+**Which pages of Controls a panel has** is in the same file. Settings → Pages
+→ *Controls pages on this panel* has a switch per page, and a panel given a
+list has those pages and no others: nothing on the page strip or the dock
+leads to the rest, and neither does a remembered place or a notification's
+link. With *Controls* the only page under *Visible pages* and one page left
+on here, the panel is that one screen — a Navigator that belongs to the Desk
+Pro beside it. The README's *A panel for one page of Controls* has the steps.
 
 A **trailing slash is the mistake to watch for**: `?panel=office3/` is not
 `office3`, it is the invalid id `office3/`, and the panel quietly falls back to
@@ -833,15 +843,15 @@ is setting the panel up", and the difference is not cosmetic:
 | a change reaches the panel | as it is tapped | on **Save to panel** |
 | Settings | only if *Show Settings* is on | always |
 | *Edit layout* | only if *Layout editing* is on | always |
-| "Show on TV while browsing" Plex, skipping intros, the wake word | yes | never |
+| "Show on TV while browsing" Plex, skipping intros, dimming for a film | yes | never |
 
 So a panel can be finished — *Show Settings* off, *Layout editing* off — and
 still be changed from a desk whenever it needs it.
 
-Three things are the device's and cannot be set from elsewhere: the address
+Two things are the device's and cannot be set from elsewhere: the address
 it loads (set where the device is configured — **Copy address** in the list
-copies it, token included), the wake word's sensitivity, and the browser's
-permission to show notifications. A Room Navigator has only the first.
+copies it, token included) and the browser's permission to show
+notifications. A Room Navigator has only the first.
 
 Anybody with the panel token can do all of this, which is nothing new: the
 token already lets a browser open any panel's address and change it.
@@ -1098,7 +1108,7 @@ so. Delete the icon and add it again from the full URL.
 
 ### Notifications
 
-In the home-screen app, open **Settings → Voice & alerts → Turn on
+In the home-screen app, open **Settings → Notifications → Turn on
 notifications** and allow the prompt. **Send a test** confirms the whole path,
 device to Apple and back. Each device chooses its own categories; a device
 provisioned with `&panel=` is remembered under that id.
@@ -1160,7 +1170,7 @@ Two kinds of notification need no Home Assistant automation: the backend
 works them out from state it already holds. Both are configured under
 `notifications:` in `dashboard.yaml` (the example file documents every key),
 and each device turns **Meetings** and **Nobody home** on or off in its own
-Settings → Voice & alerts. A device that subscribed before these existed has
+Settings → Notifications. A device that subscribed before these existed has
 them off until it turns them on.
 
 ```yaml
@@ -1292,7 +1302,7 @@ worth taking literally:
 | "This panel token is not accepted" | `PANEL_TOKEN` was changed on the server | Re-open with the current token |
 | "Live connection blocked" | HTTP works, WebSocket does not | A reverse proxy is not forwarding `Upgrade`/`Connection` — see [§2](#2-tls) |
 | Home-screen app on iPhone says "No panel token" | It was added after the token had been stripped from the URL | Delete the icon; open the full `?t=` URL in Safari and Add to Home Screen again — see [§3b](#3b-iphone-and-ipad--the-home-screen-app-and-notifications) |
-| Settings → Voice & alerts says it needs HTTPS | Served over `http://` | Service workers need HTTPS and a trusted certificate — see [§2](#2-tls) |
+| Settings → Notifications says it needs HTTPS | Served over `http://` | Service workers need HTTPS and a trusted certificate — see [§2](#2-tls) |
 | Test notification never arrives | The backend cannot reach the push service, or the key changed | The backend log names the push service's reply. Check outbound HTTPS to `web.push.apple.com` |
 | Connection dot amber, never green | Backend cannot reach Home Assistant | `docker compose logs`; check `HA_URL` and `HA_TOKEN` |
 | Dot green but no entities | Entities not in `dashboard.yaml` | Only configured entities are sent — that is the allow-list working. Put them in a room: Settings → Rooms, or `rooms:` in the file |

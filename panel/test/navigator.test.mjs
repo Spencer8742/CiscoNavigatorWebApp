@@ -7,8 +7,7 @@ const bundle = await build({
     contents: `export { App } from './app.tsx';
       export { Nav } from './components/Nav.tsx';
       export { deviceInfo } from './lib/device.ts';
-      export { canRecordVoice, PcmRecorder } from './assist/audio.ts';
-      export { ready, screensaverActive, route, openAssistAndListen, assistOpen, assistWakePaused } from './state/ui.ts';`,
+      export { ready, screensaverActive, route } from './state/ui.ts';`,
     resolveDir: new URL('../src', import.meta.url).pathname,
   },
   tsconfig: new URL('../tsconfig.json', import.meta.url).pathname,
@@ -44,20 +43,35 @@ function nodes(vnode) {
 }
 const contains = (tree, name) => nodes(tree).some((node) => node.type?.name === name);
 
-test('Navigator has no Assist button, sheet, wake listener or microphone capture', async (t) => {
-  const app = await setup(t);
-  app.ready.value = true;
-  assert.equal(app.deviceInfo().isRoomNavigator, true);
-  assert.equal(app.canRecordVoice(), false);
-  assert.equal(nodes(app.Nav()).some((node) => node.props?.ariaLabel === 'Assist'), false);
-  assert.equal(contains(app.App(), 'AssistSheet'), false);
-  assert.equal(contains(app.App(), 'AssistWakeListener'), false);
-  await assert.rejects(app.PcmRecorder.start(), /disabled on Room Navigator/);
-  assert.equal(app.captures(), 0);
-  app.openAssistAndListen();
-  assert.equal(app.assistOpen.value, false);
-  assert.equal(app.assistWakePaused.value, false);
-  assert.equal(contains(app.App(), 'TimerSheet'), true);
+/*
+ * Voice is gone from every device, not switched off on some. The panel used
+ * to carry a microphone key, an Assist popup and a wake listener everywhere
+ * but a Room Navigator; the Echo's wrapper and a desktop browser are the two
+ * that had them, so they are the two worth asking.
+ */
+test('no device has a microphone key, an Assist popup or a wake listener', async (t) => {
+  for (const [name, ua, search] of [
+    ['a Room Navigator', navigatorUa, ''],
+    ['the Echo wrapper', echoUa, '?panel=echo-show&nativeWake=1'],
+    ['a desktop browser', 'Mozilla/5.0 Chrome/125.0.0.0', ''],
+  ]) {
+    await t.test(name, async (child) => {
+      const app = await setup(child, ua, search);
+      app.ready.value = true;
+      const keys = nodes(app.Nav()).map((node) => node.props?.ariaLabel).filter(Boolean);
+      assert.equal(keys.some((label) => /assist|microphone/i.test(label)), false, `nav keys: ${keys.join(', ')}`);
+      for (const route of ['home', 'media', 'controls']) {
+        app.route.value = route;
+        assert.equal(contains(app.App(), 'AssistSheet'), false);
+        assert.equal(contains(app.App(), 'AssistWakeListener'), false);
+        assert.equal(contains(app.App(), 'TimerSheet'), true, 'the timer popup is still on every page');
+      }
+      app.screensaverActive.value = true;
+      assert.equal(contains(app.App(), 'TimerSheet'), true, 'and over the screensaver');
+      assert.equal(app.captures(), 0, 'nothing asked for the microphone');
+      assert.equal(globalThis.window.CiscoNavigatorNativeWake, undefined, 'no hook for a native wake word');
+    });
+  }
 });
 
 test('Navigator user agent variants are recognized without disabling other RoomOS devices', async (t) => {
@@ -73,28 +87,6 @@ test('Navigator user agent variants are recognized without disabling other RoomO
       assert.equal(app.deviceInfo().isRoomNavigator, expected);
     });
   }
-});
-
-test('Echo keeps its microphone and Assist sheet on every page, including screensaver', async (t) => {
-  const app = await setup(t, echoUa, '?panel=echo-show&nativeWake=1');
-  app.ready.value = true;
-  assert.equal(app.canRecordVoice(), true);
-  assert.equal(nodes(app.Nav()).some((node) => node.props?.ariaLabel === 'Assist'), true);
-  for (const route of ['home', 'media', 'controls']) {
-    app.route.value = route;
-    assert.equal(contains(app.App(), 'AssistSheet'), true);
-    assert.equal(contains(app.App(), 'AssistWakeListener'), false, 'Native wake must not start browser capture');
-  }
-  app.screensaverActive.value = true;
-  assert.equal(contains(app.App(), 'AssistSheet'), true);
-  assert.equal(contains(app.App(), 'TimerSheet'), true);
-});
-
-test('browser voice remains available outside Navigator and native wake mode', async (t) => {
-  const app = await setup(t, 'Mozilla/5.0 Chrome/125.0.0.0');
-  app.ready.value = true;
-  assert.equal(app.canRecordVoice(), true);
-  assert.equal(contains(app.App(), 'AssistWakeListener'), true);
 });
 
 test('screensaver unmounts the covered page and waking restores the selected route', async (t) => {
