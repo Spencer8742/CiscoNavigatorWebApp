@@ -557,8 +557,9 @@ A page can carry a whole room without becoming a wall of keys:
 - A **`display:` or `tv:` card shows the screen's listed inputs as keys**, the
   current one lit from the screen's own report, so a page needs no input keys
   beside the card (`inputs: false` leaves them out). They are in the order the
-  screen's `inputs:` lists them, left to right, and on a `size: fit` page with
-  the height they get a row of their own under the name.
+  screen's `inputs:` lists them, left to right — list two screens' inputs the
+  same way round and a name is in the same place on both cards — and on a
+  `size: fit` page with the height they get a row of their own under the name.
 - **`tone:`** colours a key: `accent`, `green` or `danger`. `green` is for the
   key that turns a room on, beside the `danger` one that turns it off.
 - A key that **toggles one Home Assistant light is lit while the light is on**,
@@ -587,6 +588,11 @@ So a Navigator beside a Desk Pro can be that device's panel and nothing else:
    on. The strip of pages goes too; what is left is that one screen.
 3. Turn **Show Settings** off. The way back in is to press and hold the
    top-right corner of the screen for two seconds.
+
+A panel left with that one screen is full screen from then on: a device tile
+takes the whole of it, as it does under the full-screen key, and the key
+itself is gone from the corner because there is nothing left for it to hide.
+Holding the corner brings the navigation, Settings and the key back.
 
 It can all be done from a computer, under **Settings → Panels → Set up**. With
 one page left the navigation calls Controls by that page's name, and the

@@ -26,13 +26,14 @@ import { build } from 'esbuild';
 
 const bundle = await build({
   stdin: {
-    contents: `export { Controls } from './screens/Controls.tsx';
+    contents: `export { App } from './app.tsx';
+      export { Controls } from './screens/Controls.tsx';
       export { ControlDock, Nav, pagesDocked } from './components/Nav.tsx';
       export { MeetingAlerts } from './components/JoinPrompt.tsx';
       export { openDeepLink, resetPlaceMemory, startPlaceMemory } from './state/place.ts';
       export {
-        controlPage, controlPageShown, controlsPage, kiosk, navHidden, panelControlPages, prefs, ready, route,
-        shownDevicesAfter, socketState, visibleRoutes,
+        controlPage, controlPageShown, controlsPage, fullScreen, kiosk, navHidden, panelControlPages,
+        pinnedToPage, prefs, ready, revealed, route, shownDevicesAfter, socketState, visibleRoutes,
       } from './state/ui.ts';
       export { config } from './config/index.ts';
       export { DEFAULT_PREFS } from '@shared/protocol.ts';`,
@@ -82,6 +83,7 @@ const EVERY_PAGE = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'p
 function reset({ shown = null, pages = EVERY_PAGE, settings = true, config = PAGES, look = 'classic', ...rest } = {}) {
   mod.config.value = { ...mod.config.peek(), controls: { ...mod.config.peek().controls, pages: config } };
   mod.kiosk.value = false;
+  mod.revealed.value = false;
   mod.controlPage.value = null;
   mod.route.value = 'controls';
   mod.prefs.value = {
@@ -242,6 +244,91 @@ test('a screen left up while its last page is taken away says where to choose on
   // The config is fine; it is this panel's choice that left it with nothing.
   assert.match(text(tree), /Settings → Pages/);
   assert.doesNotMatch(text(tree), /dashboard\.yaml/);
+});
+
+/* ── Full screen, without the key ─────────────────────────────────────── */
+
+/** Whether Controls draws the full-screen key. */
+const lockKey = (tree) => named(tree, 'FullScreenLock').length > 0;
+/** Whether the shell is drawn full screen: the tile takes the screen. */
+function shellFullScreen() {
+  mod.ready.value = true;
+  const shell = nodes(mod.App()).find((node) => node.props?.class === 'shell');
+  mod.ready.value = false;
+  return shell.props['data-kiosk'] === '';
+}
+
+test('a panel that is one page of Controls is full screen from the start, with no key for it', () => {
+  reset({ shown: ['desk-pro'], pages: ['controls'], settings: false });
+  assert.equal(mod.pinnedToPage.value, true);
+  assert.equal(mod.fullScreen.value, true);
+  assert.equal(shellFullScreen(), true, 'drawn as the lock draws it');
+  assert.equal(lockKey(mod.Controls()), false, 'there is nothing left for the key to hide');
+  // Nobody pressed anything: the lock itself is not on, so nothing is held shut.
+  assert.equal(mod.kiosk.value, false);
+
+  // A config with one page in all is the same panel, list or no list.
+  reset({ config: [PAGES[0]], pages: ['controls'], settings: false });
+  assert.equal(mod.pinnedToPage.value, true);
+  assert.equal(lockKey(mod.Controls()), false);
+});
+
+test('a panel with anywhere else to go keeps the key, and is not full screen until it is pressed', () => {
+  const cases = {
+    'other pages in the navigation': { shown: ['desk-pro'] },
+    'Settings in the navigation': { shown: ['desk-pro'], pages: ['controls'], settings: true },
+    'two pages of Controls': { shown: ['desk-pro', 'board'], pages: ['controls'], settings: false },
+    'every page of Controls': { pages: ['controls'], settings: false },
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    reset(options);
+    assert.equal(mod.pinnedToPage.value, false, name);
+    assert.equal(shellFullScreen(), false, name);
+    assert.equal(lockKey(mod.Controls()), true, name);
+
+    // And the key still does what it did.
+    mod.kiosk.value = true;
+    assert.equal(shellFullScreen(), true, name);
+    assert.equal(lockKey(mod.Controls()), true, `${name}: the way back out of the lock stays`);
+  }
+});
+
+test('holding the corner brings the navigation and the key back', () => {
+  reset({ shown: ['desk-pro'], pages: ['controls'], settings: false });
+  assert.equal(lockKey(mod.Controls()), false);
+
+  // What components/RevealCorner.tsx does after two seconds.
+  mod.revealed.value = true;
+  assert.deepEqual(mod.visibleRoutes.value, ['controls', 'settings']);
+  assert.equal(mod.navHidden.value, false);
+  assert.equal(mod.pinnedToPage.value, false);
+  assert.equal(shellFullScreen(), false);
+  assert.equal(lockKey(mod.Controls()), true);
+});
+
+test('a lock pressed before the panel was given its one page does not shut it in', () => {
+  // Locked by hand on a panel with several pages...
+  reset({ shown: ['desk-pro'], settings: false });
+  mod.kiosk.value = true;
+  // ...then kept to Controls from a computer. The key is gone, so the lock
+  // must be too: under it the corner could bring nothing back.
+  mod.prefs.value = { ...mod.prefs.peek(), visiblePages: ['controls'] };
+  assert.equal(mod.pinnedToPage.value, true);
+  assert.equal(mod.kiosk.value, false, 'the lock was taken off');
+  assert.equal(shellFullScreen(), true, 'and the panel is full screen all the same');
+
+  mod.revealed.value = true;
+  assert.equal(mod.navHidden.value, false);
+  assert.equal(shellFullScreen(), false, 'so the corner really does bring the navigation back');
+});
+
+test('a one-page panel on another page is left as it was', () => {
+  // Only Photos, say: there never was a key, and nothing is stretched.
+  reset({ pages: ['photos'], settings: false });
+  mod.route.value = 'photos';
+  assert.equal(mod.navHidden.value, true);
+  assert.equal(mod.pinnedToPage.value, false);
+  assert.equal(shellFullScreen(), false);
 });
 
 /* ── The ways round it ────────────────────────────────────────────────── */

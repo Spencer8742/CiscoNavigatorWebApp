@@ -538,9 +538,14 @@ controls:
   #    # webOS names inputs by socket id — HDMI_2, not "HDMI 2". Listing them
   #    # answers "which box am I looking at", and keeps the picker usable
   #    # while the TV is off, which is when it cannot be asked what it has.
+  #    #
+  #    # The order here is the order of the keys on its card, left to right.
+  #    # Two screens that share their sources read best listed the same way
+  #    # round — this one and the monitor under `displays:` both say Mac
+  #    # Studio, then Laptop — so a name is in the same place on every card.
   #    inputs:
-  #      - { source: HDMI_2, name: Laptop }
   #      - { source: HDMI_3, name: Mac Studio }
+  #      - { source: HDMI_2, name: Laptop }
   #
   # On a page, `tv:` on its own is a CARD — the same card a `display:` is
   # (below), so a TV and a monitor on one page have the same power key:
@@ -554,7 +559,7 @@ controls:
   # No volume slider — the set will not report its level.
   #
   # With two or more `inputs:` listed above, the card carries them as keys —
-  # Laptop | Mac Studio — the one the set is on lit, so the page needs no
+  # Mac Studio | Laptop — the one the set is on lit, so the page needs no
   # input keys beside it. `inputs: false` on the item leaves them out:
   #
   #   - { tv: office_lg, name: LG TV, inputs: false }

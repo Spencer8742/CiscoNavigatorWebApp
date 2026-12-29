@@ -487,7 +487,8 @@ function PagesPane({ plex }: { plex: boolean }) {
                 leave that page on here and <strong>Controls</strong> the only one on under Visible
                 pages. The panel is then that page and nothing else: no strip of pages, no
                 navigation bar, nowhere to wander to. Turn <strong>Show Settings</strong> off as
-                well and the only way out is the press-and-hold described below.
+                well and it is full screen from then on, without the full-screen key, and the
+                only way out is the press-and-hold described below.
               </p>
             </>
           }
