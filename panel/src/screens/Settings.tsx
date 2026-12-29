@@ -388,7 +388,7 @@ function IdlePane({ plex }: { plex: boolean }) {
           line of a full-screen view, on or off. As a grid they are one group
           the size of a single one, and a column reads down as one view. */}
       <Section
-        title="Clock, date and weather"
+        title="Clock, date, weather and timer"
         help={
           <>
             <p>
@@ -402,10 +402,15 @@ function IdlePane({ plex }: { plex: boolean }) {
               <code>overlays:</code> settings, so a line turned off there stays off whatever is
               chosen here.
             </p>
+            <p>
+              Timer is the key on Home that sets a timer by hand. It has no switch for the idle
+              views: a countdown is only drawn there while a timer is running, and it is always
+              drawn then.
+            </p>
           </>
         }
       >
-        <div class="settings-matrix" role="group" aria-label="Clock, date and weather visibility">
+        <div class="settings-matrix" role="group" aria-label="Clock, date, weather and timer visibility">
           <span />
           <span class="settings-matrix-col">Home</span>
           <span class="settings-matrix-col">Now Playing</span>
@@ -428,6 +433,14 @@ function IdlePane({ plex }: { plex: boolean }) {
               because it looks like it works. */}
           <span />
           <OverlayToggle pref="photoScreensaverWeather" what="weather" label="Photo screensaver" bare />
+
+          <span class="settings-matrix-row">Timer</span>
+          <OverlayToggle pref="homeTimer" what="timer key" label="Home" bare />
+          {/* Nothing to switch on the idle views: a countdown there is not
+              furniture, it is a timer somebody set, and hiding it would hide
+              the one thing they are looking at the panel for. */}
+          <span />
+          <span />
         </div>
       </Section>
     </>

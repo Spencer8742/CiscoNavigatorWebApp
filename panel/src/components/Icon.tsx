@@ -378,6 +378,13 @@ const ICONS: Record<string, PathSpec> = {
   },
   droplet: { d: ['M12 3.4c3 3.6 5.4 6.5 5.4 9.2A5.4 5.4 0 0 1 6.6 12.6c0-2.7 2.4-5.6 5.4-9.2z'] },
   clock: { c: [[12, 12, 8.4]], d: ['M12 7.2V12l3.2 2'] },
+  // A stopwatch, not `clock` again: the timer key sits beside the time on
+  // Home, and a clock face next to a clock says nothing about what it does.
+  timer: { c: [[12, 13.6, 7.2]], d: ['M9.6 2.8h4.8', 'M12 2.8v3.6', 'M12 9.8v3.8', 'M18.3 6.9l1.3 1.3'] },
+  backspace: {
+    d: ['M9.2 5.5h9.3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L3.5 12l4.2-5.8a2 2 0 0 1 1.5-.7z',
+        'M11.6 9.6l4.8 4.8', 'M16.4 9.6l-4.8 4.8'],
+  },
   dots: { c: [[5.5, 12, 1.4], [12, 12, 1.4], [18.5, 12, 1.4]] },
 };
 

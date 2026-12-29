@@ -1,7 +1,7 @@
 import { effect } from '@preact/signals';
 import { idleConfig } from '~/config/index.ts';
 import type { IdleConfig } from '@shared/config.ts';
-import { ringingTimers, timers } from '~/state/timers.ts';
+import { ringingTimers } from '~/state/timers.ts';
 import {
   dimWanted,
   dimmed,
@@ -28,6 +28,14 @@ import {
  *
  * …except on the Controls screen, which holds it off for
  * `controlsHoldSeconds`. See `holdingOnControls` below.
+ *
+ * A timer counting down does not hold it off. The idle screen shows the
+ * countdown (components/TimerKey.tsx `IdleTimers`), so a panel left with a
+ * timer running idles when it always would, and takes the timer popup down
+ * as it goes: the popup is drawn over every screen, this one included, and
+ * left open it would be the popup that idled, over a photograph. A timer
+ * that is ringing is different. That is the panel asking for somebody, and
+ * it stays lit, on the popup, until somebody answers.
  *
  * **The panel does not navigate on its own.** It used to return to Home after
  * `returnHomeSeconds`, which meant walking up to a panel you had left on
@@ -237,13 +245,14 @@ function tick(): void {
   // is markActivity()'s job, on the first touch.
   if (screensaverActive.value) return;
 
-  const holding = holdingOnControls(cfg, idleMs) || ringingTimers.value.length > 0
-    || (timersOpen.value && timers.value.some((timer) => timer.state === 'running'));
+  const holding = holdingOnControls(cfg, idleMs) || ringingTimers.value.length > 0;
 
   // Starting the screensaver is the only thing left to decide. The route is
   // deliberately untouched: the panel screensaves from wherever it is and
   // wakes back onto it.
   if (!holding && cfg.timeoutSeconds > 0 && idleMs >= cfg.timeoutSeconds * 1000) {
+    // The countdown carries on, on the idle screen: see the note above.
+    timersOpen.value = false;
     screensaverActive.value = true;
   }
 }

@@ -2042,6 +2042,11 @@ export interface PanelPrefs {
   /** Show the weather on the Home screen. */
   homeWeather: boolean;
   /**
+   * Show the timer key on the Home screen: the way into the timer popup on a
+   * panel with no microphone to ask with, and the countdown once one is set.
+   */
+  homeTimer: boolean;
+  /**
    * Show the weather over the photo screensaver.
    *
    * There is no Now Playing equivalent: that view has never drawn weather,
@@ -2476,6 +2481,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   photoScreensaverDate: true,
   nowPlayingScreensaverDate: true,
   homeWeather: true,
+  homeTimer: true,
   photoScreensaverWeather: true,
   showSettings: true,
   rememberPage: true,
@@ -2554,6 +2560,7 @@ export const BOOLEAN_PREFS = [
   'photoScreensaverDate',
   'nowPlayingScreensaverDate',
   'homeWeather',
+  'homeTimer',
   'photoScreensaverWeather',
   'showSettings',
   'rememberPage',

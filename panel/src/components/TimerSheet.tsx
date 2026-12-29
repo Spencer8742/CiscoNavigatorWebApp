@@ -1,72 +1,154 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Sheet } from '~/components/Sheet.tsx';
-import { createTimer, dismissTimerAlerts, ringingTimers, timers, timerNow, timerStorageFailed, updateTimer } from '~/state/timers.ts';
-import { durationLabel, formatCountdown, remaining, type PanelTimer } from '~/timers/model.ts';
+import {
+  clearFinishedTimers, createTimer, dismissTimerAlerts, ringingTimers, timers, timerNow, timerStorageFailed, updateTimer,
+} from '~/state/timers.ts';
+import {
+  durationLabel, entryFields, entryMs, formatCountdown, remaining, typeDigits, validDuration, type PanelTimer,
+} from '~/timers/model.ts';
 import { showToast, timersOpen } from '~/state/ui.ts';
 
+/**
+ * The timer popup: the timers this panel is running, and the keypad that
+ * starts another.
+ *
+ * It opens on the keypad when there are no timers, which is what somebody
+ * who pressed Home's timer key came for, and on the timers when there are
+ * some, with the keypad one press away behind the plus.
+ */
 export function TimerSheet() {
-  const [hours, setHours] = useState('0');
-  const [minutes, setMinutes] = useState('5');
-  const [seconds, setSeconds] = useState('0');
-  const [label, setLabel] = useState('');
   const [adding, setAdding] = useState(false);
+  const open = timersOpen.value;
   const list = timers.value;
   const showForm = adding || list.length === 0;
-  const start = (ms: number): void => {
-    try { createTimer(ms, label); setAdding(false); setLabel(''); }
-    catch (error) { showToast(error instanceof Error ? error.message : 'Timer could not start', 'error'); }
-  };
-  const valid = [hours, minutes, seconds].every((value) => /^\d{1,2}$/.test(value))
-    && Number(hours) <= 24 && Number(minutes) < 60 && Number(seconds) < 60;
-  const duration = (Number(hours) * 3600 + Number(minutes) * 60 + Number(seconds)) * 1000;
-  if (!timersOpen.value) return null;
+
+  /*
+   * Closing the popup forgets the timers that have finished, which is what
+   * makes "no timers" above true for somebody who has used one before.
+   *
+   * Here, and not where it is closed: it is closed from half a dozen places
+   * (its own key, a press outside, a page change, Assist, going idle), and
+   * this is the one that sees all of them. See `TimerStore.clearFinished`.
+   */
+  useEffect(() => {
+    if (open) return;
+    setAdding(false);
+    clearFinishedTimers();
+  }, [open]);
+
+  if (!open) return null;
 
   return (
-    <Sheet title="Timers" onClose={() => { dismissTimerAlerts(); timersOpen.value = false; setAdding(false); }} actions={
+    <Sheet title="Timers" onClose={() => { dismissTimerAlerts(); timersOpen.value = false; }} actions={
+      // With no timers the keypad is all there is, and there is nothing to
+      // put it away for.
+      list.length > 0 ? (
         <Pressable class="timer-tool p-sm" onPress={() => setAdding(!adding)} ariaLabel={adding ? 'Close new timer' : 'New timer'}>
           <Icon name={adding ? 'close' : 'plus'} />
         </Pressable>
+      ) : null
     }>
       <div class="timer-body">
         {timerStorageFailed.value ? <p role="alert">Timers cannot be saved on this device. Keep the app open.</p> : null}
-        {showForm ? (
-          <form class="timer-composer" onSubmit={(event) => { event.preventDefault(); if (valid) start(duration); }}>
-            <Icon name="clock" size="2rem" />
-            <div class="timer-duration-inputs">
-              {([
-                ['Hours', hours, setHours, 24], ['Minutes', minutes, setMinutes, 59], ['Seconds', seconds, setSeconds, 59],
-              ] as const).map(([name, value, set, max]) => (
-                <label class="timer-duration-field" key={name}>
-                  <span>{name}</span>
-                  <input type="number" inputMode="numeric" min="0" max={max} step="1" required
-                    value={value} aria-label={name} onInput={(event) => set(event.currentTarget.value)} />
-                </label>
-              ))}
-            </div>
-            <label class="timer-name-field">
-              <span>Name</span>
-              <input type="text" value={label} maxLength={40} aria-label="Timer name" autocomplete="off"
-                onInput={(event) => setLabel(event.currentTarget.value)} />
-            </label>
-            <div class="timer-presets" aria-label="Quick timers">
-              {[1, 5, 10, 15].map((value) => (
-                <Pressable key={value} class="timer-preset p-sm" onPress={() => start(value * 60000)} ariaLabel={`Start ${value} minute timer`}>
-                  <Icon name="clock" size="1.1rem" /><span>{value} min</span>
-                </Pressable>
-              ))}
-            </div>
-            <Pressable class="timer-start p-sm" onPress={() => start(duration)} disabled={!valid || duration < 1000 || duration > 86400000} ariaLabel="Start timer">
-              <Icon name="play" size="1.2rem" /><span>Start</span>
-            </Pressable>
-          </form>
-        ) : null}
+        {showForm ? <Composer onStarted={() => setAdding(false)} /> : null}
         <div class="timer-list" data-count={list.length}>
           {list.map((timer) => <Timer key={timer.id} timer={timer} />)}
         </div>
       </div>
     </Sheet>
+  );
+}
+
+/** The keypad's keys, in the order they are laid out; the last place is Delete. */
+const PAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '00', '0'] as const;
+
+/** Timers started with one press, in minutes. */
+const PRESETS = [1, 5, 10, 15] as const;
+
+const UNITS = [['h', 'hours'], ['m', 'minutes'], ['s', 'seconds']] as const;
+
+/**
+ * A new timer: a length typed on the keypad or picked from the presets, and
+ * a name for it if it wants one.
+ *
+ * The length is typed on keys drawn here, not into number fields. A field
+ * raises the device's keyboard, and the Navigator's has no numeric mode
+ * (docs/ROOMOS.md §6): that is a full keyboard over the popup to enter two
+ * figures. The name is still a field, because a name is text, and it is the
+ * one thing here nobody has to fill in.
+ */
+function Composer({ onStarted }: { onStarted: () => void }) {
+  const [entry, setEntry] = useState('');
+  const [label, setLabel] = useState('');
+  const duration = entryMs(entry);
+  const ready = validDuration(duration);
+  const fields = entryFields(entry);
+
+  const start = (ms: number): void => {
+    try { createTimer(ms, label); onStarted(); }
+    catch (error) { showToast(error instanceof Error ? error.message : 'Timer could not start', 'error'); }
+  };
+
+  // A real keyboard, where there is one, types on the keypad: the popup is
+  // also used from a browser, and there the figures are under the fingers.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      // Not while the name is being typed, where a digit is part of a name.
+      if (event.target instanceof HTMLInputElement || event.ctrlKey || event.metaKey || event.altKey) return;
+      if (/^\d$/.test(event.key)) setEntry((now) => typeDigits(now, event.key));
+      else if (event.key === 'Backspace') setEntry((now) => now.slice(0, -1));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  return (
+    <form class="timer-composer" onSubmit={(event) => { event.preventDefault(); if (ready) start(duration); }}>
+      <div class="timer-entry">
+        <div
+          class="timer-readout tnum"
+          role="status"
+          aria-label={entry ? `Timer length: ${durationLabel(duration) || '0 seconds'}` : 'Timer length: not set'}
+        >
+          {UNITS.map(([unit, name], i) => (
+            // Lit from the first figure typed into it: `5`, `0`, `0` lights
+            // minutes and seconds and leaves the hours faint.
+            <span class="timer-readout-field" key={name} data-set={entry.length > 4 - 2 * i ? '' : undefined}>
+              {fields[i]}<span class="timer-readout-unit">{unit}</span>
+            </span>
+          ))}
+        </div>
+        <div class="timer-pad" role="group" aria-label="Timer length">
+          {PAD_KEYS.map((key) => (
+            <Pressable key={key} class="timer-pad-key p-sm" onPress={() => setEntry(typeDigits(entry, key))} ariaLabel={key}>
+              {key}
+            </Pressable>
+          ))}
+          <Pressable class="timer-pad-key p-sm" onPress={() => setEntry(entry.slice(0, -1))} disabled={!entry} ariaLabel="Delete">
+            <Icon name="backspace" size="1.5rem" />
+          </Pressable>
+        </div>
+      </div>
+      <div class="timer-side">
+        <div class="timer-presets" role="group" aria-label="Quick timers">
+          {PRESETS.map((value) => (
+            <Pressable key={value} class="timer-preset p-sm" onPress={() => start(value * 60000)} ariaLabel={`Start ${value} minute timer`}>
+              <Icon name="timer" size="1.1rem" /><span>{value} min</span>
+            </Pressable>
+          ))}
+        </div>
+        <label class="timer-name-field">
+          <span>Name (optional)</span>
+          <input type="text" value={label} maxLength={40} aria-label="Timer name" autocomplete="off"
+            onInput={(event) => setLabel(event.currentTarget.value)} />
+        </label>
+        <Pressable class="timer-start p-sm" onPress={() => start(duration)} disabled={!ready} ariaLabel="Start timer">
+          <Icon name="play" size="1.2rem" /><span>Start</span>
+        </Pressable>
+      </div>
+    </form>
   );
 }
 
