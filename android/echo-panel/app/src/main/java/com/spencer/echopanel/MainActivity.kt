@@ -1,85 +1,51 @@
 package com.spencer.echopanel
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.*
-import android.content.pm.PackageManager
+import android.content.Intent
 import android.media.AudioAttributes
-import android.media.AudioManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioTrack
 import android.net.Uri
-import android.os.*
-import android.util.Base64
+import android.os.Build
+import android.os.Bundle
 import android.util.Log
-import android.view.*
-import android.webkit.*
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import android.widget.TextView
-import com.spencer.echopanel.wake.WakeWordService
-import com.spencer.echopanel.wake.WakeSensitivity
-import org.json.JSONObject
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.sin
 
-private const val PERMISSION_REQUEST = 8742
-private const val DEFAULT_PANEL_URL = "https://assistant.ts.blasters.app/?panel=echo-show&nativeWake=1"
+private const val DEFAULT_PANEL_URL = "https://assistant.ts.blasters.app/?panel=echo-show"
 private const val PREFS = "echo-panel"
 private const val TAG = "MainActivity"
-/** A file name in the APK's assets: the only place a wake model can come from. */
-private val SAFE_ASSET = Regex("^[A-Za-z0-9][A-Za-z0-9._-]*\\.onnx$")
-private val INTENT_KEYS = listOf("panel_url", "wake_model_name", "wake_model_path", WakeSensitivity.KEY)
 
+/**
+ * The panel, full screen, as the device's home screen.
+ *
+ * A WebView and nothing else: no microphone, no service, nothing running
+ * while the screen is not this one. The one thing the page is handed that a
+ * browser would not give it is a chime for a timer that has ended, because
+ * the Echo's amplifier needs a lead-in a web page cannot give it.
+ */
 class MainActivity : Activity() {
     private lateinit var webView: WebView
     private lateinit var status: TextView
-    private var voice: WakeWordService? = null
-    private var bound = false
     private var chime: AudioTrack? = null
-    private var lastWakeAt = 0L
     private var destroyed = false
-
-    private val audioListener = object : WakeWordService.Listener {
-        override fun onCaptureReady(id: Int) {
-            runOnUiThread {
-                if (destroyed) return@runOnUiThread
-                playListeningChime()
-                audioEvent(JSONObject().put("id", id).put("type", "ready"))
-            }
-        }
-        override fun onAudio(id: Int, pcm: ShortArray) {
-            val bytes = ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-            bytes.asShortBuffer().put(pcm)
-            audioEvent(JSONObject().put("id", id).put("type", "audio")
-                .put("pcm", Base64.encodeToString(bytes.array(), Base64.NO_WRAP)))
-        }
-        override fun onError(id: Int, message: String) {
-            audioEvent(JSONObject().put("id", id).put("type", "error").put("message", message))
-        }
-    }
-
-    private val connection = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-            voice = (binder as WakeWordService.LocalBinder).service.also { it.listener = audioListener }
-        }
-        override fun onServiceDisconnected(name: ComponentName) { voice = null }
-    }
-
-    private val wakeReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action != WakeWordService.ACTION_WAKE_DETECTED) return
-            val now = SystemClock.elapsedRealtime()
-            if (now - lastWakeAt < 1500) return
-            lastWakeAt = now
-            hideSystemUi()
-            // Exactly one event. The web handler is mounted above every route and overlay.
-            webView.evaluateJavascript("window.CiscoNavigatorNativeWake && window.CiscoNavigatorNativeWake()", null)
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -103,32 +69,18 @@ class MainActivity : Activity() {
         hideSystemUi()
         configureWebView()
         webView.addJavascriptInterface(NativeBridge(), "CiscoNavigatorAndroid")
-        val filter = IntentFilter(WakeWordService.ACTION_WAKE_DETECTED)
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(wakeReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        else registerReceiver(wakeReceiver, filter)
         prepareChime()
-        requestRuntimePermissions()
         webView.loadUrl(panelUrl())
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        // Read before applying: applying consumes the extras.
-        val modelChanged = listOf("wake_model_name", "wake_model_path").any { intent.hasExtra(it) }
-        if (applyIntentSettings(intent)) {
-            voice?.resetClient()
-            if (modelChanged) voice?.reloadModels()
-            webView.loadUrl(panelUrl())
-        }
+        if (applyIntentSettings(intent)) webView.loadUrl(panelUrl())
     }
 
     override fun onDestroy() {
         destroyed = true
-        unregisterReceiver(wakeReceiver)
-        voice?.listener = null
-        voice?.resetClient()
-        if (bound) unbindService(connection)
         chime?.release()
         webView.destroy()
         super.onDestroy()
@@ -137,11 +89,6 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) hideSystemUi()
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == PERMISSION_REQUEST && hasAudioPermission()) startVoiceService()
     }
 
     override fun onBackPressed() {
@@ -159,22 +106,17 @@ class MainActivity : Activity() {
             setSupportZoom(false)
         }
         webView.webChromeClient = object : WebChromeClient() {
+            // The panel uses neither the microphone nor the camera, and the
+            // app holds no permission for either: whatever a page asks for is refused.
             override fun onPermissionRequest(request: PermissionRequest) {
-                if (trusted(request.origin) && request.resources.all { it == PermissionRequest.RESOURCE_AUDIO_CAPTURE } && hasAudioPermission())
-                    request.grant(request.resources)
-                else request.deny()
+                request.deny()
             }
         }
         webView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = !trusted(request.url)
 
-            override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                voice?.resetClient()
-            }
-
             override fun onPageFinished(view: WebView, url: String) {
                 status.visibility = View.GONE
-                view.evaluateJavascript("window.CiscoNavigatorNative = true", null)
             }
 
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
@@ -205,37 +147,16 @@ class MainActivity : Activity() {
         return uri.scheme == panel.scheme && uri.host == panel.host && uri.port == panel.port
     }
 
-    private fun panelUrl(): String {
-        val configured = getSharedPreferences(PREFS, MODE_PRIVATE).getString("panel_url", DEFAULT_PANEL_URL) ?: DEFAULT_PANEL_URL
-        val parsed = Uri.parse(configured)
-        val builder = parsed.buildUpon()
-        if (parsed.getQueryParameter("nativeWake") == null) builder.appendQueryParameter("nativeWake", "1")
-        return builder.build().toString()
-    }
-
-    private fun requestRuntimePermissions() {
-        val missing = mutableListOf<String>()
-        if (!hasAudioPermission()) missing += Manifest.permission.RECORD_AUDIO
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-            missing += Manifest.permission.POST_NOTIFICATIONS
-        if (missing.isEmpty()) startVoiceService() else requestPermissions(missing.toTypedArray(), PERMISSION_REQUEST)
-    }
-
-    private fun hasAudioPermission() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
-
-    private fun startVoiceService() {
-        val intent = Intent(this, WakeWordService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        if (!bound) bound = bindService(intent, connection, Context.BIND_AUTO_CREATE)
-    }
+    private fun panelUrl(): String =
+        getSharedPreferences(PREFS, MODE_PRIVATE).getString("panel_url", DEFAULT_PANEL_URL) ?: DEFAULT_PANEL_URL
 
     /**
-     * Settings sent with `adb shell am start ... --es <key> <value>`.
+     * The setting sent with `adb shell am start ... --es panel_url <value>`.
      *
      * This activity is exported -- it is the launcher and the HOME screen -- so
      * any app on the device can send it the same intent. The panel URL is not
      * an ordinary setting: its origin is the one this WebView trusts, which is
-     * granted the microphone without asking and handed the native bridge. So a
+     * served the panel's bundled client and handed the native bridge. So a
      * change of ORIGIN is never applied silently. It is put on the screen and
      * applied only when somebody at the device accepts it, which costs one tap
      * when provisioning over adb and stops another app repointing the panel at
@@ -247,44 +168,23 @@ class MainActivity : Activity() {
      */
     private fun applyIntentSettings(intent: Intent?): Boolean {
         if (intent == null) return false
-        val editor = getSharedPreferences(PREFS, MODE_PRIVATE).edit()
         var changed = false
 
         intent.getStringExtra("panel_url")?.trim()?.takeIf { it.isNotEmpty() }?.let { requested ->
             when {
                 !requested.startsWith("https://") -> Log.w(TAG, "Ignoring panel_url: only https:// is accepted")
                 sameOrigin(Uri.parse(requested), Uri.parse(panelUrl())) -> {
-                    editor.putString("panel_url", requested)
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("panel_url", requested).apply()
                     changed = true
                 }
                 else -> confirmPanelUrl(requested)
             }
         }
 
-        intent.getStringExtra("wake_model_name")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            editor.putString("wake_model_name", it)
-            changed = true
-        }
-        intent.getStringExtra("wake_model_path")?.trim()?.takeIf { it.isNotEmpty() }?.let {
-            if (SAFE_ASSET.matches(it)) {
-                editor.putString("wake_model_path", it)
-                changed = true
-            } else {
-                Log.w(TAG, "Ignoring wake_model_path \"$it\": expected the name of an .onnx file in the APK assets")
-            }
-        }
-
-        if (intent.hasExtra(WakeSensitivity.KEY)) {
-            editor.putFloat(WakeSensitivity.KEY, WakeSensitivity.normalizeThreshold(
-                intent.getFloatExtra(WakeSensitivity.KEY, WakeSensitivity.DEFAULT_THRESHOLD)))
-            changed = true
-        }
-
         // Consumed. getIntent() is read again whenever the activity is
         // recreated, and must neither ask a second time nor re-apply a value
         // that has been changed since.
-        for (key in INTENT_KEYS) intent.removeExtra(key)
-        if (changed) editor.apply()
+        intent.removeExtra("panel_url")
         return changed
     }
 
@@ -299,11 +199,10 @@ class MainActivity : Activity() {
             .setTitle("Change the panel's server?")
             .setMessage(
                 "Something on this device asked to load the panel from\n\n$requested\n\n" +
-                    "instead of $current. The page there will be able to use the microphone.",
+                    "instead of $current. This screen will show whatever that server sends.",
             )
             .setPositiveButton("Use $next") { _, _ ->
                 getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("panel_url", requested).apply()
-                voice?.resetClient()
                 if (::webView.isInitialized) webView.loadUrl(panelUrl())
             }
             .setNegativeButton("Keep $current", null)
@@ -311,31 +210,8 @@ class MainActivity : Activity() {
     }
 
     private inner class NativeBridge {
-        @JavascriptInterface fun audioVersion(): Int = 1
-        @JavascriptInterface fun wakeSensitivity(): Int = WakeSensitivity.fromThreshold(
-            getSharedPreferences(PREFS, MODE_PRIVATE).getFloat(WakeSensitivity.KEY, WakeSensitivity.DEFAULT_THRESHOLD))
-        @JavascriptInterface fun setWakeSensitivity(value: Int): Int {
-            val threshold = WakeSensitivity.toThreshold(value)
-            // JavascriptInterface calls run off the UI thread. Report a failed disk write.
-            val saved = getSharedPreferences(PREFS, MODE_PRIVATE).edit().putFloat(WakeSensitivity.KEY, threshold).commit()
-            return if (saved) WakeSensitivity.fromThreshold(threshold) else -1
-        }
-        @JavascriptInterface fun startCapture(id: Int) {
-            runOnUiThread {
-                val service = voice
-                if (service == null) audioListener.onError(id, "Microphone is starting; try again")
-                else service.startCapture(id)
-            }
-        }
-        @JavascriptInterface fun stopCapture(id: Int) { runOnUiThread { voice?.stopCapture(id) } }
-        @JavascriptInterface fun setWakePaused(paused: Boolean) { runOnUiThread { voice?.setPaused(paused) } }
-        @JavascriptInterface fun playTimerAlert() { runOnUiThread { if (!destroyed) playListeningChime() } }
-    }
-
-    private fun audioEvent(event: JSONObject) {
-        runOnUiThread {
-            if (!destroyed) webView.evaluateJavascript("window.CiscoNavigatorNativeAudio && window.CiscoNavigatorNativeAudio($event)", null)
-        }
+        /** A timer on the panel has ended. Called every two seconds until it is dismissed. */
+        @JavascriptInterface fun playTimerAlert() { runOnUiThread { if (!destroyed) playChime() } }
     }
 
     private fun prepareChime() {
@@ -360,10 +236,9 @@ class MainActivity : Activity() {
         }.onFailure { Log.e(TAG, "Chime initialization failed", it) }
     }
 
-    private fun playListeningChime() {
+    private fun playChime() {
         runCatching {
             chime?.apply { stop(); reloadStaticData(); setPlaybackHeadPosition(0); play() }
-            Log.i(TAG, "Listening chime started")
         }.onFailure { Log.e(TAG, "Chime playback failed", it) }
     }
 

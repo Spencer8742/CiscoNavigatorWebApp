@@ -327,22 +327,9 @@ html[data-look='ambient'] .nav-item-marker {
   display: none;
 }
 
-html[data-look='ambient'] .nav[data-pos] .nav-assist {
-  width: var(--touch-min);
-  height: var(--touch-min);
-  margin-top: 0.25rem;
-  background: var(--surface-3);
-}
-
-html[data-look='ambient'] .nav[data-pos='bottom'] .nav-assist {
-  margin-top: 0;
-  margin-left: 0.25rem;
-}
-
 /* The connection dot sits right under the last key, not pushed to the far
    end of a rail the dock no longer is. */
-html[data-look='ambient'] .nav[data-pos='left'] .nav-status,
-html[data-look='ambient'] .nav[data-pos='left'] .nav-assist + .nav-status {
+html[data-look='ambient'] .nav[data-pos='left'] .nav-status {
   margin-top: 0;
   width: var(--touch-min);
   height: 1.25rem;

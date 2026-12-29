@@ -5,13 +5,12 @@ import { build } from 'esbuild';
 /**
  * Timers set by hand, and read from across the room.
  *
- * The timer popup used to open one way: somebody asked Assist for a timer.
- * A Room Navigator has no microphone, so on one the popup could not be
- * opened and a timer could not be set. Two things changed that, and each
- * is wrong quietly if it is wrong:
+ * The timer popup has no place in the navigation, and nothing to ask for
+ * it out loud. Two things reach it, and each is wrong quietly if it is
+ * wrong:
  *
  *  - Home has a key that opens the popup, and shows the countdown once a
- *    timer is running. Lose it and the Navigator is back to no timers.
+ *    timer is running. Lose it and no panel can set a timer at all.
  *  - The idle screen shows the countdown, so a running timer no longer
  *    keeps the panel from idling. Get that half wrong and either the panel
  *    never idles, or it idles with the popup still drawn over the photo.

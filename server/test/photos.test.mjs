@@ -1072,6 +1072,61 @@ describe('panel preferences', () => {
     await third.stop();
   });
 
+  test('a panel keeps the pages of Controls it was given, and no other panel loses any', async () => {
+    rmSync(PREFS_FILE, { force: true });
+    const first = await isolated();
+
+    const desk = new PhotoPanel(first.panel.port, 'desk');
+    const kitchen = new PhotoPanel(first.panel.port, 'kitchen');
+    await desk.connect();
+    await kitchen.connect();
+
+    assert.equal(desk.prefs.shownControlPages, null, 'a panel starts with every page of Controls');
+
+    // The Navigator beside the Desk Pro is given that device's page and nothing else.
+    desk.send({ t: 'pref', id: 1, key: 'shownControlPages', value: ['desk-pro'] });
+    desk.send({ t: 'pref', id: 2, key: 'visiblePages', value: ['controls'] });
+    await sleep(300);
+
+    assert.deepEqual(desk.prefs.shownControlPages, ['desk-pro'], 'the panel that chose is told it took');
+    assert.equal(kitchen.prefs.shownControlPages, null, 'and the kitchen still has every page');
+
+    desk.close();
+    kitchen.close();
+    await first.stop();
+
+    const second = await isolated();
+    const deskAgain = new PhotoPanel(second.panel.port, 'desk');
+    const kitchenAgain = new PhotoPanel(second.panel.port, 'kitchen');
+    await deskAgain.connect();
+    await kitchenAgain.connect();
+
+    assert.deepEqual(deskAgain.prefs.shownControlPages, ['desk-pro'], 'still only the Desk Pro after a restart');
+    assert.deepEqual(deskAgain.prefs.visiblePages, ['controls'], 'on a panel that is still only Controls');
+    assert.equal(kitchenAgain.prefs.shownControlPages, null);
+
+    // None at all is a choice, and not the same one as "all of them".
+    deskAgain.send({ t: 'pref', id: 3, key: 'shownControlPages', value: [] });
+    await sleep(300);
+    assert.deepEqual(deskAgain.prefs.shownControlPages, []);
+    deskAgain.close();
+    kitchenAgain.close();
+    await second.stop();
+
+    const third = await isolated();
+    const deskThird = new PhotoPanel(third.panel.port, 'desk');
+    await deskThird.connect();
+    assert.deepEqual(deskThird.prefs.shownControlPages, [], 'an empty list comes back empty, not as every page');
+
+    // And null puts every page back, future ones included.
+    deskThird.send({ t: 'pref', id: 4, key: 'shownControlPages', value: null });
+    await sleep(300);
+    assert.equal(deskThird.prefs.shownControlPages, null);
+
+    deskThird.close();
+    await third.stop();
+  });
+
   test('a panel put into room mode stays in its room, and no other panel follows it there', async () => {
     rmSync(PREFS_FILE, { force: true });
     const first = await isolated();
@@ -1420,10 +1475,14 @@ media: { players: [] }
     await t.stop();
   });
 
-  test('turning the microphone off is per panel, and survives a reconnect', async () => {
+  test('a switch is per panel and survives a reconnect, and the microphone is no longer one', async () => {
     /*
-     * A panel in a bedroom with its microphone off must stay off after the
-     * container restarts, and must not silence the kitchen panel with it.
+     * A panel in a bedroom with its timer key hidden must stay that way after
+     * the container restarts, and must not hide the kitchen panel's with it.
+     *
+     * The switch this used to be told with was the microphone's. Voice is
+     * gone, and so is that preference: no panel is sent one, and a panel
+     * still running the old page that writes it is refused, not stored.
      */
     rmSync(PREFS_FILE, { force: true });
     const t = await isolated();
@@ -1433,18 +1492,23 @@ media: { players: [] }
     await bedroom.connect();
     await kitchen.connect();
 
-    assert.equal(bedroom.prefs.alwaysListening, true, 'listening is on by default');
+    assert.equal(bedroom.prefs.homeTimer, true, 'the timer key is shown by default');
 
-    bedroom.send({ t: 'pref', id: 1, key: 'alwaysListening', value: false });
-    await waitFor(() => bedroom.prefs.alwaysListening === false, 'the bedroom microphone to go off');
+    bedroom.send({ t: 'pref', id: 1, key: 'homeTimer', value: false });
+    await waitFor(() => bedroom.prefs.homeTimer === false, 'the bedroom timer key to go');
 
     await sleep(200);
-    assert.equal(kitchen.prefs.alwaysListening, true, 'the kitchen panel keeps listening');
+    assert.equal(kitchen.prefs.homeTimer, true, 'the kitchen panel keeps its key');
 
     bedroom.close();
     const again = new PhotoPanel(t.panel.port, 'bedroom');
     await again.connect();
-    assert.equal(again.prefs.alwaysListening, false, 'still off after reconnecting');
+    assert.equal(again.prefs.homeTimer, false, 'still off after reconnecting');
+
+    assert.equal('alwaysListening' in again.prefs, false, 'there is no microphone switch to send');
+    again.send({ t: 'pref', id: 2, key: 'alwaysListening', value: false });
+    await waitFor(() => again.errors.some((error) => error.ref === 2), 'the microphone switch to be refused');
+    assert.equal('alwaysListening' in again.prefs, false, 'and nothing was stored');
 
     again.close();
     kitchen.close();
@@ -1623,6 +1687,14 @@ media:
       ['shownDevices', ['']],
       ['shownDevices', ['y'.repeat(65)]],
       ['shownDevices', Array.from({ length: 33 }, (_, i) => `tv-${i}`)],
+      // Which pages of Controls a panel has: the same.
+      ['shownControlPages', 'desk-pro'],
+      ['shownControlPages', { 0: 'desk-pro' }],
+      ['shownControlPages', ['desk-pro', 'desk-pro']],
+      ['shownControlPages', ['desk-pro', 42]],
+      ['shownControlPages', ['']],
+      ['shownControlPages', ['p'.repeat(65)]],
+      ['shownControlPages', Array.from({ length: 33 }, (_, i) => `page-${i}`)],
       // Which Plex libraries a panel has: the same.
       ['plexLibraries', '1'],
       ['plexLibraries', ['1', '1']],
@@ -1662,7 +1734,6 @@ media:
     assert.deepEqual(
       Object.keys(t.panel.prefs).sort(),
       [
-        'alwaysListening',
         'backdropScene',
         'backdropSlot',
         'homeDate',
@@ -1700,6 +1771,7 @@ media:
         'roomSpeaker',
         'screensaverMode',
         'showSettings',
+        'shownControlPages',
         'shownDevices',
         'theme',
         'visiblePages',
@@ -1722,6 +1794,7 @@ media:
     assert.equal(t.panel.prefs.plexLibraries, null, 'nor did a list that is not one take a library off the page');
     assert.equal(t.panel.prefs.lastDevice, null, 'no device id that is not one was remembered');
     assert.equal(t.panel.prefs.shownDevices, null, 'and the panel still has every device');
+    assert.equal(t.panel.prefs.shownControlPages, null, 'and every page of Controls');
     assert.equal(t.panel.prefs.rememberPage, true, 'and the string "true" was refused');
     assert.equal(t.panel.prefs.roomMode, null, 'nothing that is not a room id put the panel in room mode');
     assert.equal(t.panel.prefs.roomSpeaker, null, 'or gave the room a speaker');

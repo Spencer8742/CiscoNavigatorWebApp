@@ -7,7 +7,16 @@ import { Icon, hasIcon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { pagesDocked } from '~/components/Nav.tsx';
 import { Slider } from '~/components/Slider.tsx';
-import { controlPage, kiosk, markActivity, narrow, openEntity, openSources, prefs } from '~/state/ui.ts';
+import {
+  controlPage,
+  kiosk,
+  markActivity,
+  narrow,
+  openEntity,
+  openSources,
+  panelControlPages,
+  prefs,
+} from '~/state/ui.ts';
 import { entity, peekEntity } from '~/state/entities.ts';
 import {
   displayStateOf,
@@ -72,7 +81,10 @@ import type { KeyLightState, PageButton } from '@shared/protocol.ts';
  * thing this screen exists to not need.
  */
 export function Controls() {
-  const pages = controlPages.value;
+  // The pages this panel was given, which is all of them unless somebody
+  // chose (Settings → Pages). The strip, the dock and the page shown all
+  // come from this list, so a page left out cannot be reached from here.
+  const pages = panelControlPages.value;
 
   if (pages.length === 0) {
     return (
@@ -85,12 +97,21 @@ export function Controls() {
           <FullScreenLock />
         </div>
         <div class="screen-body scroll">
-          <Empty icon="grid" title="No control pages configured">
-            Add a <code>controls:</code> section to <code>config/dashboard.yaml</code>.
-            A page is a list of buttons, each one a command to a Cisco device, a
-            TV or Samsung display, an Apple TV or a Mac, a Home Assistant scene or webhook, or an
-            Elgato Key Light.
-          </Empty>
+          {controlPages.value.length === 0 ? (
+            <Empty icon="grid" title="No control pages configured">
+              Add a <code>controls:</code> section to <code>config/dashboard.yaml</code>.
+              A page is a list of buttons, each one a command to a Cisco device, a
+              TV or Samsung display, an Apple TV or a Mac, a Home Assistant scene or webhook, or an
+              Elgato Key Light.
+            </Empty>
+          ) : (
+            // Not somewhere the navigation leads — Controls is not a page
+            // while the panel has none of its pages — but a list can be
+            // emptied from another browser while this screen is up.
+            <Empty icon="grid" title="No Controls page on this panel">
+              Choose the pages this panel has in Settings → Pages.
+            </Empty>
+          )}
         </div>
       </div>
     );

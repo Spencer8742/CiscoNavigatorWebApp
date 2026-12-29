@@ -1,7 +1,9 @@
 import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { config, ui } from '~/config/index.ts';
+import { config, controlPages, ui } from '~/config/index.ts';
 import {
+  controlPageShown,
+  controlsPage,
   devicePage,
   deviceShown,
   health,
@@ -18,7 +20,6 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { SettingsSection as Section } from '~/components/SettingsSection.tsx';
 import { DeviceSettings } from '~/components/DeviceSettings.tsx';
-import { WakeSettings } from '~/components/WakeSettings.tsx';
 import { NotificationSettings } from '~/components/NotificationSettings.tsx';
 import { PlexSettings } from '~/components/PlexSettings.tsx';
 import { PanelSettings } from '~/components/PanelSettings.tsx';
@@ -28,7 +29,6 @@ import { reloadAllPanels, setDeviceEnabled, setPref } from '~/net/socket.ts';
 import { getPanelId, isSetup, reloadPanel } from '~/net/auth.ts';
 import { panelLabel, panelList } from '~/state/setup.ts';
 import { pushStatus } from '~/net/push.ts';
-import { readWakeSensitivity } from '~/assist/native.ts';
 import {
   BACKDROP_SCENES,
   BOOLEAN_PREFS,
@@ -72,7 +72,7 @@ import { deviceInfo, heapInfo } from '~/lib/device.ts';
  * behind the key at the end of its heading (`SettingsSection`).
  */
 
-type SettingsTab = 'look' | 'idle' | 'pages' | 'rooms' | 'room' | 'devices' | 'plex' | 'voice' | 'panels' | 'status';
+type SettingsTab = 'look' | 'idle' | 'pages' | 'rooms' | 'room' | 'devices' | 'plex' | 'notify' | 'panels' | 'status';
 
 interface TabSpec {
   id: SettingsTab;
@@ -124,22 +124,11 @@ export function Settings() {
   const stale = backendVersion !== undefined && backendVersion !== __APP_VERSION__;
   const link = linkStatus.value;
 
-  // A part with nothing in it is not listed. A Room Navigator has no
-  // microphone switch, no wake word and nothing to notify, so it has no
-  // Voice part at all rather than an empty one.
-  //
-  // Setting a panel up from elsewhere, the device that matters is the
-  // panel's and not this one: its microphone switch is offered unless the
-  // panel is known to be a Navigator, and nothing else is, since the wake
-  // word's tuning and the permission to notify belong to a device and can
-  // only be given on it.
-  const setup = isSetup();
-  const microphone = setup ? remotePanel()?.about?.device !== 'navigator' : !dev.isRoomNavigator;
-  const voice = setup
-    ? microphone
-    : microphone ||
-      pushStatus.value !== 'unsupported' ||
-      (prefs.value.alwaysListening && readWakeSensitivity() !== null);
+  // A part with nothing in it is not listed. Notifications are a device's
+  // own: a wall panel is the screen rather than something to notify, and
+  // permission to notify can only be given on the device itself, so neither
+  // RoomOS nor a browser setting another panel up has the part at all.
+  const notify = !isSetup() && pushStatus.value !== 'unsupported';
 
   const tabs: TabSpec[] = [
     { id: 'look', label: 'Appearance', icon: 'sun' },
@@ -151,7 +140,7 @@ export function Settings() {
     { id: 'room', label: 'Room mode', icon: 'sofa' },
     { id: 'devices', label: 'Devices', icon: 'tv' },
     ...(plex ? [{ id: 'plex' as const, label: 'Plex', icon: 'plex' }] : []),
-    ...(voice ? [{ id: 'voice' as const, label: 'Voice & alerts', icon: 'mic' }] : []),
+    ...(notify ? [{ id: 'notify' as const, label: 'Notifications', icon: 'bell' }] : []),
     // Every panel, and the way in to set one up from here. A browser's part:
     // see components/PanelSettings.tsx for why a RoomOS device has none.
     ...(dev.isRoomOS ? [] : [{ id: 'panels' as const, label: 'Panels', icon: 'desktop' }]),
@@ -227,8 +216,8 @@ export function Settings() {
             <DevicesPane plex={plex} />
           ) : tab === 'plex' ? (
             <PlexSettings />
-          ) : tab === 'voice' ? (
-            <VoicePane microphone={microphone} />
+          ) : tab === 'notify' ? (
+            <NotificationSettings />
           ) : tab === 'panels' ? (
             <PanelSettings />
           ) : (
@@ -452,6 +441,7 @@ function PagesPane({ plex }: { plex: boolean }) {
   const arranged = Object.keys(prefs.value.pageLayouts).length;
   const panel = getPanelId();
   const room = roomModeRoom.value;
+  const controls = controlPages.value;
 
   return (
     <>
@@ -479,6 +469,44 @@ function PagesPane({ plex }: { plex: boolean }) {
           ))}
         </div>
       </Section>
+
+      {/* One page is not a choice: there is nothing to keep a panel to. */}
+      {controls.length > 1 ? (
+        <Section
+          title="Controls pages on this panel"
+          help={
+            <>
+              <p>
+                Which pages of Controls this panel has. A page switched off here is gone from this
+                panel: off the strip across the top of Controls, off the dock, and not somewhere a
+                notification or a restart can bring it back to. Each panel keeps its own choice, and
+                the pages themselves are untouched for every other panel.
+              </p>
+              <p>
+                <strong>To keep a panel to one device</strong> — a Navigator beside a Desk Pro, say —
+                leave that page on here and <strong>Controls</strong> the only one on under Visible
+                pages. The panel is then that page and nothing else: no strip of pages, no
+                navigation bar, nowhere to wander to. Turn <strong>Show Settings</strong> off as
+                well and the only way out is the press-and-hold described below.
+              </p>
+            </>
+          }
+        >
+          <div class="settings-page-grid" role="group" aria-label="Controls pages">
+            {controls.map((page) => (
+              <ControlPageToggle key={page.id} id={page.id} name={page.name} all={controls.map((p) => p.id)} />
+            ))}
+          </div>
+          {/* Every page off takes Controls out of the navigation, and a switch
+              that makes another switch do nothing needs saying. */}
+          {controls.some((page) => controlPageShown(page.id)) ? null : (
+            <p class="settings-note">
+              With every page off, this panel has no Controls page at all, whatever Visible pages
+              says.
+            </p>
+          )}
+        </Section>
+      ) : null}
 
       <Section
         title="This panel"
@@ -624,41 +652,6 @@ function DevicesPane({ plex }: { plex: boolean }) {
           <OverlayToggle pref="meetingPromptEverywhere" what="meeting prompt" label="Show over every screen" />
         </div>
       </Section>
-    </>
-  );
-}
-
-/** The microphone, the wake word and notifications: none of them on a Room Navigator. */
-function VoicePane({ microphone }: { microphone: boolean }) {
-  return (
-    <>
-      {microphone ? (
-        <Section
-          title="Microphone"
-          help={
-            <p>
-              Listens for the wake word so you can talk to Assist hands-free. Turn it off and this
-              panel stops using the microphone altogether — the Assist button in the navigation is
-              disabled until it is turned back on.
-            </p>
-          }
-        >
-          <div class="settings-page-grid" role="group" aria-label="Microphone">
-            <OverlayToggle pref="alwaysListening" what="microphone" label="Always listening" />
-          </div>
-        </Section>
-      ) : null}
-      {isSetup() ? (
-        <p class="settings-note">
-          How sensitive the wake word is, and whether the device may show notifications, are kept
-          by the device itself and can only be set on it. A Room Navigator has neither.
-        </p>
-      ) : (
-        <>
-          {prefs.value.alwaysListening ? <WakeSettings /> : null}
-          <NotificationSettings />
-        </>
-      )}
     </>
   );
 }
@@ -895,8 +888,12 @@ const PAGE_LABELS: Record<PanelPage, string> = {
 function PageToggle({ page }: { page: PanelPage }) {
   const active = prefs.value.visiblePages.includes(page);
   // The device page goes by the name it has in the navigation, which is the
-  // device's own on a panel that was given one.
-  const label = page === 'apple-tv' ? devicePage.value.label : PAGE_LABELS[page];
+  // device's own on a panel that was given one. Controls likewise, on a
+  // panel that was given one page of it.
+  const label =
+    page === 'apple-tv' ? devicePage.value.label
+    : page === 'controls' ? controlsPage.value.label
+    : PAGE_LABELS[page];
   const toggle = () => {
     const visiblePages = active
       ? prefs.value.visiblePages.filter((item) => item !== page)
@@ -928,6 +925,24 @@ function DeviceShownToggle({ device, all }: { device: PlaybackDevice; all: strin
       ariaLabel={`${device.name} ${active ? 'shown' : 'hidden'}`}
     >
       <span class="truncate">{device.name}</span>
+      <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
+    </Pressable>
+  );
+}
+
+/** Whether this panel has one of the pages of Controls. */
+function ControlPageToggle({ id, name, all }: { id: string; name: string; all: string[] }) {
+  const active = controlPageShown(id);
+  return (
+    <Pressable
+      class={active ? 'settings-page is-active' : 'settings-page'}
+      // The same list rule as the playback devices: every page on is stored
+      // as no list, so a page added to the config later arrives switched on.
+      onPress={() => setPref('shownControlPages', shownDevicesAfter(prefs.value.shownControlPages, all, id))}
+      ariaPressed={active}
+      ariaLabel={`${name} ${active ? 'shown' : 'hidden'}`}
+    >
+      <span class="truncate">{name}</span>
       <span class="settings-page-state">{active ? 'On' : 'Off'}</span>
     </Pressable>
   );

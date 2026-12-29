@@ -1,5 +1,5 @@
 import { effect } from '@preact/signals';
-import { controlPages, roomsById } from '~/config/index.ts';
+import { roomsById } from '~/config/index.ts';
 import { isSetup } from '~/net/auth.ts';
 import { setPref } from '~/net/socket.ts';
 import { selectedAppleTv } from '~/state/controls.ts';
@@ -9,6 +9,7 @@ import {
   isRouteVisible,
   markActivity,
   navigate,
+  panelControlPages,
   prefs,
   route,
   socketState,
@@ -35,7 +36,7 @@ import type { PanelPage } from '@shared/protocol.ts';
  * | the macro page | `controlPage` | which page of Controls |
  *
  * Sheets are not on that list and should not join it. `openEntity`,
- * `openSources`, the timer and Assist sheets are modal: a panel that boots
+ * `openSources` and the timer sheet are modal: a panel that boots
  * with a dialog over the screen has not restored anything, it has come up
  * broken, and on a wall there is nobody to dismiss it.
  *
@@ -112,7 +113,7 @@ function applyGo(): void {
   if (!go) return;
   const [kind, id] = go.split(':', 2);
   if (kind !== 'controls') return;
-  if (id && controlPages.peek().some((p) => p.id === id)) controlPage.value = id;
+  if (id && panelControlPages.peek().some((p) => p.id === id)) controlPage.value = id;
   navigate('controls');
   // A tap on a notification is somebody at the panel: out of the screensaver.
   markActivity();
@@ -157,7 +158,7 @@ function pageOf(value: string): PanelPage | null {
 function applyStored(): void {
   const stored = prefs.peek();
 
-  if (stored.lastControlPage && controlPages.peek().some((p) => p.id === stored.lastControlPage)) {
+  if (stored.lastControlPage && panelControlPages.peek().some((p) => p.id === stored.lastControlPage)) {
     controlPage.value = stored.lastControlPage;
   }
 

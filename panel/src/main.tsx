@@ -1,6 +1,4 @@
 import { render } from 'preact';
-import { effect } from '@preact/signals';
-import { setNativeWakePaused } from '~/assist/native.ts';
 import { App } from '~/app.tsx';
 import { SetupBar } from '~/components/SetupBar.tsx';
 import { initAuth, isSetup } from '~/net/auth.ts';
@@ -15,7 +13,6 @@ import { startPlaceMemory } from '~/state/place.ts';
 import { startPlexAutoSkip, startPlexPauseHold } from '~/state/plex.ts';
 import { startTheme } from '~/state/theme.ts';
 import { startTimers } from '~/state/timers.ts';
-import { assistWakePaused, openAssistAndListen, prefs } from '~/state/ui.ts';
 
 import '~/styles/tokens.css';
 import '~/styles/base.css';
@@ -93,28 +90,6 @@ startWatchDim();
 connect();
 // After connect(): registering the worker is the least urgent thing at boot.
 startPush();
-
-function startAssistFromNativeWake(): void {
-  const now = performance.now();
-  if (now - lastNativeWake < 1000) return;
-  lastNativeWake = now;
-  openAssistAndListen();
-}
-
-let lastNativeWake = -Infinity;
-// The Android wrapper listens for the wake word itself; turning the
-// microphone off in Settings holds it paused for as long as it stays off.
-effect(() => setNativeWakePaused(assistWakePaused.value || !prefs.value.alwaysListening || isSetup()));
-
-declare global {
-  interface Window {
-    CiscoNavigatorNative?: boolean;
-    CiscoNavigatorNativeWake?: () => void;
-  }
-}
-
-window.CiscoNavigatorNativeWake = startAssistFromNativeWake;
-window.addEventListener('navigator-native-wake', startAssistFromNativeWake);
 
 /**
  * Wake handling.

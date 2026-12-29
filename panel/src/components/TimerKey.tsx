@@ -7,10 +7,8 @@ import { openTimerPopup } from '~/state/ui.ts';
 /**
  * The timers at a glance: Home's key, and the countdown on the idle screen.
  *
- * Both are the way into the timer popup as well as a readout of it. The
- * popup used to open only for somebody who asked out loud, and a Navigator
- * has no microphone to ask with (app.tsx), so on one a timer could not be
- * set at all.
+ * Both are the way into the timer popup as well as a readout of it: the
+ * popup has no place in the navigation, so these two are how it is reached.
  *
  * Each is a leaf on purpose. A running timer moves once a second
  * (state/timers.ts `timerNow`), and that is the only thing here that does:

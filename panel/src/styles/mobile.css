@@ -33,8 +33,7 @@ html[data-scroll='native'] .browse-filters,
 html[data-scroll='native'] .apple-tv-switcher,
 html[data-scroll='native'] .settings-tabs,
 html[data-scroll='native'] .devtile-list,
-html[data-scroll='native'] .plex-shelf,
-html[data-scroll='native'] .assist-exchange {
+html[data-scroll='native'] .plex-shelf {
   touch-action: auto;
 }
 
@@ -264,7 +263,7 @@ html[data-scroll='native'] .assist-exchange {
 
    30rem in a media query is 480px (media queries use the browser's 16px, not
    the root scale), so the 800x480 Nest Hub lands here too — on purpose. Its
-   labelled rail was ~540px in 480 and cut off Photos, Settings and Assist,
+   labelled rail was ~540px in 480 and cut off Photos and Settings,
    which nothing could scroll back into view. Icons only, it fits. */
 @media (max-height: 30rem) and (min-width: 34.0625rem) {
   .shell {
@@ -293,12 +292,6 @@ html[data-scroll='native'] .assist-exchange {
 
   .nav[data-pos='left'] .nav-item-label {
     display: none;
-  }
-
-  .nav[data-pos='left'] .nav-assist {
-    flex: 0 0 auto;
-    width: var(--touch-min);
-    height: var(--touch-min);
   }
 
   .nav[data-pos='left'] .nav-status {

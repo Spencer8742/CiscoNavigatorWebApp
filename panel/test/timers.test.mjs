@@ -102,8 +102,7 @@ test('timer ids stay unique with no crypto at all', () => {
 
 /* ── Set by hand ──────────────────────────────────────────────────────────
    The popup's keypad, and which timer Home's key and the idle screen lead
-   with. A Navigator has no microphone, so these are the only way a timer is
-   set or read on one. */
+   with: the only way a timer is set or read. */
 
 const typed = (...keys) => keys.reduce((entry, key) => typeDigits(entry, key), '');
 

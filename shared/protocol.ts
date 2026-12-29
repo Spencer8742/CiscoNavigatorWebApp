@@ -482,50 +482,6 @@ export interface QueuePage {
 
 export type BrowseResult = BrowseList | BrowseGroups | QueuePage;
 
-/* ── Assist ───────────────────────────────────────────────────────────── */
-
-export type PanelCommand =
-  | { type: 'cancel-assist' }
-  | { type: 'timer-start'; durationMs: number; label?: string }
-  | { type: 'timer-control'; operation: 'pause' | 'resume' | 'cancel'; label?: string; all?: boolean }
-  | { type: 'timer-show' };
-
-export interface AssistResult {
-  /** A panel-owned action, intercepted before Home Assistant intent execution. */
-  panelCommand?: PanelCommand;
-  /** What the panel sent, echoed back so overlapping requests cannot confuse the UI. */
-  text: string;
-  /** Human-readable response from Home Assistant, when the agent returned one. */
-  speech: string | null;
-  /** Proxied TTS audio path on this origin, when the active Assist pipeline produced one. */
-  audioUrl?: string | null;
-  /** Keep multi-turn Assist context on this panel. */
-  conversationId: string | null;
-  /** HA response type, e.g. "action_done" or "query_answer". */
-  responseType: string | null;
-  /** False when HA understood the words but failed to complete the request. */
-  success: boolean;
-}
-
-export interface WeatherForecastDay {
-  /** Calendar date in the configured home timezone, not the panel's timezone. */
-  date: string;
-  available: boolean;
-  condition: string | null;
-  high: number | null;
-  low: number | null;
-  rainChance: number | null;
-}
-
-export interface WeatherForecast {
-  entityId: string;
-  temperatureUnit: string;
-  timezone: string;
-  fetchedAt: string;
-  /** Today and the following two calendar days. Missing days are explicit. */
-  days: WeatherForecastDay[];
-}
-
 /* ── Music commands ────────────────────────────────────────────────────── */
 
 /** What to do with the queue when playing something new. */
@@ -1620,8 +1576,6 @@ export type ServerMessage =
   | { t: 'plex'; ref: number; result: PlexResult }
   /** Answer to a `seerr` request. A refusal is an `error` with the same `ref`. */
   | { t: 'seerr'; ref: number; result: SeerrResult }
-  /** Answer to an Assist request. `ref` matches the request's id. */
-  | { t: 'assist'; ref: number; result: AssistResult }
   /**
    * Reload the page.
    *
@@ -1713,22 +1667,6 @@ export type ClientMessage =
    */
   | { t: 'link'; id: number; sid: number; op: 'begin' | 'poll' | 'forget' }
   /**
-   * Send text to Home Assistant Assist.
-   *
-   * Voice capture happens locally on the panel when the browser supports it;
-   * the backend receives text only and forwards it over the existing HA
-   * WebSocket, so HA credentials never leave this process.
-   */
-  | {
-      t: 'assist';
-      id: number;
-      text: string;
-      panelCommands?: boolean;
-      language?: string;
-      agentId?: string;
-      conversationId?: string;
-    }
-  /**
    * Run a macro button from `controls.pages`.
    *
    * Carries the button's ID and nothing else — no URL, no command line,
@@ -1813,6 +1751,8 @@ export type ClientMessage =
    * `visiblePages`, or null for every one of them.
    */
   | { t: 'pref'; id: number; key: 'shownDevices'; value: string[] | null }
+  /** Which pages of Controls this panel has: the whole list, or null for every one of them. */
+  | { t: 'pref'; id: number; key: 'shownControlPages'; value: string[] | null }
   /** Which Plex libraries this panel has: the whole list, or null for every one of them. */
   | { t: 'pref'; id: number; key: 'plexLibraries'; value: string[] | null }
   /** Which Apple TV is this panel's, for Plex. Null to let the panel work it out. */
@@ -2042,8 +1982,8 @@ export interface PanelPrefs {
   /** Show the weather on the Home screen. */
   homeWeather: boolean;
   /**
-   * Show the timer key on the Home screen: the way into the timer popup on a
-   * panel with no microphone to ask with, and the countdown once one is set.
+   * Show the timer key on the Home screen: the way into the timer popup, and
+   * the countdown once a timer is set.
    */
   homeTimer: boolean;
   /**
@@ -2076,17 +2016,6 @@ export interface PanelPrefs {
    * breaking into the photos or the Lights page there is an interruption.
    */
   meetingPromptEverywhere: boolean;
-  /**
-   * Let the microphone listen for the wake word, and let the Assist button
-   * open it.
-   *
-   * On by default, which is how voice has always behaved. Off turns the
-   * microphone off entirely on this panel: no wake word listening (in the
-   * browser or the Android wrapper), and the Assist button in the navigation
-   * is shown disabled rather than hidden, so it is obvious the panel is not
-   * listening and where to look to change that.
-   */
-  alwaysListening: boolean;
   /**
    * The page this panel was last on, or null if it has not been anywhere.
    *
@@ -2150,6 +2079,26 @@ export interface PanelPrefs {
    * `apple-tv` entry of `visiblePages`, separately.
    */
   shownDevices: string[] | null;
+  /**
+   * The pages of Controls this panel has.
+   *
+   * `visiblePages` keeps a panel to Controls; this keeps it to a page of
+   * Controls. A Navigator beside a Desk Pro lists that device's page and
+   * nothing else, and with Controls the only visible page it is that one
+   * screen: no strip of pages across the top, no dock, nowhere to wander to.
+   * A page left out is not on the strip or the dock and cannot be come back
+   * to, by a remembered place or a notification's link.
+   *
+   * A page is named by its `controls.pages` id. Ids out of the user's YAML,
+   * so — like `shownDevices` — they are checked for shape here and for
+   * meaning by the panel.
+   *
+   * `null`, the default, is every page, including ones added to the config
+   * later. A list is exactly that list, and one that names no page the
+   * config still has takes Controls out of the navigation, as a panel with
+   * no device loses the device page.
+   */
+  shownControlPages: string[] | null;
   /**
    * What plays Plex in the room this panel is in — where Plex plays when
    * somebody presses Play without choosing, whose controls the Plex page
@@ -2486,12 +2435,12 @@ export const DEFAULT_PREFS: PanelPrefs = {
   showSettings: true,
   rememberPage: true,
   meetingPromptEverywhere: false,
-  alwaysListening: true,
   lastPage: null,
   lastRoom: null,
   lastControlPage: null,
   lastDevice: null,
   shownDevices: null,
+  shownControlPages: null,
   plexRoom: null,
   plexShowOnTv: true,
   plexAutoSkip: false,
@@ -2512,6 +2461,9 @@ export const DEFAULT_PREFS: PanelPrefs = {
 
 /** How many device screens a panel may name. A house has a handful of televisions. */
 export const SHOWN_DEVICES_MAX = 32;
+
+/** How many pages of Controls a panel may name. A config has a handful. */
+export const SHOWN_CONTROL_PAGES_MAX = 32;
 
 /** The most Plex libraries a panel can list as its own. A server has a handful. */
 export const PLEX_LIBRARIES_MAX = 32;
@@ -2565,7 +2517,6 @@ export const BOOLEAN_PREFS = [
   'showSettings',
   'rememberPage',
   'meetingPromptEverywhere',
-  'alwaysListening',
   'layoutEditing',
   'plexShowOnTv',
   'plexAutoSkip',

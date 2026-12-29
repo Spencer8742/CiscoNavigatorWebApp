@@ -76,8 +76,6 @@ export { SmapiClient, SmapiError } from '~/sonos/smapi.ts';
 export { accountsFromUris } from '~/sonos/services.ts';
 export { sonosUri, spotifyRef, imageOf, parseEmbed, SpotifySearch, spotifyAccountsIn } from '~/sonos/spotify.ts';
 export { UriRegistry } from '~/sonos/uris.ts';
-export { parsePanelCommand, parseTimerDuration, panelCommandResult } from '~/assist/commands.ts';
-export { WeatherForecasts, normalizeForecast } from '~/ha/weather.ts';
 
 /*
  * Plex, for the same reason as the Cast pieces: playing something is one

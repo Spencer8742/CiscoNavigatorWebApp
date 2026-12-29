@@ -1,18 +1,17 @@
 import { computed } from '@preact/signals';
 import { hasIcon, Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
-import { controlPages, ui } from '~/config/index.ts';
-import { deviceInfo } from '~/lib/device.ts';
-import { isSetup } from '~/net/auth.ts';
+import { ui } from '~/config/index.ts';
 import {
   controlPage,
+  controlsPage,
   devicePage,
   linkStatus,
   markActivity,
   narrow,
   navHidden,
   navigate,
-  openAssistAndListen,
+  panelControlPages,
   prefs,
   roomModeRoom,
   route,
@@ -66,7 +65,6 @@ export function Nav() {
   const pos = narrow.value ? 'bottom' : ui.value.navPosition;
   const active = route.value;
   const status = linkStatus.value;
-  const listening = prefs.value.alwaysListening;
 
   return (
     <nav class="nav" data-pos={pos} aria-label="Primary">
@@ -76,10 +74,17 @@ export function Nav() {
         // And in room mode the first item is the room: it is the screen
         // that stands where Home does, and "Home" is not what it is.
         const room = r === 'home' ? roomModeRoom.value : null;
-        const label = room ? room.name : r === 'apple-tv' ? devicePage.value.label : LABELS[r];
+        // Controls is named for the one page of it this panel was given.
+        const only = r === 'controls' ? controlsPage.value : null;
+        const label = room ? room.name
+          : r === 'apple-tv' ? devicePage.value.label
+          : only ? only.label
+          : LABELS[r];
         const icon = room
           ? hasIcon(room.icon) ? room.icon : 'rooms'
-          : r === 'apple-tv' ? devicePage.value.icon : ICONS[r];
+          : r === 'apple-tv' ? devicePage.value.icon
+          : only?.icon && hasIcon(only.icon) ? only.icon
+          : ICONS[r];
         return (
           <Pressable
             key={r}
@@ -94,22 +99,6 @@ export function Nav() {
           </Pressable>
         );
       })}
-
-      {/* Not while setting a panel up from here, where it could only do
-          nothing: this computer's microphone is not the panel's. */}
-      {!deviceInfo().isRoomNavigator && !isSetup() ? (
-        // Disabled, not hidden, when the microphone is off in Settings: a
-        // missing button reads as a broken panel, a crossed-out one as a
-        // choice somebody made.
-        <Pressable
-          class="nav-assist p-sm"
-          onPress={openAssistAndListen}
-          disabled={!listening}
-          ariaLabel={listening ? 'Assist' : 'Assist (microphone off in Settings)'}
-        >
-          <Icon name={listening ? 'mic' : 'micOff'} size="1.45rem" weight={1.9} />
-        </Pressable>
-      ) : null}
 
       {/*
         Connection indicator. A dot, not a banner: the link is healthy
@@ -147,13 +136,13 @@ export const pagesDocked = computed(
     prefs.value.look === 'ambient' &&
     navHidden.value &&
     route.value === 'controls' &&
-    controlPages.value.length > 1 &&
+    panelControlPages.value.length > 1 &&
     !narrow.value,
 );
 
 /** The Controls pages, as the dock. See `pagesDocked`. */
 export function ControlDock() {
-  const pages = controlPages.value;
+  const pages = panelControlPages.value;
   const active = pages.find((p) => p.id === controlPage.value) ?? pages[0];
   const status = linkStatus.value;
   return (

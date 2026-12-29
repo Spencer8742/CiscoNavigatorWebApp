@@ -29,7 +29,7 @@ export function TimerSheet() {
    * makes "no timers" above true for somebody who has used one before.
    *
    * Here, and not where it is closed: it is closed from half a dozen places
-   * (its own key, a press outside, a page change, Assist, going idle), and
+   * (its own key, a press outside, a page change, going idle), and
    * this is the one that sees all of them. See `TimerStore.clearFinished`.
    */
   useEffect(() => {

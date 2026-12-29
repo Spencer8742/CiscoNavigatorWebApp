@@ -11,18 +11,14 @@ android {
         applicationId = "com.spencer.echopanel"
         minSdk = 23
         targetSdk = 35
-        versionCode = 14
-        versionName = "2.2"
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        versionCode = 15
+        versionName = "2.3"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
 
@@ -45,10 +41,3 @@ val bundlePanel by tasks.registering(Sync::class) {
     doFirst { check(file("../../../panel/dist/index.html").exists()) { "Run npm run build --workspace panel first" } }
 }
 tasks.named("preBuild") { dependsOn(bundlePanel) }
-
-dependencies {
-    testImplementation("junit:junit:4.13.2")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.18.0")
-    androidTestImplementation("androidx.test:runner:1.6.2")
-    androidTestImplementation("junit:junit:4.13.2")
-}

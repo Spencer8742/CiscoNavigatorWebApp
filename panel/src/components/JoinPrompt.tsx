@@ -2,8 +2,8 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { entity } from '~/state/entities.ts';
 import { pressButton } from '~/state/actions.ts';
-import { dismissedJoin, markActivity, prefs } from '~/state/ui.ts';
-import { controlPages, timeOpts } from '~/config/index.ts';
+import { dismissedJoin, markActivity, panelControlPages, prefs } from '~/state/ui.ts';
+import { timeOpts } from '~/config/index.ts';
 import { now } from '~/state/clock.ts';
 import type { TimeOpts } from '~/lib/format.ts';
 import {
@@ -126,12 +126,17 @@ function startsIn(m: Meeting, at: Date, t: TimeOpts): string {
  *
  * Mounted once at the app root. Each device appears once however many pages
  * carry its tile.
+ *
+ * Only the devices on this panel's own pages of Controls
+ * (`shownControlPages`). A panel kept to the Desk Pro's page is that
+ * device's panel, and a meeting about to start on the Board in another room
+ * is not its business.
  */
 export function MeetingAlerts() {
   if (!prefs.value.meetingPromptEverywhere) return null;
   const seen = new Set<string>();
   const devices: DeviceEntities[] = [];
-  for (const page of controlPages.value) {
+  for (const page of panelControlPages.value) {
     for (const item of page.items) {
       if (item.type !== 'device' || !item.entities.join || !item.entities.meetings) continue;
       if (seen.has(item.entities.join)) continue;
