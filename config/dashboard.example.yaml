@@ -539,10 +539,10 @@ controls:
   #    # answers "which box am I looking at", and keeps the picker usable
   #    # while the TV is off, which is when it cannot be asked what it has.
   #    #
-  #    # The order here is the order of the keys on its card, left to right.
-  #    # Two screens that share their sources read best listed the same way
-  #    # round — this one and the monitor under `displays:` both say Mac
-  #    # Studio, then Laptop — so a name is in the same place on every card.
+  #    # These are the keys on its card. A name two screens share is drawn in
+  #    # the same place on both cards — this one and the monitor under
+  #    # `displays:` both say Mac Studio, then Laptop — whichever way round
+  #    # each is listed: the first card on the first page decides the order.
   #    inputs:
   #      - { source: HDMI_3, name: Mac Studio }
   #      - { source: HDMI_2, name: Laptop }

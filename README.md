@@ -556,10 +556,13 @@ A page can carry a whole room without becoming a wall of keys:
   at the columns that fit.
 - A **`display:` or `tv:` card shows the screen's listed inputs as keys**, the
   current one lit from the screen's own report, so a page needs no input keys
-  beside the card (`inputs: false` leaves them out). They are in the order the
-  screen's `inputs:` lists them, left to right — list two screens' inputs the
-  same way round and a name is in the same place on both cards — and on a
-  `size: fit` page with the height they get a row of their own under the name.
+  beside the card (`inputs: false` leaves them out). **A name is in the same
+  place on every card**: two screens that both list Mac Studio and Laptop draw
+  them the same way round, whichever way each screen's own `inputs:` has them.
+  The order is the one the names first come up in, reading the pages from the
+  first and each page's cards from the top, so the first card's screen decides
+  and a later screen's own extras follow. On a `size: fit` page with the
+  height the keys get a row of their own under the name.
 - **`tone:`** colours a key: `accent`, `green` or `danger`. `green` is for the
   key that turns a room on, beside the `danger` one that turns it off.
 - A key that **toggles one Home Assistant light is lit while the light is on**,

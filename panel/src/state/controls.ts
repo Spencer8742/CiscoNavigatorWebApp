@@ -197,6 +197,60 @@ export function tvInputOf(id: string): { text: string; assumed: boolean } | null
   return { text: named?.name ?? state.input, assumed: !state.confirmed };
 }
 
+/* ── One order for the input keys on a card ─────────────────────────────── */
+
+/** What two screens both have to call an input for it to be the same one. */
+function inputKey(input: { source: string; name?: string }): string {
+  return (input.name ?? input.source).trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/**
+ * The place each input name has on a card, which is the same place on every
+ * card.
+ *
+ * Each screen lists its own inputs in its own order, and two screens that
+ * share a laptop and a desktop were drawn "Mac Studio | Laptop" on one card
+ * and "Laptop | Mac Studio" on the one beside it: the same two keys, swapped,
+ * a card apart. Where a name sits is not a fact about one screen, so it is
+ * settled once — the order the names first come up in, reading the pages
+ * from the first and each page's cards from the top. The first card decides
+ * for the names it has; a later screen's own extras follow them.
+ *
+ * Only a card that draws keys has a say. A screen with one input, or a card
+ * with `inputs: false`, shows none and so orders none.
+ *
+ * This is where the keys are drawn and nothing more: what a `next` key steps
+ * through is still the screen's own list, in the backend.
+ */
+const inputPlaces = computed(() => {
+  const cfg = controlsConfig.value;
+  const places = new Map<string, number>();
+  for (const page of cfg.pages) {
+    for (const item of page.items) {
+      if ((item.type !== 'display' && item.type !== 'tv') || !item.inputs) continue;
+      const screen =
+        item.type === 'display'
+          ? cfg.displays.find((d) => d.id === item.display)
+          : cfg.tvs.find((t) => t.id === item.tv);
+      if (!screen || screen.inputs.length < 2) continue;
+      for (const input of screen.inputs) {
+        const key = inputKey(input);
+        if (!places.has(key)) places.set(key, places.size);
+      }
+    }
+  }
+  return places;
+});
+
+/** A screen's inputs in the order its card draws them. See `inputPlaces`. */
+export function cardInputs<T extends { source: string; name?: string }>(inputs: readonly T[]): T[] {
+  const places = inputPlaces.value;
+  // A name no card has (a screen that is on no page) goes after the rest,
+  // in the order it was listed: the sort is stable.
+  const place = (input: T) => places.get(inputKey(input)) ?? places.size;
+  return [...inputs].sort((a, b) => place(a) - place(b));
+}
+
 /**
  * What a RoomOS device is presenting, for a key that steps through its
  * inputs. Never `assumed`: the device reports every change itself, so there
