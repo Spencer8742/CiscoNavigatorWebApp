@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 const result = await build({ entryPoints: [new URL('../src/timers/model.ts', import.meta.url).pathname], bundle: true, write: false, format: 'esm', platform: 'node' });
-const { TimerStore, remaining, formatCountdown, newTimerId } = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
+const {
+  TimerStore, remaining, formatCountdown, newTimerId,
+  typeDigits, entryFields, entryMs, validDuration, upcoming, timerName,
+} = await import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'));
 
 test('five-minute timer stays accurate across a delayed tick and reload', () => {
   let now = 100000;
@@ -95,4 +98,100 @@ test('timer ids stay unique with no crypto at all', () => {
   const ids = new Set(Array.from({ length: 50 }, () => newTimerId({})));
   assert.equal(ids.size, 50);
   assert.match(newTimerId(globalThis.crypto), /^[0-9a-f-]{36}$/, 'randomUUID where it exists');
+});
+
+/* ── Set by hand ──────────────────────────────────────────────────────────
+   The popup's keypad, and which timer Home's key and the idle screen lead
+   with. A Navigator has no microphone, so these are the only way a timer is
+   set or read on one. */
+
+const typed = (...keys) => keys.reduce((entry, key) => typeDigits(entry, key), '');
+
+test('a length typed on the keypad is read from the right, as a microwave reads it', () => {
+  assert.equal(entryMs(typed('5', '0', '0')), 5 * 60_000, 'five minutes');
+  assert.equal(entryMs(typed('5', '00')), 5 * 60_000, 'the double zero is two presses in one');
+  assert.equal(entryMs(typed('4', '5')), 45_000);
+  assert.equal(entryMs(typed('1', '3', '0', '0', '0')), (3600 + 30 * 60) * 1000, 'an hour and a half');
+  assert.deepEqual(entryFields(typed('1', '2', '3', '0')), ['00', '12', '30']);
+  assert.deepEqual(entryFields(''), ['00', '00', '00']);
+  // Ninety seconds is what somebody typed, and what they get.
+  assert.equal(entryMs(typed('9', '0')), 90_000);
+});
+
+test('the keypad takes six figures and no leading zeros, and Delete takes one back', () => {
+  assert.equal(typed('0', '00', '0'), '', 'zeros before the first figure are not figures');
+  assert.equal(typed('0', '0', '5'), '5');
+  assert.equal(typed('1', '2', '3', '4', '5', '6', '7'), '123456', 'a seventh figure is refused');
+  assert.equal(typed('1', '2', '3', '4', '5', '00'), '12345', 'and so is a double zero with room for one');
+  assert.equal(typeDigits('12', 'x'), '12', 'only figures are typed');
+  assert.equal(typed('5', '0', '0').slice(0, -1), '50');
+});
+
+test('Start is offered for exactly the lengths a timer can be started for', () => {
+  const store = new TimerStore(() => 1000);
+  for (const [keys, ok] of [
+    [[], false],
+    [['1'], true],
+    [['2', '4', '00', '00'], true], // 24 hours, the longest there is.
+    [['2', '4', '00', '0', '1'], false],
+    [['9', '9', '9', '9', '9', '9'], false],
+  ]) {
+    const ms = entryMs(typed(...keys));
+    assert.equal(validDuration(ms), ok, keys.join(' ') || 'nothing typed');
+    // The store agrees, so a Start that is lit never fails.
+    if (ok) assert.doesNotThrow(() => store.update(store.start(ms).id, 'cancel'));
+    else assert.throws(() => store.start(ms));
+  }
+});
+
+test('the timer shown first is the next one that will want somebody', () => {
+  let now = 0, seq = 0;
+  const store = new TimerStore(() => now, () => `t${++seq}`);
+  store.start(600_000, 'Rice');   // t1
+  store.start(300_000, 'Pasta');  // t2: ends first
+  store.start(60_000);            // t3: paused below with a minute left
+  store.start(1000, 'Egg');       // t4: rings
+  store.start(1000, 'Toast');     // t5: rings and is dismissed
+  store.update('t3', 'pause');
+  now = 2000;
+  store.tick();
+  store.update('t5', 'dismiss');
+
+  assert.deepEqual(upcoming(store.items).map((timer) => timer.label), ['Egg', 'Pasta', 'Rice', '1 minute']);
+  // A paused timer with less left than a running one still waits behind it:
+  // it is not going to end until somebody starts it again.
+  assert.equal(upcoming(store.items).at(-1).state, 'paused');
+  assert.equal(store.items.length, 5, 'the list itself is left in the order it was made in');
+});
+
+test('a timer named after its length has no name to show beside a countdown', () => {
+  const store = new TimerStore(() => 0);
+  assert.equal(timerName(store.start(300_000)), null);
+  assert.equal(timerName(store.start(3_661_000)), null, '1 hour 1 minute 1 second');
+  assert.equal(timerName(store.start(60_000, '  ')), null, 'a blank name is no name');
+  assert.equal(timerName(store.start(300_000, 'Pasta')), 'Pasta');
+  assert.equal(timerName(store.start(300_000, '5 minute eggs')), '5 minute eggs');
+});
+
+test('finished timers are forgotten together, and nothing else is', () => {
+  let now = 0, seq = 0;
+  const store = new TimerStore(() => now, () => `t${++seq}`);
+  store.start(1000);
+  store.start(1000);
+  store.start(60_000);
+  now = 5000;
+  store.tick();
+  store.update('t1', 'dismiss');
+  assert.equal(store.clearFinished(), true);
+  assert.deepEqual(store.items.map((timer) => [timer.id, timer.state]), [['t2', 'ringing'], ['t3', 'running']]);
+  assert.equal(store.clearFinished(), false, 'nothing left to forget');
+
+  // Twelve timers is the limit; finished ones no longer count toward it.
+  for (let i = 0; i < 10; i++) store.start(1000);
+  assert.throws(() => store.start(1000), /Remove a timer/);
+  now = 10_000;
+  store.tick();
+  for (const timer of store.items) store.update(timer.id, 'dismiss');
+  store.clearFinished();
+  assert.doesNotThrow(() => store.start(1000));
 });

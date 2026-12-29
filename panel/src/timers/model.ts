@@ -29,6 +29,75 @@ export function durationLabel(ms: number): string {
     .filter(([n]) => n !== 0).map(([n, unit]) => `${n} ${unit}${n === 1 ? '' : 's'}`).join(' ');
 }
 
+/**
+ * The name somebody gave a timer, or null for one named after its length.
+ *
+ * An unnamed timer's label is its length in words, which is right in the
+ * popup and wrong beside a countdown: `5 minutes` next to `3:12` reads as a
+ * second number, and it is stale as soon as a minute is added.
+ */
+export function timerName(timer: PanelTimer): string | null {
+  return /^(\d+ (hour|minute|second)s?( |$))+$/.test(timer.label) ? null : timer.label;
+}
+
+/**
+ * The timers that are still in flight, the one that will want somebody first
+ * at the front: anything ringing, then what is running by when it ends, then
+ * what is paused by how much it has left.
+ *
+ * This is the order the Home key and the idle screen show them in. Both have
+ * room for very little, so what they lead with has to be the next thing that
+ * is going to happen. A running timer ends at its deadline whatever the time
+ * is now, so the order needs no clock and only changes when a timer does.
+ */
+export function upcoming(items: readonly PanelTimer[]): PanelTimer[] {
+  const rank = (timer: PanelTimer): number => (timer.state === 'ringing' ? 0 : timer.state === 'running' ? 1 : 2);
+  const when = (timer: PanelTimer): number => (timer.state === 'running' ? (timer.deadline ?? 0) : timer.remainingMs);
+  return items
+    .filter((timer) => timer.state !== 'finished')
+    .sort((a, b) => rank(a) - rank(b) || when(a) - when(b));
+}
+
+/**
+ * A duration as it is typed on the popup's keypad: up to six digits, read
+ * from the right as seconds, minutes and hours, the way a microwave reads
+ * them. `5`, `0`, `0` is five minutes.
+ *
+ * A keypad and not three number fields, because a number field on the
+ * Navigator raises a keyboard with no numeric mode (docs/ROOMOS.md §6) for
+ * what is at most six presses on keys the size of a finger.
+ */
+export const ENTRY_DIGITS = 6;
+
+/** Add what a key carries (`7`, or `00`) to the right of what was typed. */
+export function typeDigits(entry: string, digits: string): string {
+  if (!/^\d*$/.test(digits)) return entry;
+  // Leading zeros are not digits somebody typed: `0`, `0`, `5` is `5`.
+  const next = (entry + digits).replace(/^0+/, '');
+  return next.length > ENTRY_DIGITS ? entry : next;
+}
+
+/** The hours, minutes and seconds typed so far, each as two figures. */
+export function entryFields(entry: string): [string, string, string] {
+  const padded = entry.padStart(ENTRY_DIGITS, '0');
+  return [padded.slice(0, 2), padded.slice(2, 4), padded.slice(4, 6)];
+}
+
+/**
+ * What was typed, as a duration. `90` is ninety seconds and `130` a minute
+ * and a half: the fields are added up, not checked against sixty, because
+ * somebody who types ninety seconds means ninety seconds.
+ */
+export function entryMs(entry: string): number {
+  const [hours, minutes, seconds] = entryFields(entry).map(Number) as [number, number, number];
+  return (hours * 3600 + minutes * 60 + seconds) * 1000;
+}
+
+/** Whether a duration is one a timer can be started for. */
+export function validDuration(ms: number): boolean {
+  return Number.isFinite(ms) && ms >= 1000 && ms <= MAX_DURATION_MS;
+}
+
 let idSeq = 0;
 
 /**
@@ -57,7 +126,7 @@ export class TimerStore {
   constructor(private now: () => number = Date.now, private newId: () => string = () => newTimerId()) {}
 
   start(durationMs: number, label?: string): PanelTimer {
-    if (!Number.isFinite(durationMs) || durationMs < 1000 || durationMs > MAX_DURATION_MS) throw new Error('Choose a timer from 1 second to 24 hours.');
+    if (!validDuration(durationMs)) throw new Error('Choose a timer from 1 second to 24 hours.');
     if (this.items.length >= MAX_TIMERS) throw new Error('Remove a timer before adding another.');
     const timer: PanelTimer = { id: this.newId(), label: label?.trim().slice(0, 40) || durationLabel(durationMs),
       durationMs, remainingMs: durationMs, deadline: this.now() + durationMs, state: 'running' };
@@ -84,6 +153,22 @@ export class TimerStore {
       }
       return timer;
     });
+  }
+
+  /**
+   * Forget the timers that have rung and been dismissed. Returns whether
+   * there were any.
+   *
+   * A finished timer is kept for as long as the popup that showed it ending
+   * stays open, so it can be started again from there. Kept any longer it is
+   * a row of `0:00` in front of whoever opens the popup next to set a new
+   * one, and twelve of them are a panel that can start no more timers.
+   */
+  clearFinished(): boolean {
+    const kept = this.items.filter((timer) => timer.state !== 'finished');
+    if (kept.length === this.items.length) return false;
+    this.items = kept;
+    return true;
   }
 
   tick(): boolean {

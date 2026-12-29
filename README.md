@@ -315,6 +315,40 @@ in the hall is left alone.
 - It is the picture that is turned down, not the backlight, which a web page
   cannot reach on RoomOS. On the Navigator's LCD, black still glows a little.
 
+### Timers
+
+**Timer**, beside the clock on Home, opens the timer popup. With nothing
+running it opens on a keypad: type the length the way a microwave takes it
+(`5` `0` `0` is five minutes, `1` `3` `0` `00` an hour and a half) and press
+**Start**, or press **1**, **5**, **10** or **15 min** to start one at once.
+A name is optional. No keyboard comes up unless the name is tapped: the
+figures are keys on the popup, because the Navigator's own keyboard has no
+numeric mode.
+
+- Once a timer is running the Home key is its countdown, with `+2` beside it
+  when two more are behind it. Pressing it opens the popup on the timers:
+  pause, add a minute, remove, and **+** for another. A panel runs up to
+  twelve.
+- The countdown is on the idle screen too, under the clock on every view of
+  it (photos, the landscape, Now Playing, a film), so a panel with a timer
+  running idles when it always would. Pressing the countdown there opens the
+  popup; a touch anywhere else wakes the panel as before.
+- When a timer ends the panel wakes, the popup opens over whatever page it
+  is on, and it stays lit until the timer is dismissed. A dismissed timer is
+  forgotten once the popup closes.
+- A Navigator makes no sound for it unless the device allows the web view to:
+  `xConfiguration WebEngine Features Peripherals AudioOutput: On`
+  ([`docs/ROOMOS.md` §9](docs/ROOMOS.md)). With that at its default the end
+  of a timer is seen and not heard.
+- Timers belong to the panel they were set on and are kept in its own
+  storage, so a reload does not lose one. **Settings → Home & idle → Clock,
+  date, weather and timer** takes the key off a panel that should not have
+  it. On a Home page that has been arranged in the layout editor, the key
+  waits in the editor's tray until it is placed.
+
+Panels with a microphone can also ask for one out loud:
+[`docs/ANDROID_WAKE.md`](docs/ANDROID_WAKE.md).
+
 ## The look
 
 Two looks, chosen per panel in **Settings → Appearance** and stored on the

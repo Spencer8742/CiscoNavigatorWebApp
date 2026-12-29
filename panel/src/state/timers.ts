@@ -1,12 +1,14 @@
 import { computed, signal } from '@preact/signals';
 import type { PanelCommand } from '@shared/protocol.ts';
 import { getPanelId } from '~/net/auth.ts';
-import { TimerStore, type PanelTimer } from '~/timers/model.ts';
+import { TimerStore, upcoming, type PanelTimer } from '~/timers/model.ts';
 
 const store = new TimerStore();
 export const timers = signal<PanelTimer[]>([]);
 export const timerNow = signal(Date.now());
 export const ringingTimers = computed(() => timers.value.filter((timer) => timer.state === 'ringing'));
+/** The timers still in flight, the next to want somebody first: what Home's key and the idle screen show. */
+export const upcomingTimers = computed(() => upcoming(timers.value));
 let key = '';
 let ticker: ReturnType<typeof setTimeout> | undefined;
 export const timerStorageFailed = signal(false);
@@ -47,6 +49,11 @@ export function createTimer(durationMs: number, label?: string): void {
 export function updateTimer(id: string, operation: Parameters<TimerStore['update']>[1]): void {
   store.update(id, operation);
   publish();
+}
+
+/** Forget the timers that have rung and been dismissed: see `TimerStore.clearFinished`. */
+export function clearFinishedTimers(): void {
+  if (store.clearFinished()) publish();
 }
 
 export function dismissTimerAlerts(): void {

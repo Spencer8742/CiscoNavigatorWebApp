@@ -9,6 +9,7 @@ import { openEntity, markActivity, prefs, narrow } from '~/state/ui.ts';
 import { Pressable } from '~/components/Pressable.tsx';
 import { activate } from '~/state/actions.ts';
 import { HomeSide } from '~/components/HomeSide.tsx';
+import { TimerKey } from '~/components/TimerKey.tsx';
 import { Arrange, layoutIdOf, tagFlow, type LayoutElement } from '~/layout/Arrange.tsx';
 
 /**
@@ -59,6 +60,23 @@ export function Home() {
       <div class="home-weather" data-layout-id="home.weather">
         <Icon name={wx.icon} size="2rem" weight={1.5} />
         <div class="home-weather-temp tnum">{wx.value}</div>
+      </div>
+    ) : null;
+
+  /*
+   * The way to set a timer by hand, and the countdown once one is running.
+   * It keeps the weather company at the edge of the hero: the clock stays
+   * the only large thing on the screen, and the timer is one press from it.
+   */
+  const timerEl = prefs.value.homeTimer ? <TimerKey /> : null;
+
+  /* What sits beside the clock. Not drawn at all when there is nothing to
+     put in it, so the hero has no empty box at its end. */
+  const asideEl =
+    weatherEl || timerEl ? (
+      <div class="home-hero-aside">
+        {weatherEl}
+        {timerEl}
       </div>
     ) : null;
 
@@ -148,6 +166,7 @@ export function Home() {
     ...(prefs.value.homeTime ? [{ id: 'home.time', label: 'Clock', render: () => timeEl }] : []),
     ...(prefs.value.homeDate ? [{ id: 'home.date', label: 'Date', render: () => dateEl }] : []),
     ...(prefs.value.homeWeather ? [{ id: 'home.weather', label: 'Weather', render: () => weatherEl }] : []),
+    ...(prefs.value.homeTimer ? [{ id: TIMER_ID, label: 'Timer', render: () => timerEl }] : []),
     ...(cfg.alerts.length > 0 ? [{ id: 'home.alerts', label: 'Alerts', render: () => alertsEl }] : []),
     ...(cfg.status.length > 0 ? [{ id: 'home.status', label: 'Status', render: () => statusEl }] : []),
     /*
@@ -183,7 +202,9 @@ export function Home() {
         label="Home"
         elements={elements}
         beforeMeasure={(container) =>
-          tagFlow(container, {}, {
+          // The timer key is a component's own root, which cannot carry
+          // the id in JSX: see `tagFlow`.
+          tagFlow(container, { [TIMER_ID]: '.home-timer' }, {
             '.home-col .tile-grid': favs.map((item) => favoriteId(item.id)),
             '.home-col .scene-row': scenes.map((item) => sceneId(item.id)),
           })
@@ -212,7 +233,7 @@ export function Home() {
                   {timeEl}
                   {dateEl}
                 </div>
-                {weatherEl}
+                {asideEl}
               </div>
               {statusEl}
             </div>
@@ -229,7 +250,7 @@ export function Home() {
                 {timeEl}
                 {dateEl}
               </div>
-              {weatherEl}
+              {asideEl}
             </div>
 
             <div class="screen-body home-body scroll">
@@ -263,6 +284,9 @@ export function Home() {
     </div>
   );
 }
+
+/** The timer key's layout id. */
+const TIMER_ID = 'home.timer';
 
 /** Layout ids for one favourite and one scene. Distinct prefixes, because an
     entity can be listed as both. */

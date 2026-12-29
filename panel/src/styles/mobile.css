@@ -145,8 +145,15 @@ html[data-scroll='native'] .assist-exchange {
     font-size: 1rem;
   }
 
-  .home-weather {
+  .home-weather,
+  .home-timer {
     padding: var(--s-2) var(--s-3);
+  }
+
+  /* The icon is the key here: beside a clock and the weather there is no
+     width for the word, and the countdown has to fit when there is one. */
+  .home-timer-label {
+    display: none;
   }
 
   /* ── Media ──

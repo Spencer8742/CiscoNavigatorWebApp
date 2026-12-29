@@ -578,6 +578,57 @@
   letter-spacing: -0.02em;
 }
 
+/* ── Beside the clock ─────────────────────────────────────────────────────
+   The weather and the timer key, side by side at the end of the hero. They
+   wrap, the key under the weather, before they would push the clock. */
+
+.home-hero-aside {
+  flex: 0 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  justify-content: flex-end;
+  gap: var(--s-3);
+}
+
+/* ── Timer key ────────────────────────────────────────────────────────────
+   The weather chip's shape, because it sits beside it; the one difference
+   is that this one is pressed. `Timer` until a timer is set, and then the
+   countdown in the figures the temperature uses. */
+
+.home-timer {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  min-height: 3.5rem;
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-lg);
+  background: var(--surface-1);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-dim);
+}
+
+.home-timer-label {
+  font-size: 1.0625rem;
+  font-weight: 500;
+}
+
+.home-timer-left {
+  font-size: 1.5rem;
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+
+.home-timer-left[data-state='paused'] { color: var(--text-dim); }
+.home-timer-left[data-state='ringing'] { color: var(--warn); }
+
+.home-timer-more {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
 /* ── Alerts ───────────────────────────────────────────────────────────────
    Present only when something is actually wrong, so the default screen stays
    calm and this is impossible to miss when it appears. */
@@ -1305,6 +1356,20 @@
   color: rgba(255, 255, 255, 0.72);
 }
 
+/* Beside a film this column is already full (the title, how far in, its
+   keys), and it has the width to spare: several timers run along one line
+   here, and only stack when they have to. */
+.saver-np-info .saver-timers {
+  margin-top: clamp(1rem, 3vh, 2rem);
+}
+
+.saver-np-info .saver-timers-key {
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--s-2) var(--s-5);
+}
+
 .saver-np-track {
   margin-top: clamp(2rem, 6vh, 4rem);
 }
@@ -1610,6 +1675,70 @@
   text-shadow: none;
 }
 
+/* ── Countdown ────────────────────────────────────────────────────────────
+   A timer that is running, under the clock on every idle view. Sized to be
+   read from where the clock is read from: somebody who set a timer and
+   walked away is on the other side of the room.
+
+   It is a key (it opens the timer popup), so it is glass on the picture,
+   as the film's keys are. It sits inside the clock's block and moves when
+   that does, which is all the burn-in protection it needs: nothing here
+   animates, and the only thing that changes is the text. */
+
+.saver-timers {
+  display: flex;
+  margin-top: var(--s-4);
+  /* The photo view's overlays let every touch through to the photograph
+     (`.saver-overlays`), which is right for a clock and wrong for a key. */
+  pointer-events: auto;
+}
+
+.saver-info[data-corner='1'] .saver-timers,
+.saver-info[data-corner='2'] .saver-timers { justify-content: flex-end; }
+
+.saver-timers-key {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  max-width: 100%;
+  min-height: var(--touch);
+  padding: var(--s-3) var(--s-5);
+  border-radius: var(--r-lg);
+  background: rgba(6, 7, 10, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  text-align: left;
+  text-shadow: none;
+}
+
+.saver-timer {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  max-width: 100%;
+  font-size: 2.5rem;
+  font-weight: 350;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.saver-timer[data-state='paused'] { opacity: 0.6; }
+.saver-timer[data-state='ringing'] { color: var(--warn); }
+
+.saver-timer-name {
+  min-width: 0;
+  max-width: 14rem;
+  font-size: 1.125rem;
+  font-weight: 450;
+  letter-spacing: 0;
+  opacity: 0.85;
+}
+
+.saver-timer-more {
+  font-size: 1rem;
+  opacity: 0.8;
+}
+
 .saver-clock-only,
 .saver-empty {
   display: flex;
@@ -1628,6 +1757,11 @@
 
 .saver-landscape[data-tone='light'] .saver-chip {
   background: rgba(255, 255, 255, 0.62);
+}
+
+.saver-landscape[data-tone='light'] .saver-timers-key {
+  background: rgba(255, 255, 255, 0.62);
+  border-color: rgba(16, 21, 31, 0.12);
 }
 
 .saver-message {

@@ -1668,6 +1668,7 @@ media:
         'homeDate',
         'homeSide',
         'homeTime',
+        'homeTimer',
         'homeWeather',
         'lastControlPage',
         'lastDevice',

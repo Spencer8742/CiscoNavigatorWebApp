@@ -32,6 +32,7 @@ import { PlexEnds } from '~/components/PlexRemote.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { Scene } from '~/components/Backdrop.tsx';
+import { IdleTimers } from '~/components/TimerKey.tsx';
 import { getToken } from '~/net/auth.ts';
 import { plexControl } from '~/net/socket.ts';
 import { plexIdle, plexLine, plexNextDueIn } from '~/state/plex.ts';
@@ -64,8 +65,17 @@ import type { PhotoRef, PlexPlayerState, PlexPlaying } from '@shared/protocol.ts
  *
  * Any touch exits, handled by the global activity listener in `state/idle.ts`
  * rather than here — so a tap anywhere wakes the panel, including on the
- * overlays. The one exception is the film's own keys (`PlexIdleKeys`), which
- * are marked `data-idle-keys` and are pressed without waking it.
+ * overlays. The exceptions are marked `data-idle-keys` and are pressed, not
+ * woken: the film's own keys (`PlexIdleKeys`), and the countdown.
+ *
+ * ## Timers
+ *
+ * A timer that is counting down is drawn under the clock on every view here
+ * (`IdleTimers`), whatever else that view has been told to hide: somebody
+ * who set a timer and walked off is looking at this screen for exactly that.
+ * It goes with the clock so that it moves with it, for the same reason the
+ * clock moves. It is the one thing on the idle screen that changes every
+ * second, and only while a timer runs.
  */
 export function Screensaver() {
   const mode = prefs.value.screensaverMode;
@@ -214,6 +224,7 @@ function PlayingScreensaver({ player }: { player: SpeakerInfo }) {
           {prefs.value.nowPlayingScreensaverDate ? (
             <div class="saver-np-date">{formatDate(d, t)}</div>
           ) : null}
+          <IdleTimers />
 
           <div class="saver-np-track">
             <div class="saver-np-title">{media?.title ?? 'Now playing'}</div>
@@ -316,6 +327,7 @@ function PlexScreensaver({ player }: { player: PlexPlayerState }) {
           {prefs.value.nowPlayingScreensaverDate ? (
             <div class="saver-np-date">{formatDate(d, t)}</div>
           ) : null}
+          <IdleTimers />
 
           <div class="saver-np-track">
             <div class="saver-np-title">{item.title}</div>
@@ -592,6 +604,8 @@ function SaverClock({
       ) : null}
 
       {prefs.value.photoScreensaverDate ? <div class="saver-date">{formatDate(d, t)}</div> : null}
+
+      <IdleTimers />
 
       <div class="saver-row">
         {prefs.value.photoScreensaverWeather && wx && !wx.unavailable ? (

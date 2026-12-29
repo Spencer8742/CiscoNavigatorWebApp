@@ -50,12 +50,16 @@ are required. Local timer actions are acknowledged by the countdown popup, not a
 - `start a timer for ten minutes called pasta` creates a named timer. `pause the pasta timer`,
   `resume the pasta timer`, and `cancel the pasta timer` target it. `cancel all timers` is explicit;
   an ambiguous singular command asks the user to choose in the popup instead of guessing.
-- The timer popup offers touch presets, a duration/name form, pause/resume, add one minute,
-  restart, removal, and a repeating end alert. It does not add a navigation tab or change the
-  underlying page. Close it without canceling the countdown; `show my timers` reopens it.
+- The timer popup offers touch presets, a keypad for any other length, an optional name,
+  pause/resume, add one minute, restart, removal, and a repeating end alert. It does not add a
+  navigation tab or change the underlying page. Close it without canceling the countdown;
+  `show my timers`, or the Timer key on Home, reopens it.
   Expiration opens the popup over any page; alerts pause during Assist recording/TTS.
-  Closing a ringing popup dismisses its alerts. Active countdowns hold off the screensaver
-  only while the popup is open.
+  Closing a ringing popup dismisses its alerts, and a dismissed timer is forgotten once the
+  popup closes. A countdown no longer holds off the screensaver: the idle screen shows it, and
+  the popup closes as the panel goes idle. A ringing timer still keeps the panel awake.
+- Timers need no microphone. Home's Timer key opens the same popup on every panel, which is the
+  only way to set one on a Room Navigator: see the README's Timers section.
 
 Timers belong to the initiating panel, not to HA. Absolute deadlines are cached in local storage
 under its `panel` id, so navigation and reloads do not reset a countdown. Overdue timers alert

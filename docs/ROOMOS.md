@@ -329,7 +329,9 @@ be suppressed per-element with `preventDefault`, with this caveat:
 
 **Consequence:** the UI has essentially no text entry. There are no
 `<input type="number">`, `date`, or `color` controls anywhere — brightness,
-temperature and colour are all set by direct-manipulation touch controls.
+temperature and colour are all set by direct-manipulation touch controls,
+and a timer's length is typed on a keypad the timer popup draws itself
+(`panel/src/components/TimerSheet.tsx`).
 Settings is read-mostly; the dashboard is configured by a YAML file on the
 server, not by typing on the panel.
 
@@ -455,9 +457,14 @@ them on each photo change — see `panel/src/screens/Screensaver`.
   YouTube videos, `wxsd-sales/pwa-webapp` for speech). What the engine does
   with sound while it is Off, what it sounds like On, and whether it comes
   out of the Navigator or the device it is paired to, are not published:
-  **[unverified]**. Nothing in this app makes a sound on a Navigator: Assist
-  is not offered there, and the timer popup, whose alert is the only other
-  sound, opens from Assist. So the setting is left at its default.
+  **[unverified]**. One thing in this app tries to make a sound on a
+  Navigator: a timer set from Home's timer key, when it ends
+  (`panel/src/components/TimerAlerts.tsx`). Assist, the only other source of
+  sound, is not offered there. The app leaves the setting at its default, so
+  out of the box a timer that ends is seen and not heard: the panel wakes,
+  the popup opens over the page and stays until it is dismissed. Turn the
+  setting On for the tone; whether it then sounds, and from which device,
+  is the part above that is not published.
 - Favicon for the web-app tile must be **between 60 and 1200 px**; smaller
   icons are silently ignored. We ship a 192 px PNG plus `apple-touch-icon`,
   which is the first thing RoomOS looks for.
