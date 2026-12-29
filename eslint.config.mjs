@@ -12,7 +12,7 @@ import tseslint from 'typescript-eslint';
 import compat from 'eslint-plugin-compat';
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/node_modules/**', '.claude/**', 'android/**'] },
+  { ignores: ['**/dist/**', '**/node_modules/**', '.claude/**'] },
   {
     files: ['panel/src/**/*.{ts,tsx}', 'shared/**/*.ts'],
     languageOptions: {

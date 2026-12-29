@@ -195,57 +195,8 @@ jobs:
           docker rm -f smoke > /dev/null
           exit 1
 
-  android:
-    name: Android wrapper builds
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-
-      - name: Build matching panel client
-        run: npm ci && npm run build --workspace panel
-        env:
-          APP_VERSION: echo-${{ github.sha }}
-
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      # The action installs "tools platform-tools" by default, and current
-      # runners' cmdline-tools no longer carry the legacy `tools` package, so
-      # sdkmanager exits 1 before anything is built. platform-tools is all the
-      # step below needs.
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: platform-tools
-
-      - name: Install Android SDK packages
-        run: |
-          yes | sdkmanager --licenses >/dev/null
-          sdkmanager "platforms;android-35" "build-tools;35.0.0" >/dev/null
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
-
-      - name: Build debug APK
-        run: gradle -p android/echo-panel assembleDebug
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: echo-panel-debug-apk
-          path: android/echo-panel/app/build/outputs/apk/debug/app-debug.apk
-
   # Publishing is a job of this workflow, not a workflow of its own, so that an
-  # image is only ever pushed after the checks it depends on have passed. The
-  # Android wrapper is not a dependency: it does not go into the image.
+  # image is only ever pushed after the checks it depends on have passed.
   publish:
     name: Publish image
     needs: [check, docker]
