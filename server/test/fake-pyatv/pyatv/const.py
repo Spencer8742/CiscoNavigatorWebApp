@@ -46,3 +46,23 @@ class TouchAction(Enum):
     Hold = 3
     Release = 4
     Click = 5
+
+
+class FeatureState(Enum):
+    Unknown = 0
+    Unsupported = 1
+    Unavailable = 2
+    Available = 3
+
+
+class FeatureName(Enum):
+    """The features the bridge asks after, numbered as pyatv numbers them."""
+
+    Play = 4
+    Pause = 6
+    Stop = 7
+    Next = 8
+    Previous = 9
+    SetPosition = 19
+    SkipForward = 36
+    SkipBackward = 37

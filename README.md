@@ -43,6 +43,7 @@ Room Navigator ──── one origin, HTTPS ────▶ navigator-panel (N
                                               ├──▶ Immich          (REST)
                                               ├──▶ Plex            (REST + Companion)
                                               ├──▶ Seerr           (REST)
+                                              ├──▶ Zuno            (links out, webhook in)
                                               ├──▶ Cisco RoomOS    (xAPI WebSocket)
                                               ├──▶ LG webOS TVs    (SSAP WebSocket)
                                               ├──▶ Samsung displays (MDC, TCP 1515)
@@ -483,6 +484,27 @@ watching: off, the server's name is not the page's heading, the Server
 activity list (who is watching what, and whether it is being converted) is
 gone, and the remote does not say "Direct play" or "Transcoding".
 
+### Zuno: the same library, in another app on the Apple TV
+
+[Zuno](https://docs.zunoplayer.app) is another app for the same Plex
+library, and it does not answer Plex's remote control. Set
+`ZUNO_ENABLED=true` beside the Plex settings and the panel gets a **Zuno**
+page that drives it another way: it opens Zuno's own links on the Apple TV —
+*Play in Zuno*, *Show it on the TV*, a search, a screening — and presses the
+Apple TV's remote for what is playing, with a scrub bar, Skip Intro and
+chapters where Zuno takes a seek. What is on is put together from the Apple
+TV, your Plex server and, if you set it up, Zuno's own webhook. **Settings →
+Plex → Play in Zuno on Apple TVs** hands the Plex page's play keys to it, a
+panel at a time.
+
+None of it has been tried on a real Apple TV. Zuno documents its links for
+people, not for other software, so the page is also where you find out what
+yours answers to: a **Check**, keys that try a seek and a skip, and a list
+of what was sent and what was then seen. What it cannot do — switch a track
+without starting again, choose the version, set a volume level — and how to
+set it up are under
+[Zuno](docs/DEPLOYMENT.md#zuno--the-same-library-played-in-zuno-on-an-apple-tv).
+
 ## Controls: the macro pages
 
 The Room Bar this was built alongside used to run a RoomOS macro,
@@ -755,7 +777,8 @@ the container afterwards so the bridge picks the new credentials up.
 **When Companion stops answering entirely.** Companion drives the buttons on a
 healthy Apple TV, but it is not the only thing that can: MRP carries every
 direction, playback and volume command, and power with it. Only the screensaver
-button, app shortcuts and the touch surface are Companion's alone. pyatv fails a
+button, app shortcuts, the links Zuno is sent and the touch surface are
+Companion's alone. pyatv fails a
 whole connect if any one protocol fails, so a set whose buttons MRP could still
 drive looks completely dead — the bridge drops Companion instead and keeps the
 rest. The arrows are unaffected, and the swipe pad still works without the

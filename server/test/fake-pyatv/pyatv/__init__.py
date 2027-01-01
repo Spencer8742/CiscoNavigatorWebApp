@@ -19,6 +19,8 @@ import aiohttp
 from pyatv import exceptions
 from pyatv.const import (
     DeviceState,
+    FeatureName,
+    FeatureState,
     MediaType,
     PairingRequirement,
     PowerState,
@@ -73,6 +75,10 @@ async def misbehave(mode: str, what: str, atv: "AppleTV | None" = None) -> None:
         raise exceptions.ProtocolError()
     if mode == "no-handler":
         raise exceptions.ProtocolError(f"Command {what} failed")
+    if mode == "refused":
+        # The device answering with an error of its own, which pyatv words
+        # differently from no answer at all: the bridge tells them apart.
+        raise exceptions.ProtocolError("Command failed: No request handler")
     raise RuntimeError(mode)
 
 
@@ -122,6 +128,11 @@ class Playing:
         self.position = state.get("position", 10)
         self.total_time = state.get("duration", 100)
         self.hash = state.get("hash", "hash-1")
+        # What an app that says which episode this is fills in. Most do not.
+        self.series_name = state.get("series")
+        self.season_number = state.get("season")
+        self.episode_number = state.get("episode")
+        self.content_identifier = state.get("contentId")
 
 
 class Metadata:
@@ -130,8 +141,17 @@ class Metadata:
 
     @property
     def app(self):
-        name = control().get("app", "Fake App")
-        return type("App", (), {"name": name, "identifier": "com.fake.app"})()
+        # Which app is playing is known only over the now-playing channel;
+        # a connection made without it cannot say, and pyatv says so.
+        if not self.atv.tunnel:
+            raise exceptions.NotSupportedError()
+        settings = control()
+        name = settings.get("app", "Fake App")
+        if name is None:
+            # "app": null is nothing playing, which pyatv reports as no app.
+            return None
+        identifier = settings.get("appId", "com.fake.app")
+        return type("App", (), {"name": name, "identifier": identifier})()
 
     @property
     def artwork_id(self):
@@ -156,6 +176,26 @@ class RemoteControl:
             self.atv.pressed.append(op)
 
         return press
+
+    async def set_position(self, pos):
+        # Only the now-playing channel carries a seek: Companion has none.
+        if not self.atv.tunnel:
+            raise exceptions.NotSupportedError()
+        note("command", op="set_position", position=pos)
+        await misbehave(control().get("command", "ok"), "set_position", self.atv)
+        self.atv.pressed.append("set_position")
+
+    async def skip_forward(self, time_interval=0.0):
+        await self._skip("skip_forward", time_interval)
+
+    async def skip_backward(self, time_interval=0.0):
+        await self._skip("skip_backward", time_interval)
+
+    async def _skip(self, op, time_interval):
+        # Nought is the plain button, which is what every press used to be.
+        note("command", op=op, **({"interval": time_interval} if time_interval else {}))
+        await misbehave(control().get("command", "ok"), op, self.atv)
+        self.atv.pressed.append(op)
 
 
 class Power:
@@ -243,15 +283,53 @@ class Apps:
 
     async def app_list(self):
         await misbehave(control().get("appList", "ok"), "app_list", self.atv)
+        # Each is a bundle id, or {"id", "name"} for an app whose name is
+        # something else — or null: pyatv allows for an app with no name.
         return [
-            type("App", (), {"identifier": identifier, "name": identifier})()
-            for identifier in control().get("apps", ["com.fake.app"])
+            type("App", (), {"identifier": app["id"], "name": app.get("name")})()
+            if isinstance(app, dict)
+            else type("App", (), {"identifier": app, "name": app})()
+            for app in control().get("apps", ["com.fake.app"])
         ]
 
     async def launch_app(self, identifier):
         note("launch", app=identifier)
-        await misbehave(control().get("command", "ok"), "launch_app", self.atv)
+        # "launch" is this call's own behaviour, for a link that goes wrong on
+        # a device whose buttons are fine. "refused" is the Apple TV saying
+        # no; "no-handler" and "hang" are it saying nothing.
+        mode = control().get("launch", control().get("command", "ok"))
+        await misbehave(mode, "_launchApp", self.atv)
         self.atv.pressed.append(f"launch:{identifier}")
+
+
+class Features:
+    """Which commands the app that is playing has registered for.
+
+    "features" lists the ones that are available, by pyatv's names for them
+    (["Pause", "SetPosition"]); the default is none. "broken" is a read that
+    fails, which pyatv's never should and the bridge allows for anyway.
+    """
+
+    def __init__(self, atv):
+        self.atv = atv
+
+    def get_feature(self, name):
+        if not isinstance(name, FeatureName):
+            raise TypeError(f"{name!r} is not a FeatureName")
+        available = control().get("features", [])
+        if available == "broken":
+            raise RuntimeError("features")
+        state = FeatureState.Available if name.name in available else FeatureState.Unavailable
+        if not self.atv.tunnel:
+            # Faithful to pyatv with no now-playing channel. Companion still
+            # answers for play, pause and the skips, as above; nothing
+            # answers for a seek; and Stop is AirPlay's, which says it can
+            # stop whatever is playing.
+            if name is FeatureName.Stop:
+                state = FeatureState.Available
+            elif name is FeatureName.SetPosition:
+                state = FeatureState.Unsupported
+        return type("FeatureInfo", (), {"state": state})()
 
 
 class PushUpdater:
@@ -267,7 +345,10 @@ class PushUpdater:
 
 
 class AppleTV:
-    def __init__(self):
+    def __init__(self, tunnel=True):
+        # Whether AirPlay's remote control channel came up with the rest. It
+        # is what carries now playing, and the only thing that carries a seek.
+        self.tunnel = tunnel
         self.listener = None
         self.push_updater = PushUpdater()
         self.metadata = Metadata(self)
@@ -275,6 +356,7 @@ class AppleTV:
         self.power = Power(self)
         self.touch = Touch(self)
         self.apps = Apps(self)
+        self.features = Features(self)
         self.pressed: list[str] = []
         self.closed = False
         self.dead = False
@@ -404,7 +486,7 @@ async def connect(config, loop, storage=None, protocol=None, session=None):
         if owned:
             await session.close()
         raise
-    return AppleTV()
+    return AppleTV(tunnel=getattr(tunnel, "value", None) != "disable")
 
 
 async def pair(config, protocol, loop, storage=None, **kwargs):

@@ -88,6 +88,18 @@ export { SeerrClient } from '~/seerr/client.ts';
 export { MediaArt } from '~/http/media-art.ts';
 
 /*
+ * Zuno, for the same reason as Plex, and with one more: nothing in it has
+ * been tried against an Apple TV, so what it does with each thing an Apple
+ * TV, the Plex server and Zuno's webhook might say is only checkable here.
+ * The link writers and the webhook's gate are pure and are fed the nasty
+ * cases directly; the rest is one client with everything it asks injected.
+ */
+export { itemLink, playLink, screeningLink, searchLink, tmdbLink } from '~/zuno/links.ts';
+export { admits as zunoAdmits, appleTvOf as zunoAppleTvOf, parseWebhook as parseZunoWebhook } from '~/zuno/webhook.ts';
+export { attribute as zunoAttribute } from '~/zuno/sessions.ts';
+export { ZunoClient } from '~/zuno/client.ts';
+
+/*
  * The RoomOS xAPI client and the runner that uses it, for the same reason as
  * the webOS client: what matters is one conversation with a device — a
  * presentation that changes on the device's own screen, an instance that

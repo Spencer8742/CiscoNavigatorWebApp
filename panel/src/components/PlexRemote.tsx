@@ -377,8 +377,17 @@ export function PlexNow({ player, playing, inline = false }: {
  * look at the clock: whether a marker is on screen depends on a position the
  * panel is working out, so this ticks once a second — and only while there
  * is a marker to wait for and the picture is moving.
+ *
+ * `due` marks the next episode as the key to press now. Plex's own remote
+ * never sets it; Zuno's does while Zuno says the credits are running
+ * (components/ZunoNow.tsx).
  */
-function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: () => void; onNext: () => void }) {
+export function SkipRow({ playing, onSkip, onNext, due = false }: {
+  playing: PlexPlaying;
+  onSkip: () => void;
+  onNext: () => void;
+  due?: boolean;
+}) {
   const [, setTick] = useState(0);
   const waiting = playing.state === 'playing' && playing.markers.length > 0;
 
@@ -400,7 +409,11 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
         </Pressable>
       ) : null}
       {playing.next ? (
-        <Pressable class="remote-next" onPress={onNext} ariaLabel={`Play next: ${playing.next.title}`}>
+        <Pressable
+          class={due ? 'remote-next is-due' : 'remote-next'}
+          onPress={onNext}
+          ariaLabel={`Play next: ${playing.next.title}`}
+        >
           <Artwork src={playing.next.art} icon="tv" />
           <span class="remote-next-text">
             <span class="remote-next-label">Up next</span>
@@ -419,7 +432,7 @@ function SkipRow({ playing, onSkip, onNext }: { playing: PlexPlaying; onSkip: ()
  * three, seven or eight two rows of four. A short last row stretches to the
  * same edges, so the block is a rectangle whatever the film offers.
  */
-function pickColumns(count: number): number {
+export function pickColumns(count: number): number {
   if (count <= 4) return Math.max(1, count);
   return Math.ceil(count / Math.ceil(count / 4));
 }
@@ -440,7 +453,7 @@ const PICKER_TITLE: Record<Picker, string> = {
  * opens: forty chapters starting from the first is a list to scroll through
  * before it is any use, and "the next one" is what is usually wanted.
  */
-function ChapterList({ playing, onPick }: { playing: PlexPlaying; onPick: (chapter: PlexChapter) => void }) {
+export function ChapterList({ playing, onPick }: { playing: PlexPlaying; onPick: (chapter: PlexChapter) => void }) {
   const current = plexChapterAt(playing, plexPositionOf(playing));
   const here = useRef<HTMLDivElement | null>(null);
 
@@ -579,7 +592,7 @@ function FindSubtitles({ player, onDone }: { player: PlexPlayerState; onDone: ()
   );
 }
 
-function Key({ icon, label, onPress, primary = false }: {
+export function Key({ icon, label, onPress, primary = false }: {
   icon: string;
   label: string;
   onPress: () => void;
@@ -712,8 +725,15 @@ const VOLUME_UNMUTED = 30;
  * `keys` is whether an Apple TV's two keys are drawn here. They are in the
  * sheet over the Plex page, and not on the Apple TV's own page, where the
  * same two keys are on the remote beside this.
+ *
+ * `player` is only as much of one as this reads, so that Zuno's remote —
+ * the same Apple TV, by the same id — draws the same row.
  */
-function PlexVolume({ player, playing, keys }: { player: PlexPlayerState; playing: PlexPlaying; keys: boolean }) {
+export function PlexVolume({ player, playing, keys }: {
+  player: { id: string; name: string; appleTv: string | null };
+  playing: PlexPlaying;
+  keys: boolean;
+}) {
   // The speaker is this panel's room's: another room's remote, opened from
   // here, is not turned up and down on the soundbar in this one.
   const chosen = player.id === plexHome.value ? prefs.value.plexSound : null;
@@ -905,7 +925,7 @@ function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boo
  * second per room, on a page whose job is browsing, would be the panel
  * working to move something by less than it can show.
  */
-function useSlowTick(running: boolean): void {
+export function useSlowTick(running: boolean): void {
   const [, setTick] = useState(0);
   useEffect(() => {
     if (!running) return;

@@ -111,6 +111,14 @@ export interface BackendHealth {
    * reachable. Absent from a backend older than this.
    */
   seerr?: boolean;
+  /**
+   * ZUNO_ENABLED is on and there is a Plex server, so the panel has a Zuno
+   * page: the same library, played in the Zuno app on an Apple TV instead of
+   * in Plex's. Configured rather than working, like `plex` — whether Zuno is
+   * installed on a given Apple TV, and what it answers to there, is what that
+   * page's own checks are for. Absent from a backend older than this.
+   */
+  zuno?: boolean;
   /** ISO timestamp of the backend's last successful HA message. */
   haLastMessage: string | null;
   /** Backend uptime in seconds — useful for spotting container restarts. */
@@ -706,6 +714,25 @@ export interface DisplayState {
 
 export type AppleTvPairingState = 'idle' | 'starting' | 'pin' | 'paired' | 'error';
 
+/**
+ * Something the app playing on an Apple TV will take a command for.
+ *
+ * These are the app's to offer, not the Apple TV's: tvOS passes a remote's
+ * pause or seek on to whichever app is playing, and only the commands that
+ * app registered for arrive anywhere. `seek` is "go to this second"; the two
+ * skips are "go on, or back, by so many".
+ */
+export type AppleTvAbility =
+  | 'play' | 'pause' | 'stop' | 'next' | 'previous'
+  | 'seek' | 'skip_forward' | 'skip_backward';
+
+/** An app installed on an Apple TV, as the Apple TV lists it. */
+export interface AppleTvApp {
+  /** Its bundle id: `com.ellisn.Zuno`. */
+  id: string;
+  name: string;
+}
+
 /** Live state from a configured Apple TV. Credentials never leave the backend. */
 export interface AppleTvState {
   id: string;
@@ -722,6 +749,29 @@ export interface AppleTvState {
   artist: string | null;
   album: string | null;
   app: string | null;
+  /**
+   * The bundle id of the app `app` names — the one that is playing, which is
+   * not always the one in front. Null while no app is playing anything.
+   * Absent, like `can`, when it cannot be told: from a bridge older than
+   * this, and from an Apple TV connected without its now-playing channel.
+   */
+  appId?: string | null;
+  /**
+   * What that app takes a command for right now, in a fixed order. Empty
+   * while nothing is playing, and for an app that registers for nothing —
+   * which is not the same as absent, which is "this cannot be read".
+   */
+  can?: AppleTvAbility[];
+  /** The series, season and episode, from an app that says which. */
+  series?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  /**
+   * The app's own name for what is playing, when it publishes one. What it
+   * means is the app's business: a Plex client may well put a rating key
+   * here, and nothing says it must.
+   */
+  contentId?: string | null;
   /** Authenticated path served by the backend; never a device address. */
   artwork: string | null;
   elapsed: number | null;
@@ -1484,6 +1534,180 @@ export type SeerrResult =
   | { kind: 'requested'; state: SeerrState; details: SeerrDetails | null }
   | { kind: 'status'; status: SeerrStatus };
 
+/* ── Zuno ──────────────────────────────────────────────────────────────── */
+
+/**
+ * Zuno is another app for the same Plex library, on the same Apple TVs.
+ *
+ * It does not speak Plex Companion, so nothing the Plex page sends reaches
+ * it. What it takes is a link — `zuno://play?ratingKey=…` — opened on the
+ * Apple TV the way an app shortcut is, and after that the Apple TV's own
+ * remote protocol for the keys. What it is playing is learnt from three
+ * places that each know a part of it: the Plex server's sessions (which
+ * title, and with it the markers, the chapters and the next episode), the
+ * Apple TV (where it is and whether it is paused) and Zuno's own Smart Home
+ * webhook (that it started, paused, reached the credits or finished).
+ *
+ * None of that is promised by Zuno to anything but a person, and how much of
+ * it works is down to the app and the Apple TV. So the page that drives it
+ * is also where each part is tried and what came of it is written down.
+ *
+ * The panel never composes a link. It names a rating key, a TMDB id, a
+ * search or a screening's code, and the backend writes the link from it.
+ */
+
+/** Zuno's bundle id on tvOS: what an Apple TV lists it as, and names it as while it plays. */
+export const ZUNO_BUNDLE_ID = 'com.ellisn.Zuno';
+
+/** The longest search worth handing to Zuno. */
+export const ZUNO_QUERY_MAX = 80;
+
+/** A screening's code as Zuno writes one — six letters and digits — with room either side. */
+export const ZUNO_CODE_PATTERN = /^[A-Za-z0-9]{4,12}$/;
+
+/** How many lines of what was sent, and what came of it, the page is given. */
+export const ZUNO_ACTIVITY_MAX = 30;
+
+/** Where a part of what is playing was learnt. */
+export type ZunoSource = 'plex' | 'appletv' | 'webhook';
+
+/**
+ * What Zuno is playing on an Apple TV.
+ *
+ * A `PlexPlaying` and a little more, so that everything which draws one —
+ * the bar, the time left, Skip Intro, the chapters — draws this too. `can`
+ * is what can be done about it from here: `seek` only when Zuno offers the
+ * Apple TV a seek, and `audio` and `subtitles` only in the sense that the
+ * choice can be made on the server and the title started again.
+ */
+export interface ZunoPlaying extends PlexPlaying {
+  /**
+   * The Plex server named the title: `item.id` is its rating key, and the
+   * markers, chapters, tracks and next episode are the server's. False when
+   * only the Apple TV or Zuno's webhook said what is on — there is a title
+   * and a position then, `item.id` is empty, and the rest is too.
+   */
+  known: boolean;
+  /** Which of the three said anything about it, in a fixed order. */
+  sources: ZunoSource[];
+  /** Zuno said the end credits have begun. */
+  credits: boolean;
+  /** The Zuno profile watching, when its webhook says. */
+  profile: string | null;
+  /** "Dolby Vision", when its webhook says. */
+  dynamicRange: string | null;
+}
+
+/** One Apple TV as somewhere Zuno plays. Every configured Apple TV is one. */
+export interface ZunoPlayerState {
+  /** `atv:<config id>`, as on the Plex page: the same Apple TV is the same target. */
+  id: string;
+  name: string;
+  /** The Apple TV's id in `controls.appleTvs`. */
+  appleTv: string;
+  /** The Apple TV is paired and answering, so a link or a key can be sent. Asleep still counts: it is woken first. */
+  ready: boolean;
+  /** The Apple TV names Zuno as the app that is playing. */
+  open: boolean;
+  playing: ZunoPlaying | null;
+  /** A sleep timer set on it, by any panel. */
+  sleep: PlexSleep | null;
+  /** When Zuno's webhook last called from this Apple TV, in ms since the epoch. Null when it never has. */
+  heardAt: number | null;
+}
+
+/**
+ * One line of what happened: a link that was sent, a key, a call from Zuno,
+ * what was then seen to come of it, or what went wrong.
+ */
+export interface ZunoActivity {
+  at: number;
+  kind: 'link' | 'key' | 'heard' | 'seen' | 'problem';
+  /** A `ZunoPlayerState.id`, or null for a call that could not be put to an Apple TV. */
+  target: string | null;
+  text: string;
+}
+
+/** Zuno as it is right now. Pushed whenever it changes. */
+export interface ZunoLive {
+  players: ZunoPlayerState[];
+  /** Newest first, at most `ZUNO_ACTIVITY_MAX`. */
+  activity: ZunoActivity[];
+  /**
+   * How Zuno's webhook is let in. `token`: ZUNO_WEBHOOK_TOKEN is set, and a
+   * call must carry it as a Bearer token. `address`: it is not, and a call
+   * is believed only when it comes from a configured Apple TV's own address.
+   * The token itself is never sent to a panel.
+   */
+  webhook: 'token' | 'address';
+}
+
+export const EMPTY_ZUNO_LIVE: ZunoLive = { players: [], activity: [], webhook: 'address' };
+
+/**
+ * What a Zuno remote key asks for. `value` is seconds for `seek` and a
+ * stream id for `audio` and `subtitles`.
+ *
+ * `skip` is the marker the position is inside (Skip Intro, Skip Credits);
+ * `up_next` is the next episode, started by name rather than left to Zuno.
+ */
+export type ZunoControlOp =
+  | 'play' | 'pause' | 'play_pause' | 'stop' | 'seek' | 'back' | 'forward'
+  | 'next' | 'previous' | 'skip' | 'up_next' | 'audio' | 'subtitles';
+
+export type ZunoRequest =
+  /**
+   * Play a Plex title in Zuno. `id` is a rating key from a Plex answer. A
+   * show or a season plays the episode Plex would start; `resume: false` is
+   * "from the beginning", done by seeking back once it has started, since
+   * Zuno's link takes no position.
+   *
+   * `via` is which of Zuno's two links is written: `ratingKey` (the default)
+   * is `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
+   * for a Zuno signed in to more than one server.
+   */
+  | { kind: 'play'; id: string; target: string; resume: boolean; via?: 'ratingKey' | 'item'; audio?: string; subtitles?: string }
+  /**
+   * Bring a title's page up in Zuno without playing it. `tmdb` (the default
+   * for a film or a show) opens it by its TMDB id; `item` by server and
+   * rating key.
+   */
+  | { kind: 'show'; id: string; target: string; via?: 'item' | 'tmdb' }
+  /** The same for something that is not in the library: a Seerr result's TMDB id. */
+  | { kind: 'tmdb'; id: number; media: SeerrMedia; target: string }
+  /** Open Zuno's search with this in it. */
+  | { kind: 'search'; query: string; target: string }
+  /** Join a Zuno screening by its code. */
+  | { kind: 'screening'; code: string; target: string }
+  /** Wake the Apple TV and open Zuno on it. */
+  | { kind: 'open'; target: string }
+  | { kind: 'control'; target: string; op: ZunoControlOp; value?: number | string }
+  /** Carry on with what one Apple TV is playing on another. */
+  | { kind: 'move'; from: string; to: string }
+  /** Stop later: in so many minutes, at the end of what is playing, or (null) not at all. */
+  | { kind: 'sleep'; target: string; after: number | 'end' | null }
+  /** Look at everything Zuno depends on at one Apple TV, changing nothing. */
+  | { kind: 'check'; target: string }
+  /**
+   * Find out whether Zuno obeys a seek or a skip, by sending one to what is
+   * playing and watching the position. It moves the picture thirty seconds
+   * on, which is why it is asked for and never done in passing.
+   */
+  | { kind: 'try'; target: string; what: 'seek' | 'skip' };
+
+export type ZunoResult =
+  /**
+   * A link went to the Apple TV. `link` is what was sent, for the page to
+   * show. `confirmed` is whether the Apple TV acknowledged it: some versions
+   * of tvOS take a command and never answer, so false is "look at the
+   * television", not "it failed" — and either way what Zuno made of the link
+   * is only known from what is then seen to play.
+   */
+  | { kind: 'sent'; target: string; link: string; confirmed: boolean }
+  | { kind: 'ok' }
+  | { kind: 'check'; rows: PlexCheckRow[] }
+  | { kind: 'tried'; row: PlexCheckRow };
+
 export type ServerMessage =
   /** Always first. Complete snapshot; the panel can render immediately. */
   | {
@@ -1507,6 +1731,11 @@ export type ServerMessage =
       appleTvs: AppleTvState[];
       /** Every place Plex plays and what is on, plus the server's sessions. */
       plex: PlexLive;
+      /**
+       * Every Apple TV as somewhere Zuno plays. Absent from a backend older
+       * than the Zuno page, and empty from one where Zuno is switched off.
+       */
+      zuno?: ZunoLive;
       /** Music services this household has. Empty until they are discovered. */
       sources: MusicSource[];
     }
@@ -1554,6 +1783,7 @@ export type ServerMessage =
    */
   | { t: 'room-edit'; ref: number; result: RoomEditResult }
   | { t: 'plex-live'; live: PlexLive }
+  | { t: 'zuno-live'; live: ZunoLive }
   /** Config file changed on disk and revalidated. */
   | { t: 'config'; config: DashboardConfig }
   /** Backend link health changed. */
@@ -1576,6 +1806,8 @@ export type ServerMessage =
   | { t: 'plex'; ref: number; result: PlexResult }
   /** Answer to a `seerr` request. A refusal is an `error` with the same `ref`. */
   | { t: 'seerr'; ref: number; result: SeerrResult }
+  /** Answer to a `zuno` request. A refusal is an `error` with the same `ref`. */
+  | { t: 'zuno'; ref: number; result: ZunoResult }
   /**
    * Reload the page.
    *
@@ -1657,6 +1889,16 @@ export type ClientMessage =
    * the library should not wait for, or fail with, what is not.
    */
   | { t: 'seerr'; id: number; req: SeerrRequest }
+  /**
+   * Send something to Zuno on an Apple TV, or ask what it answers to.
+   *
+   * Request/reply like `plex`, for the same reason: opening a link on an
+   * Apple TV that is asleep takes seconds, and the panel should say so until
+   * it has either gone or said why not. Going is all the answer means — an
+   * Apple TV accepts a link without saying what the app made of it, so what
+   * came of it arrives afterwards, in `zuno-live`.
+   */
+  | { t: 'zuno'; id: number; req: ZunoRequest }
   /**
    * Connect or disconnect a music service.
    *
@@ -1856,7 +2098,7 @@ export type ClientMessage =
  * real keyboard exists — the RoomOS soft keyboard has no numeric, date or
  * colour modes (docs/ROOMOS.md §6). These are things you pick by tapping.
  */
-export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'] as const;
+export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'zuno', 'media', 'photos'] as const;
 export type PanelPage = (typeof PANEL_PAGES)[number];
 
 /** Where a panel sits in a row of four, or `solo` for one on its own. */
@@ -2184,6 +2426,17 @@ export interface PanelPrefs {
    */
   plexRequests: boolean;
   /**
+   * Play in Zuno rather than in Plex when this panel's Plex page plays
+   * something on an Apple TV. Only means anything while there is a Zuno page
+   * (`BackendHealth.zuno`); other Plex players are untouched, since Zuno is
+   * an Apple TV app.
+   *
+   * Off by default, and a choice per panel: what Zuno answers to is found
+   * out one Apple TV at a time, on the Zuno page, and the Plex page should
+   * only be handed over to it once that has been seen to work.
+   */
+  zunoPlays: boolean;
+  /**
    * Draw the Apple TV remote's swipe pad in place of its direction pad.
    *
    * Off by default. The swipe pad passes a finger through to the Apple TV's
@@ -2462,6 +2715,7 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexSound: null,
   plexLibraries: null,
   plexRequests: true,
+  zunoPlays: false,
   appleTvSwipePad: false,
   roomMode: null,
   roomSpeaker: null,
@@ -2537,6 +2791,7 @@ export const BOOLEAN_PREFS = [
   'plexOtherPlayers',
   'plexServerDetails',
   'plexRequests',
+  'zunoPlays',
   'appleTvSwipePad',
 ] as const;
 

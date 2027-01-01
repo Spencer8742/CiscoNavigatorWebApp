@@ -4,7 +4,7 @@ import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { boxOf, useGrowFrom, useStageArt } from '~/components/titlePage.ts';
 import type { Box } from '~/components/titlePage.ts';
-import { seerr } from '~/net/socket.ts';
+import { seerr, zuno } from '~/net/socket.ts';
 import {
   seerrChosenSeasons,
   seerrKey,
@@ -14,6 +14,7 @@ import {
   seerrRequestLabel,
 } from '~/state/seerr.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
+import { zunoEnabled, zunoTarget, zunoTargets } from '~/state/zuno.ts';
 import type { PlexItem, SeerrDetails, SeerrItem, SeerrState } from '@shared/protocol.ts';
 
 /**
@@ -161,6 +162,11 @@ function RequestCard({ item, state, onOpen }: {
  * has to say which: nothing is picked to begin with, so the key reads
  * "Choose seasons" until one is. All of a long show is a lot to fetch, and
  * should be a decision, not what a single press does.
+ *
+ * Where there is a Zuno page, the title can also be put on the television:
+ * Zuno opens a film's or a show's own page from its TMDB id, which is the id
+ * Seerr knows it by, whether or not the library has it. It goes to the Apple
+ * TV the Zuno page drives (state/zuno.ts `zunoTarget`).
  */
 export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onRequested }: {
   item: SeerrItem;
@@ -182,8 +188,12 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
   const [picked, setPicked] = useState<number[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** The Show in Zuno key is waiting for the Apple TV to take the link. */
+  const [showing, setShowing] = useState(false);
   const item = details?.item ?? opened;
   const show = item.media === 'tv';
+  const tv = zunoEnabled.value ? zunoTarget.value : null;
+  const tvName = zunoTargets.value.find((target) => target.id === tv)?.name ?? 'the Apple TV';
 
   useStageArt(opened.backdrop);
   useGrowFrom(poster, from);
@@ -242,6 +252,19 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
       })
       .catch((err: unknown) => setError(err instanceof Error ? err.message : 'Seerr did not take the request'))
       .finally(() => setBusy(false));
+  };
+
+  const showInZuno = (): void => {
+    if (showing || tv === null) return;
+    markActivity();
+    setShowing(true);
+    // Said as a play's failure is: a toast, not the line under the request,
+    // which is about the request.
+    zuno({ kind: 'tmdb', id: item.id, media: item.media, target: tv })
+      // "Sent": the Apple TV took a link, and what Zuno made of it is on the television.
+      .then(() => showToast(`Sent to Zuno on ${tvName}`))
+      .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not show it in Zuno', 'error'))
+      .finally(() => setShowing(false));
   };
 
   const facts = [item.year ? String(item.year) : null, show ? 'TV show' : 'Movie', ...(details?.facts ?? [])]
@@ -314,6 +337,21 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
             >
               <Icon name="play" size="1.3rem" />
               <span class="truncate">{item.state === 'available' ? 'Open in Plex' : 'Open what is in Plex'}</span>
+            </Pressable>
+          ) : null}
+
+          {tv !== null ? (
+            <Pressable
+              class="play-option"
+              onPress={showInZuno}
+              disabled={showing}
+              ariaLabel={`Show ${item.title} in Zuno on ${tvName}`}
+            >
+              {showing ? <span class="spinner plex-spinner" /> : <Icon name="tv" size="1.3rem" />}
+              <span class="plex-target">
+                <span class="truncate">Show in Zuno</span>
+                <small class="truncate">{showing ? 'Opening Zuno…' : tvName}</small>
+              </span>
             </Pressable>
           ) : null}
 

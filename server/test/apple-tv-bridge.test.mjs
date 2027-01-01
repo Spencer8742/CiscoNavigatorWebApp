@@ -951,3 +951,388 @@ describe('Apple TV bridge: a finger on the pad', () => {
     assert.equal(bridge.state().error ?? null, null, 'a bad touch is not written on the device');
   });
 });
+
+/**
+ * A link handed to the Apple TV, to open in an app.
+ *
+ * Every other thing the bridge sends can be sent again, and is: one reconnect
+ * and one more go, after anything that looks like a dropped session. A link
+ * cannot. Sent twice it starts the film twice, and nothing fails to say so —
+ * the second send succeeds. And a link the Apple TV never acknowledged may be
+ * on the screen all the same: tvOS 26 and 27 leave some commands unanswered,
+ * so "it failed" would be as wrong as "it opened". These hold the bridge to
+ * three answers: acknowledged, refused, and not known.
+ */
+describe('Apple TV bridge: a link opened in an app', () => {
+  const ZUNO = 'com.ellisn.Zuno';
+  const LINK = 'zuno://play?ratingKey=123';
+  const open = (fields = {}) => ({ t: 'launch-url', device: 'living-room', url: LINK, app: ZUNO, name: 'Zuno', ...fields });
+  const connects = (bridge) => bridge.calls.filter((call) => call.event === 'connect').length;
+
+  async function connected(settings = {}, env = {}) {
+    const bridge = start({ apps: ['com.fake.app', { id: ZUNO, name: 'Zuno' }], ...settings }, env);
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true, 30_000);
+    return bridge;
+  }
+
+  it('hands the Apple TV the link as it was given, once', async () => {
+    const bridge = await connected();
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, true);
+    assert.equal('unsure' in reply, false);
+    assert.deepEqual(bridge.launches, [LINK], 'the link itself, not the app it is for');
+  });
+
+  it('says the app is not installed, and sends nothing', async () => {
+    const bridge = await connected({ apps: ['com.fake.app'] });
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /Zuno is not installed on this Apple TV/);
+    assert.equal('unsure' in reply, false, 'nothing went, so there is nothing to be unsure of');
+    assert.deepEqual(bridge.launches, []);
+  });
+
+  it('turns down what is not a link', async () => {
+    const bridge = await connected();
+
+    for (const url of [
+      '',
+      'zuno:play',
+      'ratingKey=123',
+      'Zuno://play',
+      ' zuno://play',
+      'zuno://search?q=two words',
+      'zuno://play\n',
+      'zuno://play\u007f',
+      `zuno://${'a'.repeat(1018)}`,
+      42,
+      null,
+      ['zuno://play'],
+    ]) {
+      const reply = await bridge.send(open({ url }));
+      assert.equal(reply.ok, false, JSON.stringify(url));
+      assert.match(reply.error, /That link is invalid/);
+      assert.equal('unsure' in reply, false);
+    }
+    assert.deepEqual(bridge.launches, []);
+
+    // As long as a link may be, and no longer.
+    const longest = `zuno://${'a'.repeat(1017)}`;
+    assert.equal((await bridge.send(open({ url: longest }))).ok, true);
+    assert.deepEqual(bridge.launches, [longest]);
+  });
+
+  it('reports a link the Apple TV answered with an error as refused, not as unsure', async () => {
+    const bridge = await connected({ launch: 'refused' });
+    const before = connects(bridge);
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /Living Room did not accept the link/);
+    assert.equal('unsure' in reply, false, 'the Apple TV said no: that is known');
+    assert.deepEqual(bridge.launches, [LINK], 'and a no is not asked twice');
+    assert.equal(connects(bridge), before, 'nor is an answer taken for a dropped connection');
+  });
+
+  it('is unsure about a link the Apple TV never acknowledged, and does not send it again', async () => {
+    // pyatv gives the Apple TV five seconds and then raises the same error it
+    // raises for a session that dropped, so the bridge reconnects and has its
+    // second go. The second go is what must not send.
+    const bridge = await connected({ launch: 'no-handler' });
+    const before = connects(bridge);
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, false);
+    assert.equal(reply.unsure, true);
+    assert.match(reply.error, /Living Room did not confirm the link/);
+    assert.match(reply.error, /look at the television/);
+    assert.equal(connects(bridge), before + 1, 'precondition: the bridge did reconnect for a second go');
+    assert.deepEqual(bridge.launches, [LINK], 'sent once');
+  });
+
+  it('is unsure about a link the Apple TV left hanging, and does not send it again', async () => {
+    const bridge = await connected({ launch: 'hang' });
+    const before = connects(bridge);
+
+    const reply = await bridge.send(open(), 40_000);
+
+    assert.equal(reply.ok, false);
+    assert.equal(reply.unsure, true);
+    assert.match(reply.error, /did not confirm the link/);
+    assert.equal(connects(bridge), before + 1, 'precondition: the bridge did reconnect for a second go');
+    assert.deepEqual(bridge.launches, [LINK], 'sent once');
+  });
+
+  it('is unsure when the connection could not be brought back after the link went', async () => {
+    const bridge = await connected();
+    bridge.control({ launch: 'no-handler', connect: 'reset' });
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, false);
+    assert.equal(reply.unsure, true, 'a failed reconnect says nothing about the link that went before it');
+    assert.match(reply.error, /did not confirm the link/);
+    assert.deepEqual(bridge.launches, [LINK]);
+  });
+
+  it('reports what went wrong before the link was sent as a plain failure', async () => {
+    const bridge = await connected({ appList: 'no-handler' });
+
+    const reply = await bridge.send(open());
+
+    assert.equal(reply.ok, false);
+    assert.ok(reply.error);
+    assert.equal('unsure' in reply, false, 'the link never left');
+    assert.deepEqual(bridge.launches, []);
+  });
+
+  it('opens no link, and lists no apps, on an Apple TV that is not answering Companion', async () => {
+    const bridge = await connected({ companion: 'dead' });
+
+    const link = await bridge.send(open());
+    assert.equal(link.ok, false);
+    assert.match(link.error, /links cannot be opened/i);
+    assert.match(link.error, /remote buttons still work/i);
+    assert.equal('unsure' in link, false);
+
+    const apps = await bridge.send({ t: 'apps', device: 'living-room' });
+    assert.equal(apps.ok, false);
+    assert.match(apps.error, /its apps cannot be listed/i);
+    assert.deepEqual(bridge.launches, []);
+  });
+
+  it('lists the installed apps by name, and one without a name by its id', async () => {
+    const bridge = await connected({
+      apps: [
+        { id: ZUNO, name: 'Zuno' },
+        'com.fake.app',
+        { id: 'com.apple.TVWatchList', name: 'TV' },
+        { id: 'com.example.nameless', name: null },
+        { id: 'com.plexapp.plex', name: 'plex' },
+      ],
+    });
+
+    const reply = await bridge.send({ t: 'apps', device: 'living-room' });
+
+    assert.equal(reply.ok, true);
+    assert.deepEqual(reply.apps, [
+      { id: 'com.example.nameless', name: 'com.example.nameless' },
+      { id: 'com.fake.app', name: 'com.fake.app' },
+      { id: 'com.plexapp.plex', name: 'plex' },
+      { id: 'com.apple.TVWatchList', name: 'TV' },
+      { id: ZUNO, name: 'Zuno' },
+    ]);
+  });
+});
+
+/**
+ * Going to a place in what is playing, and on or back from where it is.
+ *
+ * A place can be sent twice and lands in the same spot. A distance cannot: a
+ * skip that is sent again after an answer that never came goes twice as far,
+ * and looks like an app with a long skip of its own.
+ */
+describe('Apple TV bridge: seeking and skipping', () => {
+  async function connected(settings = {}) {
+    const bridge = start(settings);
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true, 30_000);
+    return bridge;
+  }
+  const seek = (position) => ({ t: 'set-position', device: 'living-room', position });
+  const skip = (seconds) => ({ t: 'skip', device: 'living-room', seconds });
+
+  it('sends the Apple TV to the whole second a position names', async () => {
+    const bridge = await connected();
+
+    assert.equal((await bridge.send(seek(754.6))).ok, true);
+    assert.equal((await bridge.send(seek(0))).ok, true);
+
+    assert.deepEqual(bridge.commands('set_position').map((call) => call.position), [755, 0]);
+  });
+
+  it('turns down a position that is not one', async () => {
+    const bridge = await connected();
+
+    for (const position of [-1, 172_801, '60', null, true, [60]]) {
+      const reply = await bridge.send(seek(position));
+      assert.equal(reply.ok, false, JSON.stringify(position));
+      assert.match(reply.error, /Position is invalid/);
+    }
+    assert.deepEqual(bridge.commands('set_position'), []);
+  });
+
+  it('says a seek needs the remote control channel when the Apple TV is connected without it', async () => {
+    const bridge = await connected({ tunnel: 'fail' });
+
+    const reply = await bridge.send(seek(60));
+
+    assert.equal(reply.ok, false);
+    assert.match(reply.error, /connected without its remote control channel, so it cannot be sent to a position/);
+  });
+
+  it('skips on or back by the whole seconds asked', async () => {
+    const bridge = await connected();
+
+    assert.equal((await bridge.send(skip(30))).ok, true);
+    assert.equal((await bridge.send(skip(-10.4))).ok, true);
+
+    assert.deepEqual(bridge.commands('skip_forward').map((call) => call.interval), [30]);
+    assert.deepEqual(bridge.commands('skip_backward').map((call) => call.interval), [10]);
+  });
+
+  it('turns down a skip that is not one', async () => {
+    const bridge = await connected();
+
+    for (const seconds of [0, 0.5, -0.5, 3601, -3601, '30', null, true]) {
+      const reply = await bridge.send(skip(seconds));
+      assert.equal(reply.ok, false, JSON.stringify(seconds));
+      assert.match(reply.error, /Skip is invalid/);
+    }
+    assert.deepEqual([...bridge.commands('skip_forward'), ...bridge.commands('skip_backward')], []);
+  });
+
+  it('does not skip twice when the first was never acknowledged', async () => {
+    const bridge = await connected({ command: 'no-handler' });
+    const before = bridge.calls.filter((call) => call.event === 'connect').length;
+
+    const reply = await bridge.send(skip(30));
+
+    assert.equal(
+      bridge.calls.filter((call) => call.event === 'connect').length,
+      before + 1,
+      'precondition: the bridge did reconnect for a second go',
+    );
+    assert.equal(bridge.commands('skip_forward').length, 1, 'sent once');
+    assert.equal(reply.ok, true, 'and taken as made: the position it reports next says whether it was');
+  });
+});
+
+/**
+ * Which app is playing, what it will take, and which episode it is.
+ *
+ * A page that drives an app through the Apple TV offers a key only when the
+ * app has said it takes that command, and knows the app is the one it means
+ * by its bundle id. Get "nothing is playing" and "this cannot be read" the
+ * wrong way round and the page either hides keys that work or shows ones
+ * that do nothing — and a list that changes order, or empties around a read
+ * that timed out, wakes every panel every three seconds.
+ */
+describe('Apple TV state: the app that is playing', () => {
+  const ZUNO = 'com.ellisn.Zuno';
+  const EPISODE = {
+    title: 'Pilot', series: 'My Favourite Show', season: 1, episode: 2, contentId: '4212', duration: 1320, position: 42,
+  };
+
+  it('says which app it is, what it takes a command for, and which episode is on', async () => {
+    const bridge = start({
+      app: 'Zuno',
+      appId: ZUNO,
+      // Not the order they are published in.
+      features: ['SkipBackward', 'SetPosition', 'Previous', 'Pause', 'Play', 'SkipForward'],
+      state: EPISODE,
+    });
+    await bridge.configure();
+
+    const state = await bridge.untilState((s) => s.reachable === true && s.title === 'Pilot');
+
+    assert.equal(state.app, 'Zuno');
+    assert.equal(state.appId, ZUNO);
+    assert.deepEqual(state.can, ['play', 'pause', 'previous', 'seek', 'skip_forward', 'skip_backward']);
+    assert.equal(state.series, 'My Favourite Show');
+    assert.equal(state.season, 1);
+    assert.equal(state.episode, 2);
+    assert.equal(state.contentId, '4212');
+  });
+
+  it('says nothing of an episode for an app that does not say which', async () => {
+    const bridge = start({ state: { title: 'Dune', contentId: 'x'.repeat(201) } });
+    await bridge.configure();
+
+    const state = await bridge.untilState((s) => s.reachable === true && s.title === 'Dune');
+
+    assert.equal(state.series, null);
+    assert.equal(state.season, null);
+    assert.equal(state.episode, null);
+    assert.equal(state.contentId, null, 'an id too long to be one is not passed on cut short');
+    assert.equal(state.appId, 'com.fake.app');
+    assert.deepEqual(state.can, [], 'an app that registers for nothing offers nothing');
+  });
+
+  it('offers nothing while no app is playing', async () => {
+    const bridge = start({ app: null, features: ['Play', 'Pause'] });
+    await bridge.configure();
+
+    const state = await bridge.untilState((s) => s.reachable === true);
+
+    assert.equal(state.appId, null);
+    assert.deepEqual(state.can, []);
+  });
+
+  it('offers nothing from an app that has stopped, until it plays again', async () => {
+    // An app that stopped can leave its commands registered behind it.
+    const bridge = start({ features: ['Play', 'Pause'], state: { deviceState: 'Idle' } });
+    await bridge.configure();
+
+    const idle = await bridge.untilState((s) => s.reachable === true && s.playback === 'idle');
+    assert.equal(idle.appId, 'com.fake.app');
+    assert.deepEqual(idle.can, []);
+
+    bridge.control({ state: { deviceState: 'Playing' } });
+    const playing = await bridge.untilState((s) => s.playback === 'playing');
+    assert.deepEqual(playing.can, ['play', 'pause']);
+  });
+
+  it('leaves the app and what it takes out altogether without the now-playing channel', async () => {
+    // Connected this way pyatv cannot say which app is playing, and reports
+    // Stop as available whatever is on. Null and a list would both be claims.
+    const bridge = start({ tunnel: 'fail', features: ['Play', 'SetPosition'], state: EPISODE });
+    await bridge.configure();
+
+    const state = await bridge.untilState((s) => s.reachable === true, 20_000);
+
+    assert.equal('appId' in state, false, 'absent, not null: it cannot be told');
+    assert.equal('can' in state, false, 'absent, not empty: it cannot be told');
+    assert.equal(state.app, null);
+  });
+
+  it('publishes nothing while an app plays on, through a read that times out', async () => {
+    const offered = ['play', 'pause', 'seek'];
+    const bridge = start({ app: 'Zuno', appId: ZUNO, features: ['Play', 'Pause', 'SetPosition'], state: EPISODE });
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true && s.title === 'Pilot');
+
+    // Let the connect settle, then watch two poll rounds go by untouched.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    const settled = bridge.states.length;
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+    assert.equal(bridge.states.length, settled, 'the new fields must not make an unchanged state look new');
+
+    // And two more in which the Apple TV does not say what is playing.
+    bridge.control({ playing: 'timeout' });
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+    assert.equal(bridge.states.length, settled, 'a failed read must not empty the list and fill it again');
+    assert.deepEqual(bridge.state().can, offered);
+    assert.equal(bridge.state().series, 'My Favourite Show');
+    assert.equal(bridge.state().contentId, '4212');
+  });
+
+  it('keeps the commands last on offer when they cannot be read', async () => {
+    const bridge = start({ features: ['Play', 'Pause', 'SetPosition'], state: { ...EPISODE, position: 10 } });
+    await bridge.configure();
+    await bridge.untilState((s) => s.reachable === true && s.can?.length === 3);
+
+    // Something else changes, so a state is published with the read failing.
+    bridge.control({ features: 'broken', state: { ...EPISODE, position: 90 } });
+    const moved = await bridge.untilState((s) => s.elapsed === 90);
+
+    assert.deepEqual(moved.can, ['play', 'pause', 'seek'], 'nothing was learned, so nothing changed');
+  });
+});

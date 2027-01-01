@@ -1,6 +1,6 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { AppleTvMedia, AppleTvPad, Pairing, appleTvStatus } from '~/components/AppleTvRemote.tsx';
+import { AppleTvMedia, AppleTvPad, Pairing, appleTvStatus, zunoOnAppleTv } from '~/components/AppleTvRemote.tsx';
 import { artUrl } from '~/components/Artwork.tsx';
 import { Browse } from '~/components/Browse.tsx';
 import { Empty } from '~/components/Empty.tsx';
@@ -11,9 +11,10 @@ import { PlexBrowser } from '~/components/PlexBrowser.tsx';
 import { PlexNow } from '~/components/PlexRemote.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
 import { Queue } from '~/components/Queue.tsx';
+import { ZunoNow } from '~/components/ZunoNow.tsx';
 import { mediaConfig } from '~/config/index.ts';
 import { attrNumber } from '~/domains/registry.ts';
-import { plex } from '~/net/socket.ts';
+import { plex, zuno } from '~/net/socket.ts';
 import { describeGroup, NowPlaying } from '~/screens/Media.tsx';
 import * as act from '~/state/actions.ts';
 import { entity } from '~/state/entities.ts';
@@ -38,6 +39,7 @@ import {
   roomTvSound,
 } from '~/state/room.ts';
 import { health, markActivity, openEntity, prefs, roomModeRoom, showToast } from '~/state/ui.ts';
+import { zunoPlaysOn, zunoTakes } from '~/state/zuno.ts';
 import type { AppleTvState, PlexItem } from '@shared/protocol.ts';
 
 /**
@@ -76,7 +78,8 @@ export function Room() {
   const target = roomTarget.value;
   const tv = roomTv.value;
   const speaker = roomSpeaker.value;
-  const playing = roomPlex.value?.playing ?? null;
+  // Zuno's account first, while Zuno is what is playing: see `Watch`.
+  const playing = (tv ? zunoOnAppleTv(tv.id)?.playing : null) ?? roomPlex.value?.playing ?? null;
   const plexOn = health.value?.plex === true;
 
   /** The room's lights and controls, over the stage. */
@@ -298,7 +301,13 @@ function Choose({ onGo, plexOn }: { onGo: (ask: 'watch' | 'listen') => void; ple
     markActivity();
     if (starting || target === null) return;
     setStarting(true);
-    plex({ kind: 'play', id: item.id, target, resume: item.resume !== null, of: item.kind })
+    // In Zuno, on a panel that hands its plays to it (state/zuno.ts). Always
+    // `resume` there: to Zuno, false is "go back to the start once it is
+    // playing", and carrying on is the opposite of that.
+    const started: Promise<unknown> = zunoPlaysOn(target) && zunoTakes(item.kind)
+      ? zuno({ kind: 'play', id: item.id, target, resume: true })
+      : plex({ kind: 'play', id: item.id, target, resume: item.resume !== null, of: item.kind });
+    started
       .then(() => onGo('watch'))
       .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not start playback', 'error'))
       .finally(() => setStarting(false));
@@ -454,7 +463,10 @@ function useCarryOn(enabled: boolean): PlexItem | null {
  * The left side is whichever of these is true, first that is:
  *
  *  1. Plex is playing here. Its poster, its scrubber, its audio and
- *     subtitles (`PlexNow`): everything the Plex remote has.
+ *     subtitles (`PlexNow`): everything the Plex remote has. While it is
+ *     Zuno that is playing, Zuno's remote instead (`ZunoNow`): the Plex
+ *     server lists a Zuno session too, but the keys Plex would draw for it
+ *     are not ones Zuno takes.
  *  2. Another app has something on. What the Apple TV says about it, and
  *     the three keys it can be sent.
  *  3. Otherwise the library, to choose from. Also whenever it is asked for
@@ -467,11 +479,14 @@ function Watch({ library, plexOn }: { library: boolean; plexOn: boolean }) {
   const tv = roomTv.value;
   const player = roomPlex.value;
   const playing = player?.playing ?? null;
+  const zunoHere = tv ? zunoOnAppleTv(tv.id) : null;
 
   return (
     <div class="room-watch" data-remote={tv ? '' : undefined}>
       <div class="room-watch-main">
-        {player && playing && !library ? (
+        {zunoHere?.playing && !library ? (
+          <div class="room-pane room-now"><ZunoNow player={zunoHere} playing={zunoHere.playing} /></div>
+        ) : player && playing && !library ? (
           <div class="room-pane room-now"><PlexNow player={player} playing={playing} /></div>
         ) : tv && (!plexOn || (appInFront(tv) && !library)) ? (
           <div class="room-pane room-now"><AppleTvMedia tv={tv} /></div>
