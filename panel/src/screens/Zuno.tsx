@@ -1,7 +1,7 @@
 import { Empty } from '~/components/Empty.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
-import { ZunoActivityList, ZunoAnswers, ZunoOnTv, ZunoWebhook } from '~/components/ZunoBench.tsx';
+import { ZunoActivityList, ZunoAfterLink, ZunoAnswers, ZunoOnTv, ZunoWebhook } from '~/components/ZunoBench.tsx';
 import { ZunoKey } from '~/components/ZunoKey.tsx';
 import { ZunoLibrary } from '~/components/ZunoLibrary.tsx';
 import { ZunoNow } from '~/components/ZunoNow.tsx';
@@ -94,6 +94,7 @@ export function Zuno() {
             </div>
             <div class="zuno-side">
               <ZunoOnTv target={player.id} name={player.name} />
+              <ZunoAfterLink name={player.name} />
               <ZunoAnswers player={player} />
               <ZunoWebhook player={player} />
               <ZunoActivityList target={player.id} />

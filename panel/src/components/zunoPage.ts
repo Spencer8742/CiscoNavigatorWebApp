@@ -190,13 +190,6 @@ export const zunoSearch = signal('');
 /** What the library was last asked for: the field, when Search was pressed. Empty is the front page. */
 export const zunoSearched = signal('');
 
-/**
- * Which of Zuno's two links a play is written as (shared/protocol.ts,
- * `ZunoRequest`). Kept for the page rather than for a title: somebody
- * finding out which one their Zuno takes tries it on several.
- */
-export const zunoVia = signal<'ratingKey' | 'item'>('ratingKey');
-
 /** A search as it is sent: one space between words and none at the ends, as the Plex page sends one. */
 export function zunoQuery(text: string): string {
   return text.replace(/\s+/g, ' ').trim();

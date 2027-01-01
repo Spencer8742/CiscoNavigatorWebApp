@@ -497,10 +497,12 @@ TV, your Plex server and, if you set it up, Zuno's own webhook. **Settings →
 Plex → Play in Zuno on Apple TVs** hands the Plex page's play keys to it, a
 panel at a time.
 
-None of it has been tried on a real Apple TV. Zuno documents its links for
-people, not for other software, so the page is also where you find out what
-yours answers to: a **Check**, keys that try a seek and a skip, and a list
-of what was sent and what was then seen. What it cannot do — switch a track
+Very little of it has been tried on a real Apple TV. Zuno documents its
+links for people, not for other software, so the page is also where you find
+out what yours answers to: a **Check**, keys that try a seek and a skip, and
+a list of what was sent and what was then seen. Where the television asks
+*Open in Zuno?* for every link, or shows a title's page instead of playing
+it, the page's *After a link* switches have the panel press OK for you. What it cannot do — switch a track
 without starting again, choose the version, set a volume level — and how to
 set it up are under
 [Zuno](docs/DEPLOYMENT.md#zuno--the-same-library-played-in-zuno-on-an-apple-tv).

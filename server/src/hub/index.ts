@@ -90,7 +90,7 @@ export interface HubDeps {
   /** Answer a music browse request, or throw with a user-visible reason. */
   onBrowse?: (req: BrowseRequest) => Promise<BrowseResult>;
   /** Answer a Plex request, or throw with a user-visible reason. */
-  onPlex?: (req: PlexRequest) => Promise<PlexResult>;
+  onPlex?: (req: PlexRequest, panelId: string | null) => Promise<PlexResult>;
   /** Find, request, or connect Seerr. Throws with a sentence for the panel. */
   onSeerr?: (req: SeerrRequest) => Promise<SeerrResult>;
   /**
@@ -103,7 +103,7 @@ export interface HubDeps {
    * is passed as it came off the wire: see server/src/zuno/client.ts, which
    * checks it.
    */
-  onZuno?: (req: ZunoRequest) => Promise<ZunoResult>;
+  onZuno?: (req: ZunoRequest, panelId: string | null) => Promise<ZunoResult>;
   /**
    * What Zuno is doing on every Apple TV, for the snapshot. Called once per
    * connecting panel, which — as for Plex — is how Zuno learns somebody is
@@ -657,7 +657,7 @@ export class Hub {
           return;
         }
         try {
-          const result = await this.#deps.onPlex(msg.req);
+          const result = await this.#deps.onPlex(msg.req, panel.panelId);
           this.#send(panel, { t: 'plex', ref: msg.id, result });
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Plex request failed';
@@ -687,7 +687,7 @@ export class Hub {
           return;
         }
         try {
-          const result = await this.#deps.onZuno(msg.req);
+          const result = await this.#deps.onZuno(msg.req, panel.panelId);
           this.#send(panel, { t: 'zuno', ref: msg.id, result });
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Zuno request failed';

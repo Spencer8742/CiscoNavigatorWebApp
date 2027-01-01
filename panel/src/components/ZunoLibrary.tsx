@@ -15,9 +15,8 @@ import {
   zunoShelves,
   zunoShelvesKey,
   zunoShelvesWanted,
-  zunoVia,
 } from '~/components/zunoPage.ts';
-import { plex } from '~/net/socket.ts';
+import { plex, setPref } from '~/net/socket.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
 import { ZUNO_QUERY_MAX, type PlexItem } from '@shared/protocol.ts';
 
@@ -241,7 +240,9 @@ function Poster({ item, onPress }: { item: PlexItem; onPress: () => void }) {
  *
  * Under the keys is which of Zuno's two links is written. That is here
  * because this page is also where it is found out which one a given Zuno
- * takes; the choice stays as it was left for the next title.
+ * takes. The choice is one of the panel's settings (`zunoItemLink`): the one
+ * that plays is then the one everything else this panel sends goes by —
+ * the Plex page's play keys, the next episode.
  */
 function TitleSheet({ item, target, name, onClose, onSent }: {
   item: PlexItem;
@@ -251,7 +252,7 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
   /** One of its keys has been answered: the sheet has done what it was opened for. */
   onSent: () => void;
 }) {
-  const via = zunoVia.value;
+  const via = prefs.value.zunoItemLink ? 'item' : 'ratingKey';
   const whole = item.kind === 'show' || item.kind === 'season';
   // Named for this title on this Apple TV, so that the next title's sheet
   // does not take a request of this one's for its own.
@@ -260,7 +261,7 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
     zunoAsk(key(what), { kind: 'play', id: item.id, target, resume, via }, onSent);
   const choose = (which: 'ratingKey' | 'item'): void => {
     markActivity();
-    zunoVia.value = which;
+    setPref('zunoItemLink', which === 'item');
   };
 
   return (
@@ -314,8 +315,9 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
         </div>
         <p class="sheet-hint">
           Zuno documents two links that start a title. One names it by its Plex rating key; the
-          other names the Plex server as well, for a Zuno signed in to more than one. If one does
-          nothing on the television, try the other.
+          other names the Plex server as well. If one does nothing on the television, or brings
+          up the title’s page without playing it, try the other. The choice is kept, and is the
+          link the Plex page’s play keys send too.
         </p>
       </SheetSection>
     </Sheet>

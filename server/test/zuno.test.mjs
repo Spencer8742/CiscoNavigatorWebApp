@@ -2004,6 +2004,236 @@ describe('what came of a link', () => {
   });
 });
 
+describe('what a panel has pressed after a link', () => {
+  // Every rig here follows its link for longer than anything is pressed after it, as the real pacing does:
+  // a link that is no longer followed has nothing pressed for it, and that is not what these are about.
+  const presses = (r) => r.sent('command').filter((call) => call[2] === 'select').length;
+  const play = (zuno, how, id = '101') => zuno.handle({ kind: 'play', id, target: 'atv:living', resume: true }, how);
+
+  test('nothing, unless the panel has it so', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 20, press: 30 } });
+    await play(r.zuno, undefined);
+    await r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' });
+    await pause(300);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('OK once, a moment after the link, where the Apple TV asks whether to open it', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40, press: 30 } });
+    await play(r.zuno, { answer: true });
+    assert.equal(presses(r), 0, 'not with the link: the question has to be up first');
+    await until('the question is answered', () => presses(r) === 1);
+    await pause(300);
+    assert.deepEqual(r.sent('command'), [['command', 'living', 'select']], 'and once');
+    assert.deepEqual(r.lines('key'), ['Pressed OK, for the Apple TV asking whether to open the link']);
+  });
+
+  test('for a link that plays nothing, too', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40 } });
+    await r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' }, { answer: true, press: true });
+    await until('the question is answered', () => presses(r) === 1);
+    await pause(300);
+    assert.equal(presses(r), 1, 'and nothing more: there is no title to wait for');
+  });
+
+  test('before the Apple TV has answered for the link, which may be waiting on the question', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40 } });
+    let answered = false;
+    let answer;
+    r.world.openUrl = () => new Promise((resolve) => { answer = () => { answered = true; resolve({ error: null, unsure: false }); }; });
+    const sent = play(r.zuno, { answer: true });
+    await until('the question is answered', () => presses(r) === 1);
+    assert.equal(answered, false);
+    answer();
+    assert.equal((await sent).confirmed, true);
+  });
+
+  test('and after a link the Apple TV never confirmed', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40 } });
+    r.world.openUrl = { error: 'The Apple TV did not answer', unsure: true };
+    assert.equal((await play(r.zuno, { answer: true })).confirmed, false);
+    await until('the question is answered', () => presses(r) === 1);
+  });
+
+  test('nothing after a link the Apple TV refused', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40, press: 40 } });
+    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
+    await assert.rejects(play(r.zuno, { answer: true, press: true }), /not installed/);
+    await pause(400);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('nor after a refused link that was to play nothing', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 40 } });
+    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
+    await assert.rejects(r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' }, { answer: true }), /not installed/);
+    await pause(400);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('two searches one after the other are one question, and one OK', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 200 } });
+    const search = (query) => r.zuno.handle({ kind: 'search', query, target: 'atv:living' }, { answer: true });
+    await search('heat');
+    await search('ronin');
+    await until('the question is answered', () => presses(r) === 1);
+    await pause(500);
+    assert.equal(presses(r), 1);
+  });
+
+  test('OK on what Zuno shows instead of a title that does not start, and once more', async () => {
+    const r = rig({ pace: { follow: 5_000, press: 50 } });
+    await play(r.zuno, { press: true });
+    await until('OK is pressed twice', () => r.lines('key').length === 2);
+    await pause(400);
+    assert.equal(presses(r), 2, 'and no more than that');
+    assert.deepEqual(r.lines('key'), [
+      'Pressed OK on what Zuno was showing: nothing had started',
+      'Pressed OK on what Zuno was showing: nothing had started',
+    ]);
+  });
+
+  test('not on a title that has started', async () => {
+    const r = rig({ pace: { follow: 5_000, press: 300 } });
+    await play(r.zuno, { press: true });
+    r.set('living', inZuno({ title: 'The Target' }));
+    await pause(900);
+    assert.deepEqual(r.sent('command'), [], 'OK there would pause it');
+  });
+
+  test('nor is a question answered that was never asked: the title is already playing by then', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 300 } });
+    await play(r.zuno, { answer: true });
+    r.set('living', inZuno({ title: 'The Target' }));
+    await pause(900);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('the server is asked first, so a title only it has seen start is not pressed on', async () => {
+    // Nothing looks by itself in the meantime, and the Apple TV says nothing: only the look before the press can know.
+    const r = rig({ pace: { follow: 5_000, press: 500, busy: 60_000, idle: 60_000 } });
+    await play(r.zuno, { press: true });
+    await pause(150);
+    sessions = [session({ ratingKey: '101', title: 'Ronin' })];
+    await pause(1_500);
+    assert.deepEqual(r.sent('command'), []);
+    assert.ok(r.lines('seen').some((line) => line.startsWith('Seen on the Plex server')), r.lines('seen').join(' | '));
+  });
+
+  test('the question first and the title after, and nothing once it plays', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 30, press: 500 } });
+    await play(r.zuno, { answer: true, press: true });
+    await until('the question is answered', () => presses(r) === 1);
+    // Answered, Zuno plays it: there is no page of the title to get past.
+    r.set('living', inZuno({ title: 'The Target' }));
+    await pause(1_300);
+    assert.equal(presses(r), 1);
+  });
+
+  test('and all three when it does not', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 30, press: 50 } });
+    await play(r.zuno, { answer: true, press: true });
+    await until('the question and the page twice', () => r.lines('key').length === 3);
+    assert.equal(presses(r), 3);
+    // The newest first, as the page lists them.
+    assert.deepEqual(r.lines('key'), [
+      'Pressed OK on what Zuno was showing: nothing had started',
+      'Pressed OK on what Zuno was showing: nothing had started',
+      'Pressed OK, for the Apple TV asking whether to open the link',
+    ]);
+  });
+
+  test('not on what was already playing, when the link has not been seen to change it', async () => {
+    const r = rig({ pace: { follow: 5_000, press: 50 } });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    assert.equal(r.playing().state, 'playing');
+    await play(r.zuno, { press: true });
+    await pause(500);
+    assert.deepEqual(r.sent('command'), [], 'the film that is still on is not paused for a link that did nothing');
+  });
+
+  test('a later link takes back what was to be pressed for the one before', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 200 } });
+    await play(r.zuno, { answer: true });
+    await play(r.zuno, { answer: true }, '100');
+    await until('the question is answered', () => presses(r) === 1);
+    await pause(500);
+    assert.equal(presses(r), 1, 'one question is up, not two');
+  });
+
+  test('and a panel that has nothing pressed takes it back too', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 200 } });
+    await play(r.zuno, { answer: true });
+    await play(r.zuno, undefined, '100');
+    await pause(600);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('stopped, nothing more is pressed', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 100, press: 100 } });
+    await play(r.zuno, { answer: true, press: true });
+    r.zuno.stop();
+    await pause(600);
+    assert.deepEqual(r.sent('command'), []);
+  });
+
+  test('an OK the Apple TV would not take is said, and the rest are still tried', async () => {
+    const r = rig({ pace: { follow: 5_000, answer: 30, press: 50 } });
+    r.world.command = (device, op) => (op === 'select' && presses(r) === 1 ? 'Living Room is not answering' : null);
+    await play(r.zuno, { answer: true, press: true });
+    await until('all three are tried', () => r.lines('key').length === 2);
+    assert.equal(presses(r), 3);
+    assert.deepEqual(r.lines('problem').filter((line) => line.startsWith('OK could not')), [
+      'OK could not be pressed on Living Room: Living Room is not answering',
+    ]);
+  });
+});
+
+describe('which link a panel has sent', () => {
+  const ITEM = (id) => `zuno://item?serverID=${MACHINE}&nativeID=${id}&play=1`;
+
+  test('the one that names the title alone, unless the panel has it otherwise', async () => {
+    const r = rig();
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: false });
+    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101']);
+  });
+
+  test('the one that names the server too, where the panel has it so', async () => {
+    const r = rig();
+    const sent = await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: true });
+    assert.equal(sent.link, ITEM('101'));
+    assert.deepEqual(r.links(), [ITEM('101')]);
+  });
+
+  test('a request that says which is sent that one, whatever the panel has', async () => {
+    const r = rig();
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true, via: 'ratingKey' }, { item: true });
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true, via: 'item' }, { item: false });
+    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101', ITEM('101')]);
+  });
+
+  test('a title started again for its audio goes by the same link it was started with', async () => {
+    const r = rig();
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '502' }, { item: true });
+    assert.deepEqual(r.links(), [ITEM('100')]);
+  });
+
+  test('what one panel has does not stay with the Apple TV for the next', async () => {
+    const r = rig({ pace: { answer: 30 } });
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: true, answer: true });
+    await until('the first panel\'s OK', () => r.sent('command').length === 1);
+    await r.zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true });
+    await pause(300);
+    assert.deepEqual(r.links(), [ITEM('101'), 'zuno://play?ratingKey=100']);
+    assert.equal(r.sent('command').length, 1);
+  });
+});
+
 describe('carrying on in another room', () => {
   test('it is started there, stopped here, and taken to where it had got to', async () => {
     const r = rig({ tvs: [LIVING, BEDROOM] });

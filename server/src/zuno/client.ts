@@ -16,7 +16,7 @@ import type { PlexEnv } from '~/plex/server.ts';
 import { ZunoChecks } from '~/zuno/check.ts';
 import { screeningLink, searchLink, tmdbLink } from '~/zuno/links.ts';
 import { ZunoWatcher } from '~/zuno/live.ts';
-import type { Pace, Seat } from '~/zuno/live.ts';
+import type { Pace, Seat, ZunoHow } from '~/zuno/live.ts';
 import { STREAM_ID_RE, ZunoPlays } from '~/zuno/play.ts';
 import { ZunoRemote } from '~/zuno/remote.ts';
 import { admits, appleTvOf, parseWebhook } from '~/zuno/webhook.ts';
@@ -175,14 +175,20 @@ export class ZunoClient {
    * `req` is whatever came off the socket, so nothing in it is taken for
    * what its type says: each field is looked at before it is used, and an id
    * before anything at all is asked of Plex — it goes into a request path.
+   *
+   * `how` is the asking panel's way of sending a link: which of the two,
+   * and what is pressed on the Apple TV after it. It is kept with every
+   * Apple TV the request names, for whatever links come of it.
    */
-  async handle(req: ZunoRequest): Promise<ZunoResult> {
+  async handle(req: ZunoRequest, how?: Partial<ZunoHow>): Promise<ZunoResult> {
     const parts = this.#parts;
     if (!parts) throw new Error(OFF);
+    const sending: ZunoHow = { item: how?.item === true, answer: how?.answer === true, press: how?.press === true };
+    const seatOf = (target: unknown): Seat => this.#seat(target, sending);
     switch (req?.kind) {
       case 'play': {
         const id = idOf(req.id);
-        const seat = this.#seat(req.target);
+        const seat = seatOf(req.target);
         if (req.via !== undefined && req.via !== 'ratingKey' && req.via !== 'item') throw new Error('Unknown kind of Zuno link');
         return parts.plays.play(seat, id, {
           resume: req.resume !== false,
@@ -193,40 +199,40 @@ export class ZunoClient {
       }
       case 'show': {
         const id = idOf(req.id);
-        const seat = this.#seat(req.target);
+        const seat = seatOf(req.target);
         if (req.via !== undefined && req.via !== 'item' && req.via !== 'tmdb') throw new Error('Unknown kind of Zuno link');
         return parts.plays.show(seat, id, req.via);
       }
       case 'tmdb': {
         const link = tmdbLink(req.media, req.id);
-        return parts.plays.send(this.#seat(req.target), link);
+        return parts.plays.send(seatOf(req.target), link);
       }
       case 'search': {
         const link = searchLink(req.query);
         // What somebody typed is theirs: the page is told a search went, not what for.
-        return parts.plays.send(this.#seat(req.target), link, { say: 'a search' });
+        return parts.plays.send(seatOf(req.target), link, { say: 'a search' });
       }
       case 'screening': {
         const link = screeningLink(req.code);
-        return parts.plays.send(this.#seat(req.target), link);
+        return parts.plays.send(seatOf(req.target), link);
       }
       case 'open':
-        await parts.plays.open(this.#seat(req.target));
+        await parts.plays.open(seatOf(req.target));
         return { kind: 'ok' };
       case 'control': {
-        const seat = this.#seat(req.target);
+        const seat = seatOf(req.target);
         if (!OPS.includes(req.op)) throw new Error('Unknown Zuno command');
         await parts.remote.control(seat, req.op, req.value);
         return { kind: 'ok' };
       }
       case 'move': {
-        const from = this.#seat(req.from);
-        const to = this.#seat(req.to);
+        const from = seatOf(req.from);
+        const to = seatOf(req.to);
         await parts.remote.move(from, to);
         return { kind: 'ok' };
       }
       case 'sleep': {
-        const seat = this.#seat(req.target);
+        const seat = seatOf(req.target);
         const after = req.after;
         const minutes = typeof after === 'number' && Number.isInteger(after) && after >= 1 && after <= PLEX_SLEEP_MAX_MINUTES;
         if (after !== null && after !== 'end' && !minutes) throw new Error('Not a length of time');
@@ -234,9 +240,9 @@ export class ZunoClient {
         return { kind: 'ok' };
       }
       case 'check':
-        return { kind: 'check', rows: await parts.checks.check(this.#seat(req.target)) };
+        return { kind: 'check', rows: await parts.checks.check(seatOf(req.target)) };
       case 'try': {
-        const seat = this.#seat(req.target);
+        const seat = seatOf(req.target);
         if (req.what !== 'seek' && req.what !== 'skip') throw new Error('Choose a seek or a skip to try');
         return { kind: 'tried', row: await parts.checks.attempt(seat, req.what) };
       }
@@ -245,11 +251,15 @@ export class ZunoClient {
     }
   }
 
-  /** The Apple TV a request names: `atv:<id>` of one that is configured, and nothing else. */
-  #seat(target: unknown): Seat {
+  /**
+   * The Apple TV a request names: `atv:<id>` of one that is configured, and
+   * nothing else. It is told how the panel asking wants links sent to it.
+   */
+  #seat(target: unknown, how: ZunoHow): Seat {
     if (typeof target !== 'string' || !target.startsWith('atv:')) throw new Error('Choose an Apple TV');
     const seat = this.#parts?.watcher.seat(target);
     if (!seat) throw new Error('That Apple TV is not configured');
+    seat.how = how;
     return seat;
   }
 
