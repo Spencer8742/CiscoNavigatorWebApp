@@ -8,14 +8,15 @@ import { plex, setPref } from '~/net/socket.ts';
 import { plexHome, plexRoomChoices, plexTargetName } from '~/state/plex.ts';
 import { speakers } from '~/state/selectors.ts';
 import { prefs, shownDevicesAfter } from '~/state/ui.ts';
+import { zunoEnabled } from '~/state/zuno.ts';
 import type { PlexCheck, PlexCheckRow, PlexItem } from '@shared/protocol.ts';
 
 /**
  * Settings → Plex: which room this panel is in, what makes the sound there,
  * whether browsing shows on the television, which libraries and how much of
- * the server this panel shows, the Seerr that requests go to
- * (SeerrSettings.tsx), and a check of what each Apple TV's Plex actually
- * answers.
+ * the server this panel shows, whether its play keys go to Zuno instead, the
+ * Seerr that requests go to (SeerrSettings.tsx), and a check of what each
+ * Apple TV's Plex actually answers.
  *
  * The check is the part that earns its place. Remote control depends on
  * things nobody can see from a Play button — Plex being open, "Advertise as
@@ -36,6 +37,9 @@ export function PlexSettings() {
   const autoSkip = prefs.value.plexAutoSkip;
   const idle = prefs.value.plexScreensaver;
   const details = prefs.value.plexServerDetails;
+  // Only where there is a Zuno page to have tried it on first.
+  const zuno = zunoEnabled.value;
+  const zunoPlays = prefs.value.zunoPlays;
   // Only speakers with a volume to set: the row this adds to the remote is
   // a volume bar and a mute key.
   const sounds = speakers.value.filter((speaker) => speaker.volume !== null);
@@ -48,12 +52,12 @@ export function PlexSettings() {
   // whatever Automatic would have been.
   const standIn = picked?.startsWith('plex:') === true && home !== picked;
 
-  // One switch, drawn the same way four times.
+  // One switch, drawn the same way for each of them.
   const toggle = (
     label: string,
     spoken: string,
     on: boolean,
-    key: 'plexShowOnTv' | 'plexAutoSkip' | 'plexScreensaver' | 'plexServerDetails',
+    key: 'plexShowOnTv' | 'plexAutoSkip' | 'plexScreensaver' | 'plexServerDetails' | 'zunoPlays',
   ) => (
     <Pressable
       class={on ? 'settings-page is-active' : 'settings-page'}
@@ -173,6 +177,16 @@ export function PlexSettings() {
               choosing something and watching it. Nothing else changes: the same libraries, the
               same players.
             </p>
+            {zuno ? (
+              <p>
+                <strong>Play in Zuno.</strong> The play keys on this panel's Plex page start a
+                film, an episode, a season or a show in Zuno on an Apple TV, in place of the Plex
+                app there, and the panel then goes to the Zuno page, which is Zuno's remote. Zuno
+                chooses which version plays. On a title's own page the other app stays one key
+                away for this panel's room. Trailers and extras still play in Plex, and so does
+                anything sent to a player that is not an Apple TV.
+              </p>
+            ) : null}
           </>
         }
       >
@@ -185,7 +199,16 @@ export function PlexSettings() {
             </>
           ) : null}
           {toggle('Show server details', 'Show server details', details, 'plexServerDetails')}
+          {zuno ? toggle('Play in Zuno on Apple TVs', 'Play in Zuno on Apple TVs', zunoPlays, 'zunoPlays') : null}
         </div>
+        {/* In the open, not behind the key: it is what to do before the
+            switch is turned on, not what the switch means. */}
+        {zuno ? (
+          <p class="settings-note">
+            The Zuno page is where to find out what Zuno answers to on each Apple TV. Try it there
+            before handing it the Plex page's play keys.
+          </p>
+        ) : null}
       </Section>
 
       {choices.length > 0 && sounds.length > 0 ? (
@@ -373,7 +396,7 @@ function PlayersCheck() {
   );
 }
 
-function CheckGroup({ name, rows }: { name: string; rows: PlexCheckRow[] }) {
+export function CheckGroup({ name, rows }: { name: string; rows: PlexCheckRow[] }) {
   return (
     <div class="plex-check-group">
       <h3 class="plex-check-name">{name}</h3>

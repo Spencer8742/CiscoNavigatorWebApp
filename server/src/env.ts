@@ -116,6 +116,24 @@ export interface Env {
   };
 
   /**
+   * Zuno, another app for the same Plex library on the same Apple TVs: the
+   * Zuno page, and the webhook its Smart Home setting calls.
+   *
+   * Off unless asked for, and off without a Plex server whatever is asked:
+   * everything Zuno is sent is a title from that server.
+   */
+  zuno: {
+    /** ZUNO_ENABLED is on and Plex is configured. */
+    enabled: boolean;
+    /**
+     * What Zuno's webhook has to present as its Bearer token. Empty, a call
+     * is believed only from a configured Apple TV's own address — see
+     * zuno/webhook.ts. Never the panel token: Zuno keeps it on the Apple TV.
+     */
+    webhookToken: string;
+  };
+
+  /**
    * Web Push to home-screen devices. Always on: with no keys given, the
    * backend makes a pair and keeps it beside the config. See push/index.ts.
    */
@@ -191,6 +209,8 @@ export function loadEnv(): Env {
   const plexToken = str('PLEX_TOKEN').trim();
   const seerrUrl = normalizeUrl(str('SEERR_URL'));
   const seerrKey = str('SEERR_API_KEY').trim();
+  const zunoWanted = bool('ZUNO_ENABLED');
+  const zunoToken = str('ZUNO_WEBHOOK_TOKEN').trim();
   // A bare address, not a URL: the port and paths are fixed by Sonos.
   const sonosHost = str('SONOS_HOST').trim();
   const sonosDiscovery = bool('SONOS_DISCOVERY');
@@ -250,6 +270,12 @@ export function loadEnv(): Env {
       enabled: Boolean(seerrUrl && seerrKey),
     },
 
+    zuno: {
+      // Zuno plays from the Plex server: without one there is nothing to send it.
+      enabled: zunoWanted && Boolean(plexUrl && plexToken),
+      webhookToken: zunoToken,
+    },
+
     push: {
       subject: pushSubject(str('PUSH_SUBJECT').trim()),
       publicKey: str('VAPID_PUBLIC_KEY').trim(),
@@ -290,6 +316,29 @@ export function loadEnv(): Env {
   } else if (env.seerr.enabled && !/^https?:\/\//i.test(seerrUrl)) {
     log.warn(`SEERR_URL="${seerrUrl}" has to start with http:// or https:// — ignoring it.`);
     env.seerr.enabled = false;
+  }
+
+  // Nothing about Zuno is said, or done, unless it was asked for.
+  if (zunoWanted) {
+    if (!env.plex.enabled) {
+      log.warn(
+        'ZUNO_ENABLED is set but PLEX_URL / PLEX_TOKEN are not — Zuno plays from the Plex server, ' +
+          'so it stays off. Set both.',
+      );
+    }
+    if (zunoToken && zunoToken.length < MIN_TOKEN_LENGTH) {
+      // The same arithmetic as for PANEL_TOKEN: nothing rate-limits a wrong one.
+      log.warn(
+        `ZUNO_WEBHOOK_TOKEN is only ${zunoToken.length} characters. Anything on the LAN can guess a ` +
+          `short token; use at least ${MIN_TOKEN_LENGTH} (\`openssl rand -hex 32\` gives 64).`,
+      );
+    }
+    if (zunoToken && zunoToken === env.panelToken.trim()) {
+      log.warn(
+        'ZUNO_WEBHOOK_TOKEN is the same as PANEL_TOKEN. Zuno keeps its token on the Apple TV, and the ' +
+          'one that opens the whole panel does not belong there — give the webhook a token of its own.',
+      );
+    }
   }
 
   if (str('COMPANION_URL')) {

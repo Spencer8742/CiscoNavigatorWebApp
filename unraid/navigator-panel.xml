@@ -138,7 +138,7 @@
     Target="SONOS_CALLBACK_HOST"
     Default=""
     Mode=""
-    Description="Where Sonos speakers should send live updates. Sonos pushes changes rather than being polled, which means the speakers connect INWARD to this container - the only service here that does. On Unraid's default bridge network they cannot reach the container's own address, so set this to your Unraid server's LAN IP (for example 192.168.1.20). Leave empty on host networking. If events never arrive, the panel says so on its Settings screen rather than quietly showing stale volumes."
+    Description="Where Sonos speakers should send live updates. Sonos pushes changes rather than being polled, which means the speakers connect INWARD to this container - nothing else here does but Zuno's webhook, which comes in on the WebUI port. On Unraid's default bridge network they cannot reach the container's own address, so set this to your Unraid server's LAN IP (for example 192.168.1.20). Leave empty on host networking. If events never arrive, the panel says so on its Settings screen rather than quietly showing stale volumes."
     Type="Variable"
     Display="always"
     Required="false"
@@ -260,6 +260,28 @@
     Default=""
     Mode=""
     Description="Seerr's API key: in Seerr, Settings - General - API Key. Requests are made as the key's owner."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="true"/>
+
+  <Config
+    Name="Zuno"
+    Target="ZUNO_ENABLED"
+    Default="false"
+    Mode=""
+    Description="Optional, and needs Plex. Set to true to add a Zuno page, for Apple TVs that play the same Plex library in the Zuno app instead of Plex's own. The panel opens Zuno's own links on the Apple TV, which must be paired, and presses the Apple TV's remote for what is playing. Zuno documents those links for people, not for other software, and none of this has been tried on a real Apple TV - the page has a Check for finding out what yours answers to. See docs/DEPLOYMENT.md."
+    Type="Variable"
+    Display="advanced"
+    Required="false"
+    Mask="false"/>
+
+  <Config
+    Name="Zuno Webhook Token"
+    Target="ZUNO_WEBHOOK_TOKEN"
+    Default=""
+    Mode=""
+    Description="Optional. Zuno on the Apple TV can call the panel when something starts, pauses, reaches its credits or finishes - in Zuno, Settings - Zuno Connect - Smart Home, with the address the Zuno page shows. With a token here a call must carry it: type the same one into Zuno's Bearer Token field. Use a token of its own, not the Panel Token - Zuno keeps it on the Apple TV. Generate one with: openssl rand -hex 32   Left empty, a call is believed only when it comes from the address of an Apple TV the panel has. That cannot work behind a reverse proxy, and the bridge network can hide the caller's address too: set the token there."
     Type="Variable"
     Display="advanced"
     Required="false"

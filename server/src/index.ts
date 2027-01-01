@@ -38,6 +38,7 @@ import { PrefsStore } from '~/config/prefs.ts';
 import { ImmichClient } from '~/immich/client.ts';
 import { PlexClient } from '~/plex/client.ts';
 import { SeerrClient } from '~/seerr/client.ts';
+import { ZunoClient } from '~/zuno/client.ts';
 import { ImmichImages } from '~/immich/images.ts';
 import { Playlist } from '~/immich/playlist.ts';
 import { PushNotifier, PushRequestError } from '~/push/index.ts';
@@ -57,6 +58,8 @@ const VERSION = process.env['APP_VERSION'] ?? 'dev';
 const STARTED_AT = Date.now();
 /** A subscription is ~500 bytes and a notification is capped well under this. */
 const MAX_PUSH_BODY_BYTES = 16 * 1024;
+/** What Zuno's webhook sends is a few hundred bytes: a title, a position and who is watching. */
+const MAX_ZUNO_BODY_BYTES = 8 * 1024;
 
 /** One second of 8 kHz mono silence, as a WAV. See the /silence.wav route. */
 const SILENCE = silentWav(8000);
@@ -261,6 +264,7 @@ async function main(): Promise<void> {
     immichError: env.immich.enabled ? (immich.lastError?.message ?? null) : null,
     plex: env.plex.enabled,
     seerr: seerr.enabled,
+    zuno: env.zuno.enabled,
     sonos: env.sonos.enabled ? sonosClient.state : 'disabled',
     // A household we can reach but whose events never arrive is a specific,
     // actionable problem, and it outranks a stale connection error.
@@ -393,10 +397,11 @@ async function main(): Promise<void> {
   });
 
   /*
-   * Event subscriptions. This is the only upstream in the app that connects
-   * INWARD: a speaker POSTs NOTIFY to a callback URL we hand it, which is why
-   * there is an unauthenticated route below and why the callback address has
-   * to be one the speakers can actually reach.
+   * Event subscriptions. One of the two upstreams that connect INWARD — the
+   * other is Zuno's webhook, when ZUNO_ENABLED is on, which has a route and a
+   * gate of its own below. A speaker POSTs NOTIFY to a callback URL we hand
+   * it, which is why there is an unauthenticated route below and why the
+   * callback address has to be one the speakers can actually reach.
    */
   const sonosEvents = new SonosEvents({
     onEvent: (event) => void sonosStore.applyEvent(event),
@@ -480,12 +485,15 @@ async function main(): Promise<void> {
   // Built further down, once the things it needs exist; until then there is
   // nobody to tell.
   let plexClient: PlexClient | undefined;
+  let zunoClient: ZunoClient | undefined;
   const appleTv = new AppleTvBridge(
     join(dirname(env.configPath), 'apple-tv.json'),
     (states) => {
       hub?.broadcastAppleTvs(states);
       // Plex opening or closing on an Apple TV shows up here first.
       plexClient?.appleTvsChanged(states);
+      // So does Zuno, and where it has got to: the freshest of what is known of it.
+      zunoClient?.appleTvsChanged(states);
     },
   );
 
@@ -533,6 +541,51 @@ async function main(): Promise<void> {
   });
   plexClient = plex;
 
+  /*
+   * Zuno: the same Plex library in another app on the same Apple TVs. It
+   * does not take commands from the Plex server, so it is driven through the
+   * Apple TV bridge instead — links opened there, and the remote's own keys
+   * — and watched through the bridge, the server's sessions and the webhook
+   * further down. See zuno/client.ts.
+   *
+   * Always constructed, like Plex; without ZUNO_ENABLED it builds nothing,
+   * asks nothing and refuses every request with a sentence saying how to
+   * switch it on.
+   */
+  const zuno = new ZunoClient(env.zuno, {
+    // The one /img/art serves from, so artwork it names is artwork a panel can fetch.
+    art: mediaArt,
+    plex: env.plex,
+    appleTvs: () => config.current.controls.appleTvs,
+    appleTvStates: () => appleTv.snapshot,
+    appleTvCommand: (device, op) => appleTv.command(device, op),
+    openApp: (device, bundleId) => appleTv.openApp(device, bundleId),
+    openUrl: (device, url, app) => appleTv.openUrl(device, url, app),
+    seek: (device, seconds) => appleTv.seek(device, seconds),
+    skipBy: (device, seconds) => appleTv.skipBy(device, seconds),
+    apps: (device) => appleTv.apps(device),
+    onLive: (live) => hub?.broadcastZuno(live),
+    // As for Plex: the server is only asked what is playing while a panel can show it.
+    watching: () => (hub?.panelCount ?? 0) > 0,
+    // What Zuno starts or stops is a session on the Plex page too.
+    onChanged: () => plex.poke(),
+  });
+  zunoClient = zuno;
+
+  /**
+   * Whether the Up next drawn over an Apple TV's session is Zuno's to act on.
+   *
+   * The Plex page shows what Zuno is playing — it is a session on the server
+   * like any other — with an Up next when there is another episode. Plex's
+   * own `up_next` starts that episode in the Plex app, which would pull the
+   * television out of Zuno. So where Plex is not what is open and answering,
+   * and Zuno is playing something with a next episode, the key is Zuno's.
+   */
+  const upNextIsZunos = (target: string): boolean => {
+    if (plex.live.players.find((player) => player.id === target)?.ready) return false;
+    return Boolean(zuno.live.players.find((player) => player.id === target)?.playing?.next);
+  };
+
   hub = new Hub(server, {
     auth,
     config,
@@ -569,13 +622,28 @@ async function main(): Promise<void> {
     },
 
     onBrowse: (req) => sonosBrowser.browse(req),
-    onPlex: (req) => plex.handle(req),
+    onPlex: async (req) => {
+      // `req` is as it came off the socket, so it is looked at before it is
+      // believed. Everything but this one key goes to Plex exactly as it came.
+      if (req?.kind === 'control' && req.op === 'up_next' && typeof req.target === 'string' && upNextIsZunos(req.target)) {
+        await zuno.handle({ kind: 'control', target: req.target, op: 'up_next' });
+        return { kind: 'ok' };
+      }
+      return plex.handle(req);
+    },
     onSeerr: (req) => seerr.handle(req),
     getPlexLive: () => {
       // A panel connecting is the moment to look: the last reading may be
       // from before the last one left.
       plex.poke();
       return plex.live;
+    },
+    onZuno: (req) => zuno.handle(req),
+    getZunoLive: () => {
+      // The same moment, for the same reason. Empty, and nothing is looked
+      // at, while Zuno is off.
+      zuno.poke();
+      return zuno.live;
     },
 
     getSources: () => musicSourceList(),
@@ -702,6 +770,7 @@ async function main(): Promise<void> {
 
   haClient.start();
   plex.start();
+  zuno.start();
   meetingRefresher.start();
   notificationRules.start();
   sonosClient.start();
@@ -727,13 +796,17 @@ async function main(): Promise<void> {
     applySecurityHeaders(res, query.get('cast') === '1');
 
     /*
-     * Sonos events, and the ONE route in this app that is neither GET nor
-     * authenticated — both by necessity. A speaker POSTs `NOTIFY` here when
-     * something changes and has nowhere to put a bearer token, so the checks
-     * that replace one live in sonos/events.ts: a per-boot secret in the path
-     * (which is why this is matched before the method check rather than after
-     * a 405), the source address having to be a household member, and the SID
-     * having to name a subscription this process created.
+     * Sonos events: a route that is neither GET nor given the panel token —
+     * both by necessity. A speaker POSTs `NOTIFY` here when something changes
+     * and has nowhere to put a bearer token, so the checks that replace one
+     * live in sonos/events.ts: a per-boot secret in the path (which is why
+     * this is matched before the method check rather than after a 405), the
+     * source address having to be a household member, and the SID having to
+     * name a subscription this process created.
+     *
+     * It is one of two routes here that something other than a panel or Home
+     * Assistant calls. The other is Zuno's webhook, further down, which is
+     * gated by a token of its own or by the Apple TV's address.
      */
     if (req.method === 'NOTIFY' && path === sonosEvents.path) {
       sonosEvents.handle(req, res);
@@ -851,6 +924,84 @@ async function main(): Promise<void> {
       return;
     }
 
+    /*
+     * Zuno's webhook. Zuno on an Apple TV is given this address under its
+     * Settings → Zuno Connect → Smart Home, and calls it when something
+     * starts, pauses, reaches its credits or finishes. See zuno/webhook.ts.
+     *
+     *   POST /api/zuno/webhook
+     *   POST /api/zuno/webhook/<event>
+     *
+     * PUT is taken as well: Zuno's documentation does not say which it
+     * sends. The last segment is for somebody who gives each of Zuno's four
+     * fields its own address; what the call itself says it is wins over it.
+     *
+     * Matched before the method check, like the Sonos route, and NOT behind
+     * the panel token: whatever Zuno is given is kept on the Apple TV. The
+     * gate is zuno.admits() — a Bearer token of its own (ZUNO_WEBHOOK_TOKEN)
+     * or, with none set, the call having to come from a configured Apple
+     * TV's address. That address is the socket's and nothing else: nothing
+     * in this server trusts a proxy, and a header any caller can write
+     * (X-Forwarded-For, Forwarded) must not decide who is let in. The token
+     * is read from the Authorization header alone, never the query string.
+     *
+     * With Zuno off the route does not exist. A call that is turned away is
+     * told that and nothing more; what to do about it is written to the Zuno
+     * page, where somebody who is allowed to know can read it.
+     */
+    const zunoHook = /^\/api\/zuno\/webhook(?:\/([a-z]{1,16}))?$/.exec(path);
+    if (zunoHook && (req.method === 'POST' || req.method === 'PUT')) {
+      const reply = (status: number, body: unknown, headers: Record<string, string> = {}): void => {
+        res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+        res.end(JSON.stringify(body));
+      };
+      if (!zuno.enabled) {
+        reply(404, { error: 'not found' });
+        return;
+      }
+      if (!zuno.admits(req.headers.authorization, req.socket.remoteAddress)) {
+        reply(401, { error: 'unauthorized' });
+        return;
+      }
+      // Turned down on what it says its length is, before any of it is read,
+      // and the connection with it: what was on its way is not waited for.
+      if (Number(req.headers['content-length']) > MAX_ZUNO_BODY_BYTES) {
+        reply(413, { error: 'Request body too large' }, { connection: 'close' });
+        return;
+      }
+      let text: string;
+      try {
+        text = (await readLimitedBody(req, MAX_ZUNO_BODY_BYTES)).toString('utf8');
+      } catch {
+        // Longer than it said, or cut short. readLimitedBody has closed the
+        // connection on the first, and there is nobody left to answer.
+        res.destroy();
+        return;
+      }
+      // Nothing at all is what a bare test call may well be: a call, saying nothing.
+      let body: unknown = {};
+      if (text.trim() !== '') {
+        try {
+          body = JSON.parse(text);
+        } catch {
+          // Still handed over, as nothing: that Zuno called and could not be
+          // read is worth a line on its page.
+          body = null;
+        }
+      }
+      if (!zuno.heard(body, { address: req.socket.remoteAddress ?? null, hint: zunoHook[1] ?? null })) {
+        reply(400, { error: 'Expected a JSON object' });
+        return;
+      }
+      // Answered at once: Zuno is not kept waiting on anything a call sets off.
+      res.writeHead(204, { 'cache-control': 'no-store' });
+      res.end();
+      return;
+    }
+
+    // Everything that takes a body has been matched by now: a speaker's
+    // NOTIFY, the POSTs for push and for a key pressed over HTTP, and Zuno's
+    // webhook.
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       res.writeHead(405, { allow: 'GET, HEAD' });
       res.end();
@@ -1000,6 +1151,12 @@ async function main(): Promise<void> {
     log.info(`Home Assistant: ${env.ha.enabled ? env.ha.url : 'not configured'}`);
     log.info(`Immich: ${env.immich.enabled ? env.immich.url : 'not configured'}`);
     log.info(`Plex: ${env.plex.enabled ? env.plex.url : 'not configured'}`);
+    // Said only when it is on: a deployment that never asked for Zuno hears nothing of it.
+    if (zuno.enabled) {
+      log.info(
+        `Zuno: on — its webhook is let in by ${env.zuno.webhookToken ? 'ZUNO_WEBHOOK_TOKEN' : "a configured Apple TV's address"}`,
+      );
+    }
     log.info(`Seerr: ${seerr.url ? `${seerr.url} (${seerr.source === 'env' ? 'from .env' : 'connected in Settings'})` : 'not connected'}`);
     log.info(`Push notifications: ${push.info().enabled ? `${push.count} device(s)` : 'unavailable'}`);
     log.info(
@@ -1043,6 +1200,7 @@ async function main(): Promise<void> {
     controls.stop();
     appleTv.stop();
     plex.stop();
+    zuno.stop();
     hub.close();
     config.close();
     const closed = new Promise<void>((resolve) => server.close(() => resolve()));

@@ -403,13 +403,20 @@ The full design, the protocol traps, and the reasoning against Sonos's cloud
 API are in **[`SONOS.md`](./SONOS.md)**. Three things are worth repeating here
 because they shape the rest of the backend:
 
-**Sonos is the only upstream that connects INWARD.** Everything else in this
-app is outbound. A speaker takes a callback URL and POSTs `NOTIFY` to it, which
-means one route that is neither GET nor authenticated — a speaker has nowhere
-to put a bearer token — guarded instead by a per-boot path secret, a source
-address that must be a household member, and a subscription id this process
-minted. It also means bridge networking can silently prevent updates, so the
-backend detects that and falls back to polling rather than going stale.
+**Sonos connects INWARD, and only one other thing does.** Everything else in
+this app is outbound. A speaker takes a callback URL and POSTs `NOTIFY` to it,
+which means a route that is neither GET nor authenticated — a speaker has
+nowhere to put a bearer token — guarded instead by a per-boot path secret, a
+source address that must be a household member, and a subscription id this
+process minted. It also means bridge networking can silently prevent updates,
+so the backend detects that and falls back to polling rather than going stale.
+The other is Zuno's webhook, `/api/zuno/webhook`, which the Zuno app on an
+Apple TV calls to say what it is playing (`DEPLOYMENT.md`). An app does have
+somewhere to put a bearer token, so that route is authenticated: by
+`ZUNO_WEBHOOK_TOKEN`, a token of its own and never `PANEL_TOKEN`, since it
+is typed into an app on a television; or, with none set, by believing only a
+call that comes from a configured Apple TV's address — the socket's, never a
+forwarded header's, so behind a proxy it lets nothing in.
 
 **The panel names a verb, never a SOAP action.** Sonos's local API has no
 authentication and the same port that pauses a track can rename rooms, rewrite

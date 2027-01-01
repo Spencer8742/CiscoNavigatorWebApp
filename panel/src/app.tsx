@@ -9,6 +9,7 @@ import { Rooms } from '~/screens/Rooms.tsx';
 import { Controls } from '~/screens/Controls.tsx';
 import { AppleTv } from '~/screens/AppleTv.tsx';
 import { Plex } from '~/screens/Plex.tsx';
+import { Zuno } from '~/screens/Zuno.tsx';
 import { Media } from '~/screens/Media.tsx';
 import { TimerSheet } from '~/components/TimerSheet.tsx';
 import { NavScrim } from '~/components/Sheet.tsx';
@@ -219,6 +220,8 @@ function Screen() {
       return <AppleTv />;
     case 'plex':
       return <Plex />;
+    case 'zuno':
+      return <Zuno />;
     case 'media':
       return <Media />;
     case 'photos':

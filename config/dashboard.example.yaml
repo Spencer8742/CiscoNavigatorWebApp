@@ -935,6 +935,7 @@ controls:
   #    # can be launched by the panel.
   #    shortcuts:
   #      - { name: Plex,    app: com.plexapp.plex }
+  #      - { name: Zuno,    app: com.ellisn.Zuno }
   #      - { name: YouTube, app: com.google.ios.youtube }
   #      - { name: Music,   app: com.apple.TVMusic }
 

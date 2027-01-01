@@ -210,3 +210,205 @@ describe('Apple TV bridge supervisor', () => {
     );
   });
 });
+
+/*
+ * Links, seeks, skips and the app list, on the Node side of the bridge.
+ *
+ * The backend composes every link it opens, and this is the last place a
+ * malformed one can be stopped before it is a line of the bridge's protocol;
+ * a position or a skip out of range, likewise. Nothing would say so if that
+ * check went: the bridge checks again, and the tests of the bridge would
+ * still pass. And a link is the one request whose failures are not all alike
+ * — "refused" and "nobody knows whether it opened" arrive as the same
+ * ok: false, told apart by one key that is easy to drop on the way through.
+ */
+describe('Apple TV links, seeks and skips', () => {
+  const DEVICE = { id: 'living-room', name: 'Living room', host: '10.0.0.10', shortcuts: [] };
+  const BEDROOM = { id: 'bedroom', name: 'Bedroom', host: '10.0.0.11', shortcuts: [] };
+  const ZUNO = { id: 'com.ellisn.Zuno', name: 'Zuno' };
+  const UNSURE = 'Living room did not confirm the link. It may still have opened: look at the television.';
+  let dir;
+  let seen;
+  let bridge;
+  const python = process.env.PYTHON;
+
+  before(() => {
+    dir = mkdtempSync(join(tmpdir(), 'apple-tv-links-'));
+    seen = join(dir, 'seen');
+    process.env.FAKE_BRIDGE_SEEN = seen;
+    // Keeps what it is asked, and answers a link by how the link ends.
+    const fake = join(dir, 'link-bridge.mjs');
+    writeFileSync(fake, `
+      import { appendFileSync } from 'node:fs';
+      import { createInterface } from 'node:readline';
+      const say = (reply) => process.stdout.write(JSON.stringify({ t: 'response', ...reply }) + '\\n');
+      createInterface({ input: process.stdin }).on('line', (line) => {
+        const message = JSON.parse(line);
+        const { id } = message;
+        if (message.t === 'configure') return say({ id, ok: true });
+        appendFileSync(process.env.FAKE_BRIDGE_SEEN, line + '\\n');
+        if (message.t === 'launch-url') {
+          if (message.url.endsWith('refused')) return say({ id, ok: false, error: 'Living room did not accept the link.' });
+          if (message.url.endsWith('unsure')) return say({ id, ok: false, unsure: true, error: ${JSON.stringify(UNSURE)} });
+          if (message.url.endsWith('silent')) return undefined;
+          if (message.url.endsWith('die')) process.exit(1);
+        }
+        if (message.t === 'apps') {
+          // An answer with no list in it, from one of the two.
+          if (message.device === 'bedroom') return say({ id, ok: true });
+          return say({
+            id,
+            ok: true,
+            apps: [
+              { id: 'com.ellisn.Zuno', name: 'Zuno' },
+              'com.example.bare',
+              null,
+              { id: 'com.example.nameless' },
+              { id: 7, name: 'Seven' },
+              { id: '', name: 'Nothing' },
+              { id: 'com.plexapp.plex', name: 'Plex', extra: true },
+            ],
+          });
+        }
+        return say({ id, ok: true });
+      });
+    `);
+    const wrapper = join(dir, 'link-python.sh');
+    writeFileSync(wrapper, `#!/bin/sh\nexec "${process.execPath}" "${fake}" "$@"\n`);
+    chmodSync(wrapper, 0o755);
+    process.env.PYTHON = wrapper;
+  });
+  after(() => {
+    rmSync(dir, { recursive: true, force: true });
+    delete process.env.FAKE_BRIDGE_SEEN;
+    if (python === undefined) delete process.env.PYTHON;
+    else process.env.PYTHON = python;
+  });
+  afterEach(() => {
+    bridge?.stop();
+    bridge = undefined;
+  });
+
+  /** A bridge with two Apple TVs, and the fake behind it up and listening. */
+  async function started() {
+    writeFileSync(seen, '');
+    bridge = new AppleTvBridge(join(dir, 'storage.json'), () => {});
+    bridge.configure([DEVICE, BEDROOM]);
+    await delay(300);
+    return bridge;
+  }
+
+  /** What the fake was asked, oldest first, without the ids Node numbered them with. */
+  const asked = () => readFileSync(seen, 'utf8').split('\n').filter(Boolean).map((line) => {
+    const { id: _id, ...request } = JSON.parse(line);
+    return request;
+  });
+
+  it('turns down what is not a link, a position or a skip, and asks the bridge for none of it', { timeout: 5000 }, async () => {
+    await started();
+
+    for (const url of [
+      '',
+      'zuno:play',
+      'ratingKey=123',
+      'Zuno://play',
+      ' zuno://play',
+      'zuno://search?q=two words',
+      'zuno://play\n',
+      'zuno://play\u007f',
+      `zuno://${'a'.repeat(1018)}`,
+      42,
+      null,
+      undefined,
+    ]) {
+      assert.deepEqual(
+        await bridge.openUrl('living-room', url, ZUNO),
+        { error: 'That link is invalid', unsure: false },
+        JSON.stringify(url),
+      );
+    }
+    for (const seconds of [-1, 172_801, Number.NaN, Number.POSITIVE_INFINITY, '60', null]) {
+      assert.equal(await bridge.seek('living-room', seconds), 'Apple TV position is invalid', String(seconds));
+    }
+    for (const seconds of [0, 0.5, -0.5, 3601, -3601, Number.NaN, Number.NEGATIVE_INFINITY, '30', null]) {
+      assert.equal(await bridge.skipBy('living-room', seconds), 'Apple TV skip is invalid', String(seconds));
+    }
+
+    assert.deepEqual(await bridge.openUrl('kitchen', 'zuno://play?ratingKey=1', ZUNO), {
+      error: 'Apple TV is not configured', unsure: false,
+    });
+    assert.equal(await bridge.seek('kitchen', 60), 'Apple TV is not configured');
+    assert.equal(await bridge.skipBy('kitchen', 30), 'Apple TV is not configured');
+    assert.equal(await bridge.apps('kitchen'), 'Apple TV is not configured');
+
+    assert.deepEqual(asked(), []);
+  });
+
+  it('asks the bridge for a link, a position and a skip, each in its own request', { timeout: 5000 }, async () => {
+    await started();
+    const longest = `zuno://${'a'.repeat(1017)}`;
+
+    assert.deepEqual(await bridge.openUrl('living-room', 'zuno://play?ratingKey=123', ZUNO), { error: null, unsure: false });
+    assert.deepEqual(await bridge.openUrl('living-room', longest, ZUNO), { error: null, unsure: false });
+    assert.equal(await bridge.seek('living-room', 754.6), null);
+    assert.equal(await bridge.seek('living-room', 0), null);
+    assert.equal(await bridge.skipBy('living-room', -30), null);
+
+    assert.deepEqual(asked(), [
+      { t: 'launch-url', device: 'living-room', url: 'zuno://play?ratingKey=123', app: 'com.ellisn.Zuno', name: 'Zuno' },
+      { t: 'launch-url', device: 'living-room', url: longest, app: 'com.ellisn.Zuno', name: 'Zuno' },
+      { t: 'set-position', device: 'living-room', position: 754.6 },
+      { t: 'set-position', device: 'living-room', position: 0 },
+      { t: 'skip', device: 'living-room', seconds: -30 },
+    ]);
+  });
+
+  it('tells a link the Apple TV refused from one nobody can vouch for', { timeout: 5000 }, async () => {
+    await started();
+
+    assert.deepEqual(await bridge.openUrl('living-room', 'zuno://refused', ZUNO), {
+      error: 'Living room did not accept the link.', unsure: false,
+    });
+    assert.deepEqual(await bridge.openUrl('living-room', 'zuno://unsure', ZUNO), { error: UNSURE, unsure: true });
+  });
+
+  it('is unsure about a link the bridge never answered', { timeout: 5000 }, async (t) => {
+    await started();
+
+    // Forty seconds, which is DEVICE_TIMEOUT, without the wait.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const pending = bridge.openUrl('living-room', 'zuno://silent', ZUNO);
+    t.mock.timers.tick(40_000);
+    const answer = await pending;
+    t.mock.timers.reset();
+
+    assert.deepEqual(answer, { error: UNSURE, unsure: true }, 'it was written to the bridge: it may have gone');
+  });
+
+  it('is unsure about a link the bridge died holding, and sure of one it never had', { timeout: 5000 }, async () => {
+    await started();
+
+    assert.deepEqual(await bridge.openUrl('living-room', 'zuno://die', ZUNO), { error: UNSURE, unsure: true });
+
+    // The bridge is down and its restart is a second away: this one went nowhere.
+    const unsent = await bridge.openUrl('living-room', 'zuno://play?ratingKey=123', ZUNO);
+    assert.match(unsent.error ?? '', /restarting|stopped/);
+    assert.equal(unsent.unsure, false);
+    assert.deepEqual(asked().map((request) => request.url), ['zuno://die']);
+  });
+
+  it('lists the apps the bridge names, and drops what is not one', { timeout: 5000 }, async () => {
+    await started();
+
+    assert.deepEqual(await bridge.apps('living-room'), [
+      { id: 'com.ellisn.Zuno', name: 'Zuno' },
+      { id: 'com.plexapp.plex', name: 'Plex' },
+    ]);
+    assert.equal(
+      await bridge.apps('bedroom'),
+      'The Apple TV bridge did not list the apps',
+      'no list is not an empty one: that would say nothing is installed',
+    );
+    assert.deepEqual(asked(), [{ t: 'apps', device: 'living-room' }, { t: 'apps', device: 'bedroom' }]);
+  });
+});

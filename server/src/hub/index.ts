@@ -4,7 +4,7 @@ import type { Server } from 'node:http';
 import { logger } from '~/lib/log.ts';
 import type { PanelAuth } from '~/http/auth.ts';
 import type { ConfigStore } from '~/config/load.ts';
-import { EMPTY_PLEX_LIVE, PANEL_ABOUT_TEXT_MAX, panelIdOf } from '@shared/protocol.ts';
+import { EMPTY_PLEX_LIVE, EMPTY_ZUNO_LIVE, PANEL_ABOUT_TEXT_MAX, panelIdOf } from '@shared/protocol.ts';
 import { panelConfig } from '~/config/panel.ts';
 import type {
   BackendHealth,
@@ -19,6 +19,9 @@ import type {
   PlexResult,
   SeerrRequest,
   SeerrResult,
+  ZunoLive,
+  ZunoRequest,
+  ZunoResult,
   KeyLightState,
   TvState,
   RoomosState,
@@ -95,6 +98,18 @@ export interface HubDeps {
    * connecting panel, which is also how Plex learns somebody is looking.
    */
   getPlexLive?: () => PlexLive;
+  /**
+   * Answer a Zuno request, or throw with a user-visible reason. The request
+   * is passed as it came off the wire: see server/src/zuno/client.ts, which
+   * checks it.
+   */
+  onZuno?: (req: ZunoRequest) => Promise<ZunoResult>;
+  /**
+   * What Zuno is doing on every Apple TV, for the snapshot. Called once per
+   * connecting panel, which — as for Plex — is how Zuno learns somebody is
+   * looking. Optional, like `onZuno`, so older test wiring still builds.
+   */
+  getZunoLive?: () => ZunoLive;
   /** Current speakers and queues, sent in `hello`. */
   getPlayers: () => { players: Player[]; queues: PlayerQueue[] };
   /**
@@ -305,6 +320,7 @@ export class Hub {
       displays: this.#deps.getDisplays?.() ?? [],
       appleTvs: this.#deps.getAppleTvs(),
       plex: this.#deps.getPlexLive?.() ?? EMPTY_PLEX_LIVE,
+      zuno: this.#deps.getZunoLive?.() ?? EMPTY_ZUNO_LIVE,
       sources: this.#deps.getSources(),
     });
   }
@@ -664,6 +680,21 @@ export class Hub {
         }
         break;
       }
+
+      case 'zuno': {
+        if (!this.#deps.onZuno) {
+          this.#send(panel, { t: 'error', ref: msg.id, code: 'zuno_failed', message: 'Zuno is not available' });
+          return;
+        }
+        try {
+          const result = await this.#deps.onZuno(msg.req);
+          this.#send(panel, { t: 'zuno', ref: msg.id, result });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Zuno request failed';
+          this.#send(panel, { t: 'error', ref: msg.id, code: 'zuno_failed', message });
+        }
+        break;
+      }
     }
   }
 
@@ -780,6 +811,10 @@ export class Hub {
 
   broadcastPlex(live: PlexLive): void {
     this.broadcast({ t: 'plex-live', live });
+  }
+
+  broadcastZuno(live: ZunoLive): void {
+    this.broadcast({ t: 'zuno-live', live });
   }
 
   #send(panel: Panel, msg: ServerMessage): void {

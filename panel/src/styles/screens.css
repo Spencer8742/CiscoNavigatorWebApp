@@ -5694,3 +5694,211 @@ html[data-theme='light'] .joinprompt {
   .screen-body.settings-pane { padding-left: var(--s-6); }
   .settings-cols { column-count: 1; }
 }
+
+/* ── Zuno ──────────────────────────────────────────────────────────────────
+   screens/Zuno.tsx and components/Zuno*.tsx. Nearly all of the page is made
+   of the Plex remote's, the Apple TV page's and Settings' pieces, under their
+   own names; what is here is how the page is laid out, and the few things
+   that are only Zuno's. */
+
+/* Two columns where there is the width: the remote and the library on the
+   left, what is asked of Zuno and what came of it on the right. The page
+   scrolls as a whole, so neither column is ever cut to the other's height. */
+.zuno-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--s-6);
+}
+.zuno-main,
+.zuno-side { min-width: 0; }
+
+/* What is on, as a card: the one part of the page that is a thing rather
+   than a list. */
+.zuno-now {
+  margin-bottom: var(--s-4);
+  padding: var(--s-5);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--r-xl);
+  background: var(--surface-1);
+}
+
+/* In that card the remote has a column of the page, not a screen: the poster
+   steps back beside the title and the keys run the full width under both —
+   as beside an Apple TV's open remote — so a track's name and the next
+   episode's are read whole rather than as an ellipsis. */
+.zuno-now .plex-now {
+  grid-template-columns: minmax(4rem, 5.5rem) minmax(0, 1fr);
+  grid-template-areas:
+    'art head'
+    'controls controls';
+  column-gap: var(--s-4);
+}
+.zuno-now .plex-now-head { align-self: center; }
+/* And three keys abreast at most, as in a sheet: four are all ellipsis. */
+.zuno-now .remote-pickers { --cols: min(var(--n, 3), 3); }
+
+/* Nothing on: what that means, and the key that opens Zuno, in one row. */
+.zuno-idle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-3) var(--s-4);
+}
+.zuno-idle > svg { flex: 0 0 auto; }
+.zuno-idle-text { flex: 1 1 14rem; min-width: 0; }
+.zuno-idle .empty-body {
+  max-width: none;
+  margin-top: var(--s-1);
+  font-size: 0.875rem;
+  color: var(--text-faint);
+}
+.zuno-idle .play-option {
+  flex: 1 1 12rem;
+  width: auto;
+  max-width: 18rem;
+  margin: 0;
+}
+
+/* The last link that went, word for word: it is what is being found out
+   about, and longer than a toast. */
+.zuno-sent {
+  margin: var(--s-4) 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.zuno-sent-at {
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.zuno-sent .settings-ua { font-size: 0.8125rem; color: var(--text); }
+
+/* The Apple TV's own six keys, under whichever of the two is above. */
+.zuno-keys {
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--border-subtle);
+}
+.zuno-keys .apple-tv-transport { margin-top: 0; }
+.zuno-keys .apple-tv-key { font-size: 0.9375rem; font-weight: 600; color: var(--text-dim); }
+.zuno-keys .settings-note { margin-top: var(--s-2); }
+
+/* Where the picture of what is on came from: small, under the title. */
+.plex-page-badges.zuno-sources {
+  gap: var(--s-1) var(--s-2);
+  margin-top: var(--s-2);
+  font-size: 0.75rem;
+  color: var(--text-faint);
+}
+.zuno-sources .plex-badge { color: var(--text-dim); font-weight: 600; }
+
+/* Zuno says the credits are running: the next episode is the key to press. */
+.remote-next.is-due {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+}
+.remote-next.is-due .remote-next-label { color: inherit; }
+
+/* Play something: the search takes the width, and a shelf's posters run to
+   the edge of the column. */
+.zuno-main .plex-search { flex: none; margin: var(--s-2) 0 var(--s-3); }
+.zuno-found { margin: var(--s-3) 0 0; }
+.zuno-found .plex-title { font-size: 1.0625rem; }
+.zuno-found .sheet-back { width: var(--touch-min); height: var(--touch-min); }
+.browse-note.zuno-note { margin: var(--s-3) 0 0; }
+.browse-state.zuno-loading { min-height: 9rem; }
+.pager-btn.zuno-again { margin-top: var(--s-3); }
+
+/* A screening's code and its key: one row, under Search in Zuno. */
+.zuno-join {
+  display: flex;
+  gap: var(--s-2);
+}
+.zuno-join .browse-input {
+  min-height: var(--touch-min);
+  letter-spacing: 0.08em;
+}
+.zuno-join .browse-go { min-height: var(--touch-min); }
+
+/* Three keys abreast where they fit; a try is a short label. */
+.settings-actions.zuno-tries { gap: var(--s-2); margin-top: var(--s-2); }
+.zuno-tries .settings-action { flex-basis: 7rem; padding: var(--s-2) var(--s-3); }
+
+/* Setting the webhook up is done in order, on the television, reading from
+   here: numbered, and each step a line of its own. */
+.zuno-steps {
+  margin: var(--s-2) 0 var(--s-3);
+  padding-left: 1.4rem;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--text-dim);
+}
+.zuno-steps li + li { margin-top: var(--s-1); }
+.zuno-steps strong { color: var(--text); font-weight: 600; }
+.zuno-steps code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+}
+.zuno-steps .settings-ua {
+  margin: var(--s-1) 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  font-size: 0.8125rem;
+  color: var(--text);
+}
+
+/* Activity: when, what kind of thing, and the backend's sentence — which
+   wraps, because a link is long and it is the link that is being read. */
+.zuno-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+.zuno-line:last-child { border-bottom: none; }
+.zuno-line-at { color: var(--text-faint); }
+.zuno-line-kind {
+  justify-self: start;
+  font-size: 0.6875rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.zuno-line-text {
+  grid-column: 1 / -1;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.zuno-line[data-kind='link'] .zuno-line-kind,
+.zuno-line[data-kind='key'] .zuno-line-kind { color: var(--accent); }
+.zuno-line[data-kind='heard'] .zuno-line-kind,
+.zuno-line[data-kind='seen'] .zuno-line-kind { color: var(--ok); }
+.zuno-line[data-kind='problem'] .zuno-line-kind,
+.zuno-line[data-kind='problem'] .zuno-line-text { color: var(--danger); }
+
+@media (max-width: 900px) {
+  /* One column, in the order of the document: what is on, what to play,
+     then the bench. */
+  .zuno-page { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 700px) {
+  .zuno-now { padding: var(--s-4); border-radius: var(--r-lg); }
+  .zuno-idle .play-option { max-width: none; }
+}
+
+@media (max-width: 560px) {
+  /* Two keys abreast, as everywhere else on a phone. */
+  .zuno-now .remote-pickers { --cols: 2; }
+}

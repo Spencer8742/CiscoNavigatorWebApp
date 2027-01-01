@@ -6,6 +6,7 @@ import base64
 import json
 import logging
 import os
+import re
 import socket
 import sys
 import time
@@ -19,7 +20,7 @@ from typing import Any, Awaitable, Callable
 import aiohttp
 import pyatv
 from pyatv import exceptions
-from pyatv.const import PairingRequirement, Protocol, TouchAction
+from pyatv.const import FeatureName, FeatureState, PairingRequirement, Protocol, TouchAction
 from pyatv.storage.file_storage import FileStorage
 
 try:
@@ -91,6 +92,38 @@ COMPANION = os.environ.get("APPLE_TV_COMPANION", "auto").strip().lower()
 # What Companion alone can do, so a button it owns fails saying that rather
 # than looking like a dead remote.
 COMPANION_ONLY = {"screensaver"}
+
+# What a link handed to the Apple TV may be: a scheme, "://" and the rest, with
+# no space or control character anywhere in it. Node builds every link from ids
+# it has checked and holds it to this same rule (isLink in index.ts). It is
+# checked again here because this is the last place it can be: what passes is
+# given to tvOS exactly as it stands.
+LINK = re.compile(r"[a-z][a-z0-9+.\-]*://")
+LINK_MOST = 1024
+# The furthest into something a position may be, in seconds. Two days is past
+# the end of anything that plays; beyond it the number is a mistake.
+POSITION_MOST = 172800
+# The furthest one skip may go, either way.
+SKIP_MOST = 3600
+# An app's own name for what it is playing is an id, not prose. One longer
+# than this is not passed on at all: cut short it would name something else.
+CONTENT_ID_MOST = 200
+
+# What the app that is playing can be asked to do, as the panel names it, and
+# the pyatv feature that says whether it will. tvOS hands a remote's command to
+# whichever app is playing, and only the commands that app registered for
+# arrive anywhere; pyatv reports each of those as Available. Published in this
+# order every time: a state is compared with the one before it.
+ABILITIES = (
+    ("play", FeatureName.Play),
+    ("pause", FeatureName.Pause),
+    ("stop", FeatureName.Stop),
+    ("next", FeatureName.Next),
+    ("previous", FeatureName.Previous),
+    ("seek", FeatureName.SetPosition),
+    ("skip_forward", FeatureName.SkipForward),
+    ("skip_backward", FeatureName.SkipBackward),
+)
 
 # A finger on the pad is sent as it moves, not replayed once it has lifted.
 #
@@ -202,6 +235,34 @@ def trace(message: str) -> None:
 
 def text(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
+
+
+def whole_number(value: Any) -> int | None:
+    # Not isinstance: True is an int to Python, and it is not an episode.
+    return value if type(value) is int else None
+
+
+def is_link(value: Any) -> bool:
+    """Whether something is a link that may be handed to the Apple TV. See LINK."""
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= LINK_MOST
+        and LINK.match(value) is not None
+        and not any(ord(char) <= 0x20 or ord(char) == 0x7F for char in value)
+    )
+
+
+class Unconfirmed(RuntimeError):
+    """Something was sent to the Apple TV, and whether it happened is not known.
+
+    Not a refusal and not a success. tvOS 26 and 27 leave some Companion
+    commands unanswered (see COMMAND_TIMEOUT), and nothing says whether one
+    they did not answer is one they did not carry out: silence after a link
+    has gone is not the link failing to open. Nor can it be sent again to
+    find out. request() answers one of these with `unsure` beside the error,
+    and whoever asked decides what to make of that; the sentence sends a
+    person to look at the television.
+    """
 
 
 def cause_of(exc: BaseException) -> str | None:
@@ -912,6 +973,24 @@ class Bridge:
             device.atv = None
         await self.close_session(device)
 
+    def abilities(self, device: Device, atv: Any) -> list[str]:
+        """What the app that is playing will take a command for. See ABILITIES.
+
+        Reading a feature asks the Apple TV nothing: pyatv answers from what
+        the app last registered. Should it raise all the same, nothing has
+        been learned, and the list last published stands — the rule publish()
+        keeps for a metadata read that failed, and for the same reason.
+        """
+        try:
+            return [
+                name
+                for name, feature in ABILITIES
+                if atv.features.get_feature(feature).state == FeatureState.Available
+            ]
+        except Exception:
+            held = (device.last_state or {}).get("can")
+            return list(held) if isinstance(held, list) else []
+
     async def publish(self, device: Device, playing: Any = None) -> None:
         atv = device.atv
         # Whether this round actually got an answer out of the device, as
@@ -926,6 +1005,19 @@ class Bridge:
                 playing = None
         power = "unknown"
         app = None
+        # Which app that is, by its bundle id — and whether there is any
+        # telling. An Apple TV connected without its now-playing channel (see
+        # tunnel_disabled) cannot say which app is playing, and pyatv raises
+        # NotSupportedError for the question. That is "cannot be told", and it
+        # is published as exactly that: `appId` and `can` are both left out of
+        # the state. None and an empty list would be the claim that nothing is
+        # playing. What it takes goes with it because, without the channel,
+        # pyatv's answers come from elsewhere and one of them is wrong: Stop is
+        # reported as available whatever is on the screen, AirPlay having a
+        # stop of its own that reaches no app.
+        current_app = None
+        app_id = None
+        told = True
         if atv is not None:
             try:
                 power = str(atv.power.power_state.name).lower()
@@ -934,8 +1026,12 @@ class Bridge:
             try:
                 current_app = atv.metadata.app
                 app = current_app.name if current_app else None
+                app_id = text(current_app.identifier) if current_app else None
+            except exceptions.NotSupportedError:
+                current_app = None
+                told = False
             except Exception:
-                app = None
+                current_app = app = app_id = None
         artwork_id = None
         if atv is not None and playing is not None:
             try:
@@ -980,6 +1076,7 @@ class Bridge:
         # So a failed read holds the last answer. Only a device that actually
         # answered, or one that is gone, is allowed to clear it.
         if answered:
+            content_id = text(playing.content_identifier) if playing else None
             device.last_media = {
                 "playback": str(playing.device_state.name).lower() if playing else "idle",
                 "mediaType": str(playing.media_type.name).lower() if playing else "unknown",
@@ -988,6 +1085,12 @@ class Bridge:
                 "album": text(playing.album) if playing else None,
                 "elapsed": playing.position if playing else None,
                 "duration": playing.total_time if playing else None,
+                "series": text(playing.series_name) if playing else None,
+                "season": whole_number(playing.season_number) if playing else None,
+                "episode": whole_number(playing.episode_number) if playing else None,
+                "contentId": (
+                    content_id if content_id and len(content_id) <= CONTENT_ID_MOST else None
+                ),
             }
         elif atv is None:
             # Disconnected is knowing. Holding a stale title against a device
@@ -1003,7 +1106,21 @@ class Bridge:
             "album": None,
             "elapsed": None,
             "duration": None,
+            "series": None,
+            "season": None,
+            "episode": None,
+            "contentId": None,
         }
+
+        # What the app that is playing will take a command for. Nothing, when
+        # no app is: one that has stopped can leave its commands registered
+        # behind it, and a seek offered by an app with nothing on is an offer
+        # of nothing. Judged by the playback that is about to be published —
+        # held through a failed read like the rest of it — so the two cannot
+        # disagree, and the list does not empty and refill around a timeout.
+        can: list[str] = []
+        if current_app and media["playback"] != "idle":
+            can = self.abilities(device, atv)
 
         state = {
             "id": device.id,
@@ -1019,6 +1136,10 @@ class Bridge:
             "elapsedAt": int(time.time() * 1000),
             "error": text(device.error),
         }
+        if told:
+            # Absent is "cannot be told"; see where `told` is decided, above.
+            state["appId"] = app_id
+            state["can"] = can
 
         # Say nothing when there is nothing to say.
         #
@@ -1332,6 +1453,142 @@ class Bridge:
         await self.perform(device, "remote", run, APP_TIMEOUT)
         await self.publish(device)
 
+    async def launch_url(self, device: Device, url: Any, bundle_id: str, name: str) -> None:
+        """Open a link in an app, by handing the link to the Apple TV. Once.
+
+        A link is not a button. A press that is sent again because the first
+        went unanswered costs nothing; a link sent again starts the film a
+        second time, over whatever the first one had begun. And perform()
+        does send again: one reconnect and one more go, after anything that
+        looks like a dropped session — which is what pyatv makes of a command
+        the Apple TV did not answer. So `sent` goes up before the link does,
+        and once it is up nothing here sends.
+
+        That leaves three answers, not two. No complaint is the Apple TV
+        acknowledging the link. pyatv's "Command failed: …" is the Apple TV
+        answering with an error: it had the link and would not open it, which
+        is a refusal. Everything else that goes wrong after the link has left
+        says nothing about whether it opened — no answer in pyatv's five
+        seconds, which is how tvOS 26 and 27 treat some commands; the session
+        dropping; the reconnect after that failing — and is reported as
+        exactly that. See Unconfirmed.
+        """
+        if device.companion_disabled:
+            raise RuntimeError(
+                f"{device.name} is not answering Companion, so links cannot be opened. "
+                "The remote buttons still work."
+            )
+        if not is_link(url):
+            raise RuntimeError("That link is invalid")
+        unsure = (
+            f"{device.name} did not confirm the link. "
+            "It may still have opened: look at the television."
+        )
+        sent = refused = False
+
+        async def run(atv: Any) -> None:
+            nonlocal sent, refused
+            if sent:
+                # perform() is having its second go, on a new connection.
+                raise Unconfirmed(unsure)
+            apps = await atv.apps.app_list()
+            if not any(app.identifier == bundle_id for app in apps):
+                # Not a connection problem, so perform() will not retry it.
+                raise RuntimeError(f"{name or bundle_id} is not installed on this Apple TV")
+            sent = True
+            try:
+                await atv.apps.launch_app(url)
+            except exceptions.ProtocolError as exc:
+                if not str(exc).startswith("Command failed:"):
+                    raise
+                # What tvOS said goes to the log; the panel gets the sentence.
+                # A RuntimeError is not a dropped session, so it ends here.
+                trace(f"[{device.id}] the link was refused: {exc}")
+                refused = True
+                raise RuntimeError(f"{device.name} did not accept the link.")
+
+        try:
+            await self.perform(device, "remote", run, APP_TIMEOUT)
+        except Exception as exc:
+            if refused or not sent or isinstance(exc, Unconfirmed):
+                raise
+            trace(f"[{device.id}] the link was sent and not confirmed: {describe(exc, device)}")
+            raise Unconfirmed(unsure)
+        await self.publish(device)
+
+    async def set_position(self, device: Device, position: Any) -> None:
+        """Go to a second of what is playing.
+
+        Nothing comes back when the app ignores this, which an app that does
+        not seek will: only the position it reports afterwards says whether it
+        moved. It is a place, not a distance, so perform() sending it again
+        after a dropped session lands in the same spot.
+        """
+        if type(position) not in (int, float) or not 0 <= position <= POSITION_MOST:
+            raise RuntimeError("Position is invalid")
+        try:
+            await self.perform(
+                device, "remote", lambda atv: atv.remote_control.set_position(int(round(position)))
+            )
+        except exceptions.NotSupportedError:
+            # Only the now-playing channel carries a seek; Companion has none.
+            raise RuntimeError(
+                f"{device.name} is connected without its remote control channel, "
+                "so it cannot be sent to a position."
+            )
+        await self.publish(device)
+
+    async def skip(self, device: Device, amount: Any) -> None:
+        """Go on by so many seconds of what is playing, or back by that many. Once.
+
+        A distance, not a place, so it has a link's problem: sent again by
+        perform() after a session that dropped, a skip that had arrived the
+        first time is made twice. It is sent once. When perform() comes back
+        for its second go nothing more is sent and the skip is taken as made.
+        That is a guess, and the cheaper of the two to have wrong: a skip made
+        twice cannot be taken back, and the position the Apple TV reports
+        afterwards says whether this one happened.
+
+        Whole seconds: pyatv drops the fraction on one of its two routes. How
+        far the app then goes is the app's business, and one with a skip
+        length of its own may use that whatever is asked.
+        """
+        if type(amount) not in (int, float) or not 1 <= abs(amount) <= SKIP_MOST:
+            raise RuntimeError("Skip is invalid")
+        # Never nought, which pyatv reads as "whatever the app prefers".
+        interval = float(round(abs(amount)))
+        sent = False
+
+        async def run(atv: Any) -> None:
+            nonlocal sent
+            if sent:
+                return
+            sent = True
+            if amount > 0:
+                await atv.remote_control.skip_forward(interval)
+            else:
+                await atv.remote_control.skip_backward(interval)
+
+        await self.perform(device, "remote", run)
+        await self.publish(device)
+
+    async def app_list(self, device: Device) -> list[dict[str, str]]:
+        """The apps installed on an Apple TV: what is there for a link to open in."""
+        if device.companion_disabled:
+            raise RuntimeError(
+                f"{device.name} is not answering Companion, so its apps cannot be listed."
+            )
+        found = await self.perform(
+            device, "remote", lambda atv: atv.apps.app_list(), APP_TIMEOUT
+        )
+        out: list[dict[str, str]] = []
+        for app in found or []:
+            identifier = text(app.identifier)
+            if identifier:
+                # pyatv allows for an app with no name. Its id stands in.
+                out.append({"id": identifier, "name": text(app.name) or identifier})
+        return sorted(out, key=lambda item: (item["name"].lower(), item["id"]))
+
     async def pair_begin(self, device: Device) -> None:
         await self.close_device(device)
         device.pairing_state = "starting"
@@ -1468,6 +1725,21 @@ class Bridge:
                         str(message.get("app") or ""),
                         str(message.get("name") or message.get("app") or "App"),
                     )
+                elif kind == "launch-url":
+                    await self.launch_url(
+                        device,
+                        message.get("url"),
+                        str(message.get("app") or ""),
+                        str(message.get("name") or message.get("app") or "App"),
+                    )
+                elif kind == "set-position":
+                    await self.set_position(device, message.get("position"))
+                elif kind == "skip":
+                    await self.skip(device, message.get("seconds"))
+                elif kind == "apps":
+                    apps = await self.app_list(device)
+                    emit({"t": "response", "id": request_id, "ok": True, "apps": apps})
+                    return
                 elif kind == "pair-begin":
                     await self.pair_begin(device)
                 elif kind == "pair-pin":
@@ -1488,7 +1760,12 @@ class Bridge:
                 if str(message.get("t", "")).startswith("pair") and device.pairing is None:
                     device.pairing_state = "error"
                 await self.publish(device)
-            emit({"t": "response", "id": request_id, "ok": False, "error": reason})
+            reply = {"t": "response", "id": request_id, "ok": False, "error": reason}
+            if isinstance(exc, Unconfirmed):
+                # Not known to have failed: whoever asked must not take this
+                # for a no, and must not ask again to make sure.
+                reply["unsure"] = True
+            emit(reply)
 
     async def poll(self) -> None:
         while True:

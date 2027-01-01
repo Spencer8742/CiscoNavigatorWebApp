@@ -620,7 +620,7 @@ describe('panel preferences', () => {
     assert.equal(t.panel.prefs.homeSide, 'media', 'the default is Now Playing');
     assert.deepEqual(
       t.panel.prefs.visiblePages,
-      ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'],
+      ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'zuno', 'media', 'photos'],
       'every app page is visible by default',
     );
     assert.equal(t.panel.prefs.homeTime, true);
@@ -1777,6 +1777,7 @@ media:
         'theme',
         'visiblePages',
         'watchDim',
+        'zunoPlays',
       ],
       'no extra keys were introduced by a hostile payload',
     );

@@ -92,6 +92,16 @@ export class BridgeHarness {
     return this.calls.filter((call) => call.event === 'touch');
   }
 
+  /** Everything the fake Apple TV was asked to open — a bundle id or a link — oldest first. */
+  get launches() {
+    return this.calls.filter((call) => call.event === 'launch').map((call) => call.app);
+  }
+
+  /** Every press, seek and skip of the given kind the fake Apple TV was sent, oldest first. */
+  commands(op) {
+    return this.calls.filter((call) => call.event === 'command' && call.op === op);
+  }
+
   /** The most recent published state for a device, if any. */
   state(device = 'living-room') {
     for (let i = this.states.length - 1; i >= 0; i -= 1) {

@@ -13,6 +13,7 @@ import {
   tvs,
 } from '~/state/controls.ts';
 import { plexLive } from '~/state/plex.ts';
+import { zunoLive } from '~/state/zuno.ts';
 import { setConfig } from '~/config/index.ts';
 import { connectionProblem, health, prefs, ready, showToast, socketState } from '~/state/ui.ts';
 import { diagnose } from '~/net/diagnose.ts';
@@ -30,6 +31,7 @@ import type { KeyLightOp } from '@shared/config.ts';
 import {
   BOOLEAN_PREFS,
   EMPTY_PLEX_LIVE,
+  EMPTY_ZUNO_LIVE,
   HEARTBEAT_MS,
   HEARTBEAT_TIMEOUT_MS,
   type DeviceSetupRequest,
@@ -53,6 +55,9 @@ import {
   type SeerrResult,
   type PhotoRef,
   type ServerMessage,
+  type ZunoControlOp,
+  type ZunoRequest,
+  type ZunoResult,
 } from '@shared/protocol.ts';
 
 /**
@@ -123,6 +128,8 @@ const browseWaiters = new Map<number, Waiter<BrowseResult>>();
 const linkWaiters = new Map<number, Waiter<ServiceLink>>();
 const plexWaiters = new Map<number, Waiter<PlexResult>>();
 const seerrWaiters = new Map<number, Waiter<SeerrResult>>();
+/** In-flight Zuno requests: a link to open on an Apple TV, a key, a check. */
+const zunoWaiters = new Map<number, Waiter<ZunoResult>>();
 /** In-flight device setup requests from Settings: a search, an add, a rename. */
 const setupWaiters = new Map<number, Waiter<DeviceSetupResult>>();
 /** In-flight room edits from Settings: the list of things, a save, a removal. */
@@ -281,6 +288,9 @@ function handle(msg: ServerMessage): void {
       displays.value = msg.displays ?? [];
       appleTvs.value = msg.appleTvs;
       plexLive.value = msg.plex ?? EMPTY_PLEX_LIVE;
+      // Absent from a backend older than the Zuno page, which is the same as
+      // one with nothing to say: a snapshot replaces what was held, always.
+      zunoLive.value = msg.zuno ?? EMPTY_ZUNO_LIVE;
       sources.value = msg.sources;
       socketState.value = 'connected';
       ready.value = true;
@@ -355,6 +365,10 @@ function handle(msg: ServerMessage): void {
       plexLive.value = msg.live;
       break;
 
+    case 'zuno-live':
+      zunoLive.value = msg.live;
+      break;
+
     case 'config':
       setConfig(msg.config);
       break;
@@ -418,6 +432,16 @@ function handle(msg: ServerMessage): void {
       break;
     }
 
+    case 'zuno': {
+      const waiter = zunoWaiters.get(msg.ref);
+      if (waiter) {
+        zunoWaiters.delete(msg.ref);
+        clearTimeout(waiter.timer);
+        waiter.resolve(msg.result);
+      }
+      break;
+    }
+
     case 'link': {
       const waiter = linkWaiters.get(msg.ref);
       if (waiter) {
@@ -462,6 +486,15 @@ function handle(msg: ServerMessage): void {
         seerrWaiters.delete(msg.ref);
         clearTimeout(seerrWaiter.timer);
         seerrWaiter.reject(new Error(msg.message));
+        break;
+      }
+      // Zuno's are said by whatever asked: the key that was pressed on its
+      // page, or the Play key on Plex's that was handed over to it.
+      const zunoWaiter = msg.ref === undefined ? undefined : zunoWaiters.get(msg.ref);
+      if (zunoWaiter && msg.ref !== undefined) {
+        zunoWaiters.delete(msg.ref);
+        clearTimeout(zunoWaiter.timer);
+        zunoWaiter.reject(new Error(msg.message));
         break;
       }
       // A refused search or add is said in Settings, beside the thing that
@@ -553,7 +586,7 @@ export function probe(): void {
 }
 
 function failBrowseWaiters(): void {
-  for (const map of [browseWaiters, linkWaiters, plexWaiters, seerrWaiters] as Map<number, Waiter<unknown>>[]) {
+  for (const map of [browseWaiters, linkWaiters, plexWaiters, seerrWaiters, zunoWaiters] as Map<number, Waiter<unknown>>[]) {
     for (const [id, waiter] of map) {
       map.delete(id);
       clearTimeout(waiter.timer);
@@ -1163,6 +1196,61 @@ function plexSlow(req: PlexRequest): boolean {
 export function plexControl(target: string, op: PlexControlOp, value?: number | string): void {
   plex({ kind: 'control', target, op, ...(value === undefined ? {} : { value }) }).catch((err: unknown) => {
     showToast(err instanceof Error ? err.message : 'Plex did not respond', 'error');
+  });
+}
+
+/**
+ * Send something to Zuno on an Apple TV — a title to play or to show, a
+ * search, a key of its remote — or ask what Zuno answers to there.
+ *
+ * Resolved means it went, and nothing more: an Apple TV takes a link without
+ * saying what the app made of it, so what came of it arrives afterwards, in
+ * `zunoLive`. Anything that opens a link waits for an Apple TV that may be
+ * asleep, and the check and the two tries watch what happens for a few
+ * seconds, so those are allowed as long as a Plex play is.
+ */
+export function zuno(req: ZunoRequest): Promise<ZunoResult> {
+  return new Promise((resolve, reject) => {
+    const id = nextId();
+    if (!send({ t: 'zuno', id, req })) {
+      reject(new Error('Not connected'));
+      return;
+    }
+    const timer = setTimeout(() => {
+      if (zunoWaiters.delete(id)) reject(new Error('Zuno did not respond'));
+    }, zunoSlow(req) ? 75_000 : 30_000);
+    zunoWaiters.set(id, { resolve, reject, timer });
+  });
+}
+
+function zunoSlow(req: ZunoRequest): boolean {
+  switch (req.kind) {
+    case 'play':
+    case 'show':
+    case 'tmdb':
+    case 'search':
+    case 'screening':
+    case 'open':
+    case 'move':
+    case 'check':
+    case 'try':
+      return true;
+    case 'control':
+      // The keys that are a link underneath: the next episode is started by
+      // name, and a change of track is the title started again.
+      return req.op === 'next' || req.op === 'up_next' || req.op === 'audio' || req.op === 'subtitles';
+    default:
+      return false;
+  }
+}
+
+/**
+ * A key on Zuno's remote. Like `plexControl`: nothing comes back but a
+ * failure, said once as a toast, and the state that follows arrives pushed.
+ */
+export function zunoControl(target: string, op: ZunoControlOp, value?: number | string): void {
+  zuno({ kind: 'control', target, op, ...(value === undefined ? {} : { value }) }).catch((err: unknown) => {
+    showToast(err instanceof Error ? err.message : 'Zuno did not respond', 'error');
   });
 }
 

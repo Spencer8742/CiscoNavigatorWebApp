@@ -189,10 +189,13 @@ each row:
 | Variable | PGID | `PGID` | `100` |
 
 `IMMICH_URL` and `IMMICH_API_KEY` are optional, as are `PLEX_URL` and
-`PLEX_TOKEN` (see [Plex](#plex--browse-on-the-panel-play-on-an-apple-tv)),
+`PLEX_TOKEN` (see
+[Plex](#plex--browse-on-the-panel-play-and-control-on-an-apple-tv)),
 `SEERR_URL` and `SEERR_API_KEY` (see
 [Requests](#requests--what-is-not-in-plex-through-seerr); these two can be
-entered on the panel instead), and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
+entered on the panel instead), `ZUNO_ENABLED` and `ZUNO_WEBHOOK_TOKEN` (see
+[Zuno](#zuno--the-same-library-played-in-zuno-on-an-apple-tv)),
+and `ROOMOS_PASSWORD` — set that one if the Controls keys drive a Desk Pro
 or another Cisco device (`controls.roomos` in `dashboard.yaml`). The device's
 certificate is pinned on first contact in `roomos-certs.json` in the config
 directory, and a different one later is refused before the password is sent;
@@ -261,7 +264,10 @@ Every push publishes one, so rolling back is changing that string.
   one inbound port, and everything else it talks to is outbound — except Sonos
   speakers, which push events *to* the container. On bridge that needs
   `SONOS_CALLBACK_HOST` set to the Unraid host's LAN address; on `host`
-  networking it is automatic. See [Sonos](#1b-sonos).
+  networking it is automatic. See [Sonos](#1b-sonos). Zuno's webhook comes
+  in as well, but on the panel's own port, so there is nothing more to
+  publish; on bridge, give it `ZUNO_WEBHOOK_TOKEN` — see
+  [Zuno](#the-webhook--zuno-says-what-it-is-doing).
 
 ### File permissions
 
@@ -341,10 +347,11 @@ INFO [sonos] Sonos household: 4 zones (Bedroom, Kitchen, Living Room, Study)
 ### Networking — read this if volumes look stale
 
 Sonos **pushes** changes rather than being polled, which means the speakers
-connect **inward** to this backend. It is the only upstream in the app that
-does, and it is the one part of this integration that bridge networking breaks
-*silently*: commands still work, so the panel does not look broken — it just
-stops keeping up.
+connect **inward** to this backend. Nothing else in the app does but
+[Zuno's webhook](#the-webhook--zuno-says-what-it-is-doing), which comes in on
+the panel's own port. For Sonos it is the one part of the integration that
+bridge networking breaks *silently*: commands still work, so the panel does
+not look broken — it just stops keeping up.
 
 | Deployment | What to do |
 |---|---|
@@ -589,6 +596,272 @@ Worth knowing:
   searches and requests; the posters are blank.
 - 4K requests are not made from the panel, and a request is not cancelled
   from it: both are done in Seerr.
+
+## Zuno — the same library, played in Zuno on an Apple TV
+
+[Zuno](https://docs.zunoplayer.app) is another app for a Plex library, and
+some Apple TVs run it in place of Plex's own. It does not answer Plex's
+remote control, so nothing the Plex page sends reaches it. Set
+`ZUNO_ENABLED=true` beside `PLEX_URL` and `PLEX_TOKEN` and the panel gets a
+**Zuno** page, which drives it by the routes there are: it opens Zuno's own
+links on the Apple TV, presses the Apple TV's remote for what is playing,
+and puts together what is on from the Apple TV, your Plex server and Zuno
+itself.
+
+> **None of this has been tried on a real Apple TV.** Zuno documents its
+> links and its webhook for people — a Shortcut, a smart home — not for
+> other software to build on, and the page was written from that
+> documentation and from the Apple TV's protocols, with no Apple TV to try
+> it on. Whether tvOS opens a `zuno://` link at all, whether it asks first,
+> which of the remote's commands Zuno takes and how it names itself to your
+> server are not known. So the page is also where that is found out: each
+> part can be tried on its own, and what was sent and what was then seen
+> are written down on it. A Zuno update can change what works.
+
+### What it does
+
+- **Play something.** Search the libraries the panel has from the page, or
+  pick from the shelves under the search: films, shows, seasons and
+  episodes, and nothing else. A title's sheet has *Play in Zuno*, *From the
+  beginning* for one with a saved position, and *Show it on the TV*, which
+  asks Zuno for the title's own page and plays nothing. A show or a season
+  is sent as the episode Plex would carry on with. What goes to the Apple
+  TV is the link Zuno documents for starting a title,
+  `zuno://play?ratingKey=…`, opened the way an app shortcut is, and an
+  Apple TV that is off is woken first. The sheet's *Link* choice sends
+  Zuno's other link instead, which names the server as well as the title —
+  taking the server's id to be your Plex server's machine identifier,
+  which is a guess.
+- **What is playing, from three places.** Zuno does not report to the panel
+  as a Plex player does, so the page puts it together. Your Plex server's
+  list of sessions says which title it is, and with that come the markers,
+  the chapters, the preview frames, the tracks and the next episode. The
+  Apple TV says how far in it is, whether it is paused, and which commands
+  Zuno takes. Zuno's webhook, if you set it up, says that something
+  started, paused, reached its credits or finished. Labels on the remote
+  say which of them spoke: *Plex server*, *Apple TV*, *Zuno*. Any one is
+  enough for a title and a position; what belongs to the server needs the
+  server to have named the title.
+- **The remote** has the keys Zuno says it takes: play and pause, back and
+  forward, previous and next, stop. Where Zuno takes a seek there is a
+  scrub bar to drag, with the frame under your finger and the chapter it
+  is in, *Chapters* to jump to, and **Skip Intro** and **Skip Credits**
+  while the position is inside one of the server's markers; back and
+  forward then go 10 and 30 seconds. Where it takes only a skip, how far
+  each goes is Zuno's to decide — its own *Skip Back* and *Skip Forward*
+  settings, not the panel's. **Up next** sends the next episode's own
+  link, so what starts is the episode the key named. Stop is always there:
+  it is the remote's Stop where Zuno takes one, and Back — what a person
+  would press — where it does not. Where the Apple TV cannot say what Zuno
+  takes, the keys are play, pause, back and forward, on the assumption
+  that a player does what players do.
+- **The same remote elsewhere.** While Zuno is what an Apple TV is playing,
+  that Apple TV's card on the device page and, in Room mode, the room's
+  screen show Zuno's remote too.
+- **From the beginning.** Zuno's link takes no position, and by its own
+  documentation Zuno resumes what was part-watched. So *From the beginning*
+  sends the link and then sends the title back to the start once it is
+  seen to have started, which needs Zuno to take a seek. If that has not
+  happened within 45 seconds the activity list says so, and the title
+  carries on from where it was.
+- **Audio and subtitles, by starting again.** Nothing switches a track in
+  Zuno from outside it. Choosing one on the panel saves the choice on your
+  Plex server, sends the title's link again and goes back to where it
+  was. Whether Zuno then plays the server's choice or keeps its own is not
+  known, and the picker says so.
+- **Sleep timer.** The Plex page's: 15, 30, 45, 60 or 90 minutes, or the
+  end of what is on. It belongs to the backend, and is not kept across a
+  backend restart.
+- **Move between Apple TVs.** *Move* starts the title in Zuno on the other
+  Apple TV, sends it to the same place, and stops it here.
+- **A stop that has to take.** A sleep timer and a move have nobody standing
+  by to press again. When the title is still playing a moment after their
+  stop, the session is ended on your Plex server instead; a server that
+  refuses — it may want Plex Pass for this — is noted in the activity list.
+- **On the television.** *Search in Zuno* sends what was typed to Zuno's
+  search, and *Join a screening* sends a screening's code. With nothing
+  playing there is an *Open Zuno* key. Under the remote are the Apple TV's
+  arrows, OK and Back, for whatever is waiting on the television: a
+  question from Zuno, a profile picker, tvOS asking whether to open a link
+  or to allow the local network.
+- **From the Plex page.** Settings › Plex › *Play in Zuno on Apple TVs* is a
+  switch per panel, off to begin with. With it on, the Plex page's play
+  keys send films, episodes, seasons and shows to Zuno when the player is
+  an Apple TV, and the panel goes to the Zuno page; in Room mode the room's
+  screen shows Zuno's remote. Trailers and extras still play in Plex, and
+  so does everything on any other player. Whichever way the switch is, a
+  title's page offers the other app for the panel's own Apple TV under
+  *Also play on* — *Play in Zuno*, or *Play in Plex* — so both are one
+  press away. With Seerr connected, the page of a title found there has
+  *Show in Zuno*, which asks Zuno for its own page for it. Turn the switch
+  on once the Zuno page has shown that Zuno plays what it is sent.
+- **What Zuno answers to.** *Check* looks at everything the page depends on
+  for one Apple TV, changing nothing, and says what came back: the Apple
+  TV, whether Zuno is installed on it, which commands Zuno takes (run it
+  with something playing), your Plex server, the session the server lists
+  for it and how that was matched, and the webhook. A line that is not
+  right says what to do about it. *Try a seek* and *Try a skip* move what
+  is playing about thirty seconds on and say whether Zuno's position
+  followed.
+- **Activity**, at the foot of the page: each link that was sent, as it was
+  sent; each key; each call from Zuno; what was then seen to come of a
+  play — the Apple TV naming Zuno as the app playing, your server listing
+  the session, Zuno's own call — or, after twenty seconds of nothing, what
+  to look at; and what was refused. A link the Apple TV took without
+  confirming is marked so: some versions of tvOS take a command and never
+  answer, and the panel does not send a link twice to find out. Look at
+  the television. The list holds the last thirty lines, and the words of a
+  search are not among them.
+
+A link and a remote are all there is, so parts of the Plex page have no
+counterpart here:
+
+- **Changing audio or subtitles without starting the title again.**
+- **Choosing which version plays.** Zuno picks the copy itself (Zuno ›
+  Settings › Playback › *Preferred Version*). The Plex page does not offer
+  *Version* while this room's Play key is Zuno's, and a version chosen
+  there is not sent with a title handed to Zuno.
+- **Finding subtitles the file lacks.** Zuno's own Subtitles › *Search
+  Online…* does that, on the television.
+- **A volume level.** As for any Apple TV, the remote has volume up and
+  down keys, or, in the panel's own room, the bar of the speaker chosen
+  under Settings › Plex › *Sound in this room*. Zuno's own volume is
+  neither read nor set.
+- **Play queues, playlists and music.** A link starts one title.
+- **Any player that is not an Apple TV.** The links are opened, and the keys
+  pressed, through an Apple TV; Zuno on a phone, a tablet or a Mac is out
+  of reach.
+
+Two of the Plex page's settings do nothing for Zuno. *Skip intros
+automatically* presses Plex's Skip Intro: in Zuno, set *When Skip Intro
+Appears* to skip for you (Zuno › Settings › Playback). *Show on TV while
+browsing* brings a title up in Plex: here it is *Show it on the TV*, on the
+title's sheet, when asked.
+
+### Setting it up
+
+- **`ZUNO_ENABLED=true`, with Plex configured.** The Zuno page reads the
+  same server through the same `PLEX_URL` and `PLEX_TOKEN`. Switched on
+  without them it does nothing, and the log says why.
+- **Switching it on puts the page on every panel** but one kept to a single
+  page, or to none: that panel is one thing, drawn full screen, and is left
+  as it is. Give it Zuno, or take the page off any other panel, under
+  Settings › Pages › *Visible pages*.
+- **The Apple TV must be paired, and the container on host networking.** A
+  link is opened over the same Companion connection as the app shortcuts,
+  so an Apple TV whose Companion is not answering cannot be sent one, and
+  the page says so. The position, the seek and the list of what Zuno takes
+  come over the Apple TV's now-playing channel, which needs host networking
+  (the README's *Apple TVs need the container on host networking*). Without
+  it the keys still go, but the Apple TV does not say what is playing or
+  take a seek, and *Check* says that what Zuno answers to cannot be read.
+- **In Zuno on each Apple TV**, sign in to the same Plex server and set a
+  **Default Profile** (Zuno › Settings › Sources & Servers). Zuno then
+  signs in to that profile by itself when it opens, so that a link does
+  not land on a profile picker.
+- **Whose choices.** An audio or subtitle choice made on the panel, and the
+  saved position *From the beginning* goes by, are kept for the Plex
+  account `PLEX_TOKEN` belongs to. They reach Zuno only when the profile it
+  plays as is that account. *Check* names the account your server says is
+  watching, beside the profile Zuno's webhook gives, so a difference can
+  be seen.
+- **Which Apple TV the page drives.** The panel's own room, as the Plex page
+  has it, when that is an Apple TV; with more than one on the panel there
+  is a tab for each. Settings › Devices decides which a panel has, and one
+  switched off there is not offered.
+- While a panel is connected, the backend asks your server for its sessions
+  every three seconds when Zuno is open or playing on an Apple TV, and
+  every ten seconds otherwise. A poll the server misses does not lose the
+  title: the last answer stands for half a minute.
+
+### The webhook — Zuno says what it is doing
+
+Optional: the page works without it. Zuno's *Smart Home* can call an
+address when playback starts, pauses, reaches the credits and finishes, and
+the panel takes those calls as its third account of what is on — the one
+that knows the credits have begun, which profile is watching and that the
+picture is Dolby Vision. In Zuno it is part of Zuno Pro.
+
+In Zuno on the Apple TV, under Settings › Zuno Connect › Smart Home:
+
+1. Turn on *Smart Home on This Device*.
+2. Paste the address the Zuno page shows under *Zuno's webhook* into all
+   four fields: *When Playback Starts*, *When Paused*, *When Credits Start*
+   and *When Playback Finishes*. It is the address the panel is served at
+   with `/api/zuno/webhook` on the end —
+   `http://192.168.1.20:8099/api/zuno/webhook`.
+3. With `ZUNO_WEBHOOK_TOKEN` set, type the same token in as the *Bearer
+   Token*.
+4. Press **Send Test**. The first time, the Apple TV may ask whether Zuno
+   may find devices on your local network: allow it. The call is on the
+   Zuno page's activity list within a second.
+
+Worth knowing:
+
+- **A token, or the Apple TV's address.** With `ZUNO_WEBHOOK_TOKEN` set, a
+  call is let in when it carries that token, wherever it comes from. Make
+  it a token of its own (`openssl rand -hex 32`), never `PANEL_TOKEN`: Zuno
+  keeps it on the Apple TV, and the panel token opens the whole panel. With
+  none set, a call is believed only when it comes from the address of an
+  Apple TV the panel has. The Zuno page says which of the two applies.
+- **Where the address cannot be the Apple TV's, set the token.** Behind a
+  reverse proxy every call arrives from the proxy. Docker's bridge network
+  can put an address of its own in the caller's place. An Apple TV
+  configured by hostname rather than by IP address has no address to
+  compare. On host networking with nothing in front of the port — what the
+  Apple TVs need anyway — the address is the Apple TV's own.
+- **The Apple TV has to reach the address.** The call is made by the Apple
+  TV, so the address must be one it can open from where it sits on the
+  network: the one the panel is served at, not `localhost` or a Docker
+  service name.
+- **Checking it.** *Send Test*, then Zuno's own *Activity* list on the same
+  screen, which gives the reason for a call that failed. `401` or `403` is
+  a missing or wrong token — or, with no token set, a call from an address
+  that is not an Apple TV's. `405` is a mistyped address: what follows the
+  port is not exactly `/api/zuno/webhook`, with no slash after it. `404` is
+  the right address on a backend where Zuno is not switched on. No reply
+  at all is the wrong host or port, or an address the Apple TV cannot
+  reach. A call that reaches the address and is turned away is also
+  written on the Zuno page's activity list, with the address it came from,
+  at most once a minute; a mistyped address is not.
+- **Zuno's *Only When* conditions suppress calls silently.** Active hours,
+  films only or episodes only, not on kids profiles: playback outside them
+  sends nothing, and nothing on the panel says why.
+- **Turn it on only on the Apple TV.** Zuno's Smart Home is set up on each
+  device separately, and Zuno on a phone or a tablet sends the same calls.
+  One of those names its device `iPhone` or `iPad` and is put to no Apple
+  TV, but it is still a call about something no television is playing.
+- **Which Apple TV a call is from.** Its address, when that is an Apple
+  TV's. Otherwise the name Zuno gives, which is the Apple TV's own —
+  *Living Room Apple TV* — against the name the panel has for it, when
+  they are the same or one contains the other (*Living Room*). Otherwise
+  the only Apple TV there is. A call that fits none is on the activity
+  list, belonging to no Apple TV, and *Check* names the device it said it
+  was.
+- **What Zuno does not say.** It sends nothing for a seek, a skip or
+  buffering, and counts a pause only once it has lasted a few seconds
+  (*Count a Pause After*, five by default). How far in the picture is
+  comes from the Apple TV.
+- **A call that does not say which moment it is** — *Send Test* may be
+  one — is shown as a test call. To have it counted, put the moment on the
+  end of the address in that field: `/api/zuno/webhook/playing`, `/paused`,
+  `/credits` or `/finished`.
+
+The panel's side of it can be checked without Zuno, from any machine:
+
+```bash
+# 204 = let in, and on the Zuno page's activity list as a test call.
+# 401 = not let in. It names no moment, so the page does not take it for
+# something playing.
+curl -i -X POST http://192.168.1.20:8099/api/zuno/webhook \
+  -H "authorization: Bearer $ZUNO_WEBHOOK_TOKEN" \
+  -H 'content-type: application/json' \
+  -d '{"device":"Living Room Apple TV"}'
+```
+
+Neither `PLEX_TOKEN` nor `ZUNO_WEBHOOK_TOKEN` reaches a panel or the log.
+A panel never writes a link either: it names a title, a TMDB id, a search
+or a screening's code, and the backend writes the link from that.
 
 ---
 
@@ -1329,6 +1602,9 @@ worth taking literally:
 | Photos worked, then stopped after an Immich upgrade | Immich changed a filter field | Logged as a 400 naming the property. The client already falls back for the 1.133 `isArchived`→`visibility` rename |
 | Web view crashes / reloads itself | Memory ceiling hit | Remote DevTools → Memory → heap snapshot. See `docs/ROOMOS.md` §2 |
 | Layout wrong / cut off | Unexpected viewport | Settings screen shows the measured viewport. Everything is fluid, so report the number |
+| No Zuno page on a panel | `ZUNO_ENABLED` is not on, Plex is not configured, or the panel is kept to a single page or to none | Set it beside `PLEX_URL` and `PLEX_TOKEN`. A one-page panel is given it under Settings → Pages → *Visible pages* — see [Zuno](#zuno--the-same-library-played-in-zuno-on-an-apple-tv) |
+| Zuno: a link is sent and nothing plays | Not known until it is tried on your Apple TV: tvOS may be asking first, Zuno may be waiting on a profile picker, or it may not take the link | Look at the television. The Zuno page's *Check* and its activity list say what was sent and what was seen — see [Zuno](#zuno--the-same-library-played-in-zuno-on-an-apple-tv) |
+| Zuno's *Send Test* never shows on the Zuno page | The call did not reach the backend, or was turned away | Zuno's own *Activity* list gives the reply: `401` is the token, or the address the call came from; `405` is the address it was sent to; `404` is Zuno not switched on — see [The webhook](#the-webhook--zuno-says-what-it-is-doing) |
 | Unraid: no `dashboard.yaml` appears | appdata folder not writable | See [File permissions](#file-permissions) |
 | Unraid: nowhere to paste the template URL | The Template field is a dropdown, not a URL box | Copy the XML to `/boot/config/plugins/dockerMan/templates-user/` first — see [Install](#install) |
 | Unraid: template not in the dropdown after copying | Page was already open | Reload the Add Container page |

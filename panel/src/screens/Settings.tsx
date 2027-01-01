@@ -15,6 +15,7 @@ import {
   socketState,
   type PlaybackDevice,
   route,
+  visiblePagesAfter,
 } from '~/state/ui.ts';
 import { Icon } from '~/components/Icon.tsx';
 import { Pressable } from '~/components/Pressable.tsx';
@@ -44,6 +45,7 @@ import { SCENE_LABELS } from '~/lib/scenes.ts';
 import { theme } from '~/state/theme.ts';
 import { entityCount } from '~/state/entities.ts';
 import { plexHome, plexTargetName } from '~/state/plex.ts';
+import { zunoEnabled } from '~/state/zuno.ts';
 import { speakers } from '~/state/selectors.ts';
 import { formatRelative } from '~/lib/format.ts';
 import { deviceInfo, heapInfo } from '~/lib/device.ts';
@@ -442,6 +444,8 @@ function PagesPane({ plex }: { plex: boolean }) {
   const panel = getPanelId();
   const room = roomModeRoom.value;
   const controls = controlPages.value;
+  // A page the backend has nothing behind is not one to switch on.
+  const offered = PANEL_PAGES.filter((page) => (page !== 'plex' || plex) && (page !== 'zuno' || zunoEnabled.value));
 
   return (
     <>
@@ -464,8 +468,8 @@ function PagesPane({ plex }: { plex: boolean }) {
         }
       >
         <div class="settings-page-grid" role="group" aria-label="Visible pages">
-          {PANEL_PAGES.filter((page) => page !== 'plex' || plex).map((page) => (
-            <PageToggle key={page} page={page} />
+          {offered.map((page) => (
+            <PageToggle key={page} page={page} offered={offered} />
           ))}
         </div>
       </Section>
@@ -910,11 +914,16 @@ const PAGE_LABELS: Record<PanelPage, string> = {
   controls: 'Controls',
   'apple-tv': 'Apple TV',
   plex: 'Plex',
+  zuno: 'Zuno',
   media: 'Media',
   photos: 'Photos',
 };
 
-function PageToggle({ page }: { page: PanelPage }) {
+function PageToggle({ page, offered }: {
+  page: PanelPage;
+  /** Every page there is a switch for: what is stored depends on how many of them are left on. */
+  offered: readonly PanelPage[];
+}) {
   const active = prefs.value.visiblePages.includes(page);
   // The device page goes by the name it has in the navigation, which is the
   // device's own on a panel that was given one. Controls likewise, on a
@@ -923,12 +932,7 @@ function PageToggle({ page }: { page: PanelPage }) {
     page === 'apple-tv' ? devicePage.value.label
     : page === 'controls' ? controlsPage.value.label
     : PAGE_LABELS[page];
-  const toggle = () => {
-    const visiblePages = active
-      ? prefs.value.visiblePages.filter((item) => item !== page)
-      : PANEL_PAGES.filter((item) => item === page || prefs.value.visiblePages.includes(item));
-    setPref('visiblePages', visiblePages);
-  };
+  const toggle = () => setPref('visiblePages', visiblePagesAfter(prefs.value.visiblePages, offered, page));
 
   return (
     <Pressable

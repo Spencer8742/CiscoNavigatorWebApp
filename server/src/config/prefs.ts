@@ -27,7 +27,7 @@ import {
 } from '@shared/protocol.ts';
 
 const log = logger('prefs');
-const PREFS_SCHEMA = 3;
+const PREFS_SCHEMA = 4;
 
 /**
  * The handful of settings a panel can change by tapping.
@@ -179,8 +179,8 @@ export class PrefsStore {
         );
       }
 
-      // Either the schema-2 page migration fired, or the file is in the old
-      // flat shape. Both are worth writing back once, so the next start has
+      // Either the page migration fired, or the file is in the old flat
+      // shape. Both are worth writing back once, so the next start has
       // nothing left to migrate.
       if (migrated || legacy) this.#save();
     } catch (err) {
@@ -508,8 +508,8 @@ export class PrefsStore {
  * machine-written, but it sits in a user-mounted volume and a half-written or
  * hand-edited one must not take the panel down.
  *
- * `changed` reports that the schema-2 page migration rewrote this scope, so
- * the caller knows the file is worth saving back.
+ * `changed` reports that the page migration went over this scope, so the
+ * caller knows the file is worth saving back.
  */
 function readScope(
   raw: unknown,
@@ -570,14 +570,24 @@ function readScope(
 
   let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
   if (visiblePages && version < PREFS_SCHEMA) {
-    // Apple TV became a first-class page in schema 2, and Plex in schema 3.
-    // Existing panels should see each once; later user choices are stored
-    // with the current version and are respected, including deliberately
-    // hiding them.
-    const added = new Set<PanelPage>(version < 2 ? ['apple-tv', 'plex'] : ['plex']);
+    // Apple TV became a first-class page in schema 2, Plex in schema 3 and
+    // Zuno in schema 4. Existing panels should see each once; later user
+    // choices are stored with the current version and are respected,
+    // including deliberately hiding them.
+    const added = new Set<PanelPage>();
+    if (version < 2) added.add('apple-tv');
+    if (version < 3) added.add('plex');
+    // Zuno is only given to a list of more than one page. One page is a
+    // panel kept to one thing, and none a panel kept to Settings alone:
+    // both are drawn without the navigation (panel/src/state/ui.ts
+    // `navHidden`), and another page would bring it back. They are left as
+    // they were stored, to be given Zuno from Settings › Pages.
+    if (visiblePages.length > 1) added.add('zuno');
     visiblePages = PANEL_PAGES.filter(
       (page) => added.has(page) || visiblePages!.includes(page),
     );
+    // Also when nothing was added: the list has been looked at, and written
+    // back under this schema it is not looked at again.
     changed = true;
   }
   if (visiblePages) scope.visiblePages = visiblePages;

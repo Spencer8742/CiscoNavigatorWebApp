@@ -11,8 +11,23 @@ import { getToken } from '~/net/auth.ts';
 import { controlsConfig } from '~/config/index.ts';
 import { AppleTvServiceLogo, appleTvServiceLogoUrl } from '~/components/AppleTvServiceLogo.tsx';
 import { PlexNow } from '~/components/PlexRemote.tsx';
+import { ZunoNow } from '~/components/ZunoNow.tsx';
 import { plexOnAppleTv, plexStateLabel } from '~/state/plex.ts';
-import type { AppleTvCommand, AppleTvState } from '@shared/protocol.ts';
+import { zunoEnabled, zunoPlayer } from '~/state/zuno.ts';
+import type { AppleTvCommand, AppleTvState, ZunoPlayerState } from '@shared/protocol.ts';
+
+/**
+ * Zuno on this Apple TV, while it is playing something there — and only on
+ * a backend with Zuno switched on, so that without it nothing here changes.
+ *
+ * Asked before Plex wherever the two could both answer: the Plex server
+ * lists what Zuno plays as a session of its own, and Plex's card for it is
+ * five keys and an Up next that belongs to the Plex app.
+ */
+export function zunoOnAppleTv(id: string): ZunoPlayerState | null {
+  const player = zunoEnabled.value ? zunoPlayer(`atv:${id}`) : null;
+  return player?.playing ? player : null;
+}
 
 /**
  * What an Apple TV is doing, in a few words, for the head of its screen —
@@ -22,6 +37,8 @@ export function appleTvStatus(tv: AppleTvState): { text: string; live: boolean }
   if (tv.pairing === 'pin') return { text: 'Enter the PIN from the TV', live: false };
   if (!tv.reachable) return { text: 'Unavailable', live: false };
   if (tv.power === 'off') return { text: 'Off', live: false };
+  const zunoPlaying = zunoOnAppleTv(tv.id)?.playing ?? null;
+  if (zunoPlaying) return { text: `${plexStateLabel(zunoPlaying.state)} in Zuno`, live: true };
   const plexPlaying = plexOnAppleTv(tv.id)?.playing ?? null;
   if (plexPlaying) return { text: `${plexStateLabel(plexPlaying.state)} in Plex`, live: true };
   if (tv.playback === 'playing' && tv.app) return { text: `Playing in ${tv.app}`, live: true };
@@ -84,6 +101,9 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
    */
   const plexPlayer = plexOnAppleTv(tv.id);
   const plexPlaying = plexPlayer?.playing ?? null;
+  // And Zuno's while Zuno is: the same card, with the keys Zuno takes.
+  const zunoHere = zunoOnAppleTv(tv.id);
+  const zunoPlaying = zunoHere?.playing ?? null;
 
   /*
    * No header of its own: the name, the state and the power key are the head
@@ -106,10 +126,16 @@ export function AppleTvRemote({ tv }: { tv: AppleTvState }) {
       <div
         class="apple-tv-content"
         data-remote={remoteOpen ? 'open' : 'closed'}
-        data-plex={plexPlaying ? '' : undefined}
+        data-plex={zunoPlaying || plexPlaying ? '' : undefined}
         onPointerDown={keepOpen}
       >
-        {plexPlayer && plexPlaying ? <PlexNow player={plexPlayer} playing={plexPlaying} /> : <AppleTvMedia tv={tv} />}
+        {zunoHere && zunoPlaying ? (
+          <ZunoNow player={zunoHere} playing={zunoPlaying} />
+        ) : plexPlayer && plexPlaying ? (
+          <PlexNow player={plexPlayer} playing={plexPlaying} />
+        ) : (
+          <AppleTvMedia tv={tv} />
+        )}
 
         {remoteOpen ? (
           <AppleTvPad tv={tv} />

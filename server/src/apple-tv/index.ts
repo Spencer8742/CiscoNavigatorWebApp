@@ -5,7 +5,7 @@ import type { ServerResponse } from 'node:http';
 import { logger } from '~/lib/log.ts';
 import { Backoff } from '@shared/backoff.ts';
 import type { AppleTvConfig } from '@shared/config.ts';
-import type { AppleTvCommand, AppleTvState, AppleTvSwipe, AppleTvTouch } from '@shared/protocol.ts';
+import type { AppleTvApp, AppleTvCommand, AppleTvState, AppleTvSwipe, AppleTvTouch } from '@shared/protocol.ts';
 
 const log = logger('apple-tv');
 
@@ -40,7 +40,41 @@ const RESTART_MAX_MS = 5 * 60_000;
  */
 const STABLE_MS = 60_000;
 
-interface BridgeReply { t: 'response'; id: number; ok: boolean; error?: string; found?: unknown }
+interface BridgeReply {
+  t: 'response';
+  id: number;
+  ok: boolean;
+  error?: string;
+  found?: unknown;
+  apps?: unknown;
+  /** On a link that failed: it was sent, and whether it opened is not known. */
+  unsure?: boolean;
+}
+
+/**
+ * What a link, a position and a skip may be. bridge.py holds each to the same
+ * limits (is_link, POSITION_MOST, SKIP_MOST): checked here so that nothing
+ * malformed is written to the bridge at all, and there because the bridge is
+ * the last thing between a request and the Apple TV.
+ *
+ * A link is a scheme, `://` and the rest, with nothing in it that is a space
+ * or a control character: it is handed to tvOS exactly as it stands.
+ */
+const LINK = /^[a-z][a-z0-9+.-]*:\/\//;
+const LINK_MAX = 1024;
+/** Two days, in seconds: past the end of anything that plays. */
+const POSITION_MAX = 172_800;
+/** An hour, either way. */
+const SKIP_MAX = 3600;
+
+function isLink(url: unknown): url is string {
+  if (typeof url !== 'string' || url.length < 1 || url.length > LINK_MAX || !LINK.test(url)) return false;
+  for (let index = 0; index < url.length; index += 1) {
+    const code = url.charCodeAt(index);
+    if (code <= 0x20 || code === 0x7f) return false;
+  }
+  return true;
+}
 
 /** An Apple TV a search found, as the bridge reports it. */
 export interface DiscoveredAppleTv {
@@ -188,6 +222,83 @@ export class AppleTvBridge {
   openApp(device: string, bundleId: string): Promise<string | null> {
     if (!this.#devices.some((item) => item.id === device)) return Promise.resolve('Apple TV is not configured');
     return this.#request({ t: 'launch-app', device, app: bundleId, name: bundleId }, DEVICE_TIMEOUT);
+  }
+
+  /**
+   * Open a link in an app, by handing the link to the Apple TV.
+   *
+   * Backend-only, like openApp: never reachable with a link a panel supplied.
+   * `app` is the app the link is for, which has to be installed there — tvOS
+   * is not asked to open a link nothing will take.
+   *
+   * `error` null = the Apple TV acknowledged it. `unsure` = it was sent and
+   * not acknowledged (`error` holds the sentence): tvOS 26 and 27 leave some
+   * commands unanswered, so a link that got no answer may be on the screen
+   * all the same. The bridge never sends one twice to find out, and a caller
+   * must not either.
+   */
+  async openUrl(device: string, url: string, app: AppleTvApp): Promise<{ error: string | null; unsure: boolean }> {
+    const configured = this.#devices.find((item) => item.id === device);
+    if (!configured) return { error: 'Apple TV is not configured', unsure: false };
+    if (!isLink(url)) return { error: 'That link is invalid', unsure: false };
+    const answer = await this.#ask({ t: 'launch-url', device, url, app: app.id, name: app.name }, DEVICE_TIMEOUT);
+    if (answer.error === null) return { error: null, unsure: false };
+    // The bridge says which of its failures came after the link had gone.
+    if (answer.reply) return { error: answer.error, unsure: answer.reply.unsure === true };
+    // No bridge to ask: the link went nowhere.
+    if (answer.unsent) return { error: answer.error, unsure: false };
+    // Asked, and never answered: the bridge took longer than DEVICE_TIMEOUT,
+    // or stopped with the request in hand. Where the link had got to by then
+    // is anybody's guess, so this is the bridge's own sentence for that.
+    log.warn(`A link for ${configured.name} was sent to the bridge and never answered: ${answer.error}`);
+    return {
+      error: `${configured.name} did not confirm the link. It may still have opened: look at the television.`,
+      unsure: true,
+    };
+  }
+
+  /**
+   * Go to a second of what is playing. Null = the Apple TV took it, which is
+   * not the app having moved: an app that does not seek ignores this without
+   * a word, and only the position it then reports says which happened.
+   */
+  seek(device: string, seconds: number): Promise<string | null> {
+    if (!this.#devices.some((item) => item.id === device)) return Promise.resolve('Apple TV is not configured');
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0 || seconds > POSITION_MAX) {
+      return Promise.resolve('Apple TV position is invalid');
+    }
+    return this.#request({ t: 'set-position', device, position: seconds }, DEVICE_TIMEOUT);
+  }
+
+  /**
+   * Go on by so many whole seconds, or back by that many when negative. How
+   * far it really goes is the app's to decide: one with a skip length of its
+   * own may use that whatever is asked.
+   */
+  skipBy(device: string, seconds: number): Promise<string | null> {
+    if (!this.#devices.some((item) => item.id === device)) return Promise.resolve('Apple TV is not configured');
+    const distance = typeof seconds === 'number' ? Math.abs(seconds) : Number.NaN;
+    if (!Number.isFinite(distance) || distance < 1 || distance > SKIP_MAX) {
+      return Promise.resolve('Apple TV skip is invalid');
+    }
+    return this.#request({ t: 'skip', device, seconds }, DEVICE_TIMEOUT);
+  }
+
+  /** The apps installed there, or a sentence saying why they could not be listed. */
+  async apps(device: string): Promise<AppleTvApp[] | string> {
+    if (!this.#devices.some((item) => item.id === device)) return 'Apple TV is not configured';
+    const answer = await this.#ask({ t: 'apps', device }, DEVICE_TIMEOUT);
+    if (answer.error !== null) return answer.error;
+    // An answer with no list in it is not an Apple TV with no apps on it.
+    if (!Array.isArray(answer.reply?.apps)) return 'The Apple TV bridge did not list the apps';
+    const apps: AppleTvApp[] = [];
+    for (const item of answer.reply.apps) {
+      if (!item || typeof item !== 'object') continue;
+      const { id, name } = item as Record<string, unknown>;
+      if (typeof id !== 'string' || !id || typeof name !== 'string' || !name) continue;
+      apps.push({ id, name });
+    }
+    return apps;
   }
 
   pair(device: string, op: 'begin' | 'pin' | 'cancel', pin?: string): Promise<string | null> {
@@ -384,11 +495,16 @@ export class AppleTvBridge {
     return this.#ask(payload, timeout).then((answer) => answer.error);
   }
 
-  /** A request, with the bridge's whole reply for the few that carry more than ok. */
+  /**
+   * A request, with the bridge's whole reply for the few that carry more than
+   * ok. `unsent` is a request that was never written to a bridge — which for
+   * most is one more way to have failed, and for a link is the difference
+   * between "it did not open" and "nobody knows". See openUrl().
+   */
   #ask(
     payload: Record<string, unknown>,
     timeout: number,
-  ): Promise<{ error: string | null; reply?: BridgeReply }> {
+  ): Promise<{ error: string | null; reply?: BridgeReply; unsent?: true }> {
     this.#ensureProcess();
     const child = this.#process;
     // Fail at once while the bridge is down. Queueing for a bridge that is
@@ -399,6 +515,7 @@ export class AppleTvBridge {
         error: this.#restart
           ? 'The Apple TV bridge stopped and is restarting. Try again in a moment.'
           : 'Apple TV bridge is unavailable',
+        unsent: true,
       });
     }
     const id = ++this.#sequence;

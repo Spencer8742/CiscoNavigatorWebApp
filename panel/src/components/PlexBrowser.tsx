@@ -10,11 +10,12 @@ import { OptionRow, Sheet, SheetSection, useSheetLayer } from '~/components/Shee
 import { boxOf, useGrowFrom, useStageArt } from '~/components/titlePage.ts';
 import type { Box } from '~/components/titlePage.ts';
 import { isSetup } from '~/net/auth.ts';
-import { plex } from '~/net/socket.ts';
+import { plex, zuno } from '~/net/socket.ts';
 import { formatDuration } from '~/lib/format.ts';
 import { openPlexRemote, plexHome, plexPlayersById, plexTargetName, plexTargetShown } from '~/state/plex.ts';
 import { seerrKey, seerrOn, seerrOpensPlex } from '~/state/seerr.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
+import { openZunoRemote, zunoEnabled, zunoPlaysOn, zunoTakes } from '~/state/zuno.ts';
 import { PLEX_PAGE, PLEX_QUERY_MAX } from '@shared/protocol.ts';
 import type {
   PlexDetails,
@@ -57,6 +58,11 @@ import type {
  * (components/PlexRequests.tsx): shelves of everything there is under the
  * library's own results, each title marked with where it stands, and a page
  * to ask for it from.
+ *
+ * On a panel told to (`zunoPlays`), Play on an Apple TV starts the title in
+ * Zuno instead of in the Plex app (state/zuno.ts `zunoPlaysOn`), and the
+ * panel goes to the Zuno page, which is that app's remote (`openZunoRemote`).
+ * Everything else about this page is the same: it is one library.
  */
 
 /** One level of the drill-down. */
@@ -214,6 +220,20 @@ export function PlexBrowser() {
     if (starting) return;
     const where = plexTargetName(home) ?? 'the player';
     setStarting(item.id);
+    if (zunoPlaysOn(home) && zunoTakes(item.kind)) {
+      // Always `resume`: to Zuno, false is not "there is nowhere to resume
+      // from" but "go back to the start once it is playing", and this key
+      // never asked for that.
+      zuno({ kind: 'play', id: item.id, target: home, resume: true })
+        .then(() => {
+          // "Sent", never "Playing": the Apple TV took a link, and what Zuno
+          // made of it is only known from what is then seen to play.
+          if (!openZunoRemote(home)) showToast(`Sent to Zuno on ${where}`);
+        })
+        .catch((err: unknown) => showToast(err instanceof Error ? err.message : 'Could not start playback', 'error'))
+        .finally(() => setStarting(null));
+      return;
+    }
     plex({ kind: 'play', id: item.id, target: home, resume: item.resume !== null, of: item.kind })
       .then(() => {
         // The remote says what is playing and where; a toast as well would
@@ -1370,6 +1390,15 @@ const CHOICE_LABEL: Record<Choice, string> = { version: 'Version', audio: 'Audio
  *
  * The choices are only there when there is one to make, and are sent only
  * when one was made: left alone, what plays is what Plex would have played.
+ *
+ * Where there is a Zuno page, an Apple TV has two apps this could start in,
+ * and which one a key means is `inZuno`: Zuno's, for a panel told to hand
+ * its plays over (`zunoPlays`) and a kind of title Zuno is sent; Plex's
+ * otherwise. Whichever this room's key is, the other app is the first thing
+ * under it, so that neither is ever further than one press away. Zuno is
+ * sent no Version: it picks the copy itself (its Settings → Playback →
+ * Preferred Version), so while this room's key is Zuno's that choice is not
+ * offered.
  */
 function PlayTargets({
   item,
@@ -1393,6 +1422,17 @@ function PlayTargets({
   const [subtitles, setSubtitles] = useState<string | null>(null);
   const home = plexHome.value;
   const homeName = plexTargetName(home);
+  /** Whether a play key for this target is Zuno's rather than Plex's. */
+  const inZuno = (target: string): boolean => zunoPlaysOn(target) && zunoTakes(item.kind);
+  const homeInZuno = home !== null && inZuno(home);
+  // The other app on this room's Apple TV, as a key of its own: Zuno where
+  // this room's key is Plex's, Plex where it is Zuno's. Whatever the setting
+  // says, while there is a Zuno page. Busy is kept by key rather than by
+  // target, because the two keys are one target.
+  const otherApp =
+    zunoEnabled.value && home !== null && homeName !== null && home.startsWith('atv:') && zunoTakes(item.kind)
+      ? { key: `other:${home}`, target: home, name: homeName, zuno: !homeInZuno }
+      : null;
 
   useEffect(() => {
     let stale = false;
@@ -1413,11 +1453,36 @@ function PlayTargets({
     onBusy?.(id !== null);
   };
 
-  const play = (target: string, name: string): void => {
+  const play = (target: string, name: string, viaZuno = inZuno(target), key = target): void => {
     if (busy) return;
     markActivity();
-    mark(target);
+    mark(key);
     setError(null);
+    if (viaZuno) {
+      zuno({
+        kind: 'play',
+        id: item.id,
+        target,
+        // Not `resume` as Plex is sent it. To Zuno, false is "go back to the
+        // start once it is playing", so it is false only when Start over was
+        // chosen on a title that has somewhere to start over from.
+        resume: item.resume === null || resume,
+        ...(audio !== null ? { audio } : {}),
+        ...(subtitles !== null ? { subtitles } : {}),
+      })
+        .then(() => {
+          // The Zuno page is its remote, as the sheet is Plex's; "sent" is
+          // all that is known where the panel stays put.
+          if (!openZunoRemote(target)) showToast(`Sent to Zuno on ${name}`);
+          mark(null);
+          onPlayed?.();
+        })
+        .catch((err: unknown) => {
+          mark(null);
+          setError(err instanceof Error ? err.message : 'Could not start playback');
+        });
+      return;
+    }
     plex({
       kind: 'play',
       id: item.id,
@@ -1445,7 +1510,7 @@ function PlayTargets({
     (id !== null ? streams.find((stream) => stream.id === id) : streams.find((stream) => stream.selected))?.label;
 
   const choices: { key: Choice; value: string }[] = [];
-  if (details && details.versions.length > 1) {
+  if (details && details.versions.length > 1 && !homeInZuno) {
     choices.push({ key: 'version', value: details.versions.find((v) => v.index === (version ?? 0))?.label ?? 'Default' });
   }
   if (details && details.audio.length > 1) {
@@ -1488,12 +1553,18 @@ function PlayTargets({
           class="play-option is-primary plex-play-here"
           onPress={() => play(home, homeName)}
           disabled={busy !== null && busy !== home}
-          ariaLabel={`Play on ${homeName}`}
+          ariaLabel={homeInZuno ? `Play in Zuno on ${homeName}` : `Play on ${homeName}`}
         >
           {busy === home ? <span class="spinner plex-spinner" /> : <Icon name="play" size="1.3rem" />}
           <span class="plex-target">
             <span class="truncate">Play on {homeName}</span>
-            {busy === home ? <small class="truncate">{homeIsAppleTv ? 'Opening Plex…' : 'Starting…'}</small> : null}
+            {homeInZuno ? (
+              // Said before it is pressed, too: this key is not the app the
+              // page is named after.
+              <small class="truncate">{busy === home ? 'Opening Zuno…' : 'In Zuno'}</small>
+            ) : busy === home ? (
+              <small class="truncate">{homeIsAppleTv ? 'Opening Plex…' : 'Starting…'}</small>
+            ) : null}
           </span>
         </Pressable>
       ) : null}
@@ -1517,7 +1588,7 @@ function PlayTargets({
           ))}
         </div>
       ) : null}
-      {details && open === 'version' ? (
+      {details && open === 'version' && !homeInZuno ? (
         <OptionRow
           ariaLabel="Version"
           options={details.versions.map((v) => ({ value: String(v.index), label: v.label }))}
@@ -1555,9 +1626,25 @@ function PlayTargets({
         />
       ) : null}
 
-      {home && others?.length === 0 ? null : (
+      {home && others?.length === 0 && !otherApp ? null : (
         <div class="sheet-section-label">{home ? 'Also play on' : 'Play on'}</div>
       )}
+      {otherApp ? (
+        <Pressable
+          class="play-option"
+          onPress={() => play(otherApp.target, otherApp.name, otherApp.zuno, otherApp.key)}
+          disabled={busy !== null && busy !== otherApp.key}
+          ariaLabel={`Play in ${otherApp.zuno ? 'Zuno' : 'Plex'} on ${otherApp.name}`}
+        >
+          {busy === otherApp.key ? <span class="spinner plex-spinner" /> : <Icon name="tv" size="1.3rem" />}
+          <span class="plex-target">
+            <span class="truncate">Play in {otherApp.zuno ? 'Zuno' : 'Plex'}</span>
+            <small class="truncate">
+              {busy === otherApp.key ? (otherApp.zuno ? 'Opening Zuno…' : 'Opening Plex…') : otherApp.name}
+            </small>
+          </span>
+        </Pressable>
+      ) : null}
       {others === null && !error ? (
         <div class="browse-state"><div class="spinner" aria-label="Finding players" /></div>
       ) : null}
@@ -1579,9 +1666,11 @@ function PlayTargets({
           <span class="plex-target">
             <span class="truncate">{target.name}</span>
             <small class="truncate">
-              {busy === target.id
-                ? target.appleTv ? 'Opening Plex…' : 'Starting…'
-                : target.product}
+              {inZuno(target.id)
+                ? busy === target.id ? 'Opening Zuno…' : `${target.product} · Zuno`
+                : busy === target.id
+                  ? target.appleTv ? 'Opening Plex…' : 'Starting…'
+                  : target.product}
             </small>
           </span>
         </Pressable>
