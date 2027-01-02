@@ -13,8 +13,8 @@ import { AppleTvServiceLogo, appleTvServiceLogoUrl } from '~/components/AppleTvS
 import { PlexNow } from '~/components/PlexRemote.tsx';
 import { ZunoNow } from '~/components/ZunoNow.tsx';
 import { plexOnAppleTv, plexStateLabel } from '~/state/plex.ts';
-import { zunoEnabled, zunoPlayer } from '~/state/zuno.ts';
-import type { AppleTvCommand, AppleTvState, ZunoPlayerState } from '@shared/protocol.ts';
+import { zunoPlayingOn, type ZunoPlayingState } from '~/state/zuno.ts';
+import type { AppleTvCommand, AppleTvState } from '@shared/protocol.ts';
 
 /**
  * Zuno on this Apple TV, while it is playing something there — and only on
@@ -24,9 +24,8 @@ import type { AppleTvCommand, AppleTvState, ZunoPlayerState } from '@shared/prot
  * lists what Zuno plays as a session of its own, and Plex's card for it is
  * five keys and an Up next that belongs to the Plex app.
  */
-export function zunoOnAppleTv(id: string): ZunoPlayerState | null {
-  const player = zunoEnabled.value ? zunoPlayer(`atv:${id}`) : null;
-  return player?.playing ? player : null;
+export function zunoOnAppleTv(id: string): ZunoPlayingState | null {
+  return zunoPlayingOn(`atv:${id}`);
 }
 
 /**

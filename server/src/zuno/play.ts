@@ -288,7 +288,7 @@ export class ZunoPlays {
    */
   async #byPage(seat: Seat, plan: Plan): Promise<Sent> {
     const watcher = this.#watcher;
-    const errand = watcher.takeUp(seat);
+    const errand = watcher.takeUp(seat, plan.wanted.title);
     const overtaken = (): Error => new Error(`Something else was asked of ${seat.tv.name} before that could be started`);
     try {
       await watcher.upToDate();

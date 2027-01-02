@@ -288,7 +288,7 @@ function handle(msg: ServerMessage): void {
       displays.value = msg.displays ?? [];
       appleTvs.value = msg.appleTvs;
       plexLive.value = msg.plex ?? EMPTY_PLEX_LIVE;
-      // Absent from a backend older than the Zuno page, which is the same as
+      // Absent from a backend older than Zuno's, which is the same as
       // one with nothing to say: a snapshot replaces what was held, always.
       zunoLive.value = msg.zuno ?? EMPTY_ZUNO_LIVE;
       sources.value = msg.sources;

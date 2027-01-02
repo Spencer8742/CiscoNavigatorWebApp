@@ -43,8 +43,6 @@ import { prefs, route, stageArt, type Route } from '~/state/ui.ts';
 const QUIET: Partial<Record<Route, 'more' | 'most'>> = {
   media: 'more',
   photos: 'more',
-  // Mostly words, like Settings: what was sent, what came of it, what to check.
-  zuno: 'most',
   settings: 'most',
 };
 

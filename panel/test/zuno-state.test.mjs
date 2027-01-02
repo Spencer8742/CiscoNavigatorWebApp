@@ -3,39 +3,40 @@ import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 
 /**
- * Zuno on the panel: which Apple TV its page drives, when the Plex page
- * hands a play over to it, and what becomes of a request sent to it.
+ * Zuno on the panel: when the Plex page plays in it, whose remote is drawn
+ * for an Apple TV, and what becomes of a request sent to it.
  *
  * All of it is decided on the panel, and all of it fails without anything
  * saying so:
  *
- *  - The target is worked out from the panel's own devices. Get the order
- *    wrong, or forget the list a panel was given, and a film opens on the
- *    television in another room.
  *  - `zunoPlaysOn` is the one test between Play on the Plex page and a
  *    different app. Too loose, and a panel nobody set up for Zuno stops
  *    playing in Plex; too tight, and the setting does nothing.
- *  - The page is in the navigation only while the backend says Zuno is
- *    switched on. Shown without it, it is a page whose every key is refused.
- *  - While Zuno is off its page has no switch in Settings, and it is in
- *    every panel's list all the same. Leave it in the list of a panel brought
- *    down to one page, and that panel gets a second page and its navigation
- *    back on the day Zuno is switched on.
- *  - After a play is handed over, the panel goes to Zuno's remote or says
- *    where the title went. Do neither — a panel held on its page, a panel
- *    without the Zuno page — and Play looks like a key that did nothing.
+ *  - The remote for an Apple TV is Zuno's while Zuno is playing there, and
+ *    Plex's otherwise (`zunoRemoteFor`). The Plex server lists what Zuno
+ *    plays as a session too, so the wrong answer is not an empty remote: it
+ *    is a full one, whose keys the app on the television does not take.
+ *  - A title takes most of a minute to start in Zuno when it is slow, and
+ *    what is playing meanwhile is what was on before. A remote that shows
+ *    that, or closes on the stop that comes first, looks like Play did the
+ *    wrong thing.
+ *  - After a play is handed over, the panel opens that remote or says where
+ *    the title went. Do neither and Play looks like a key that did nothing.
+ *  - Zuno had a page of its own once, and every panel's stored list of
+ *    pages may still name it. There is no such page now: the navigation
+ *    must be what it would have been without it.
  *  - A request the socket has forgotten about — no waiter in the error path,
  *    or in the connection-lost path — is a key that spins for its whole
  *    timeout on a panel that has already reconnected.
- *  - The page draws the same keys for every title and every Apple TV, and
- *    one request is out at a time. A key that cannot tell the request is
- *    another's says "Sending…" without having been pressed; a move that is
- *    only remembered by the card that asked can be asked for twice.
+ *  - The check draws the same keys for every Apple TV, and one request is
+ *    out at a time. A key that cannot tell the request is another's says
+ *    "Checking…" without having been pressed; a move that is only
+ *    remembered by the card that asked can be asked for twice.
  *
  * The signals, `visibleRoutes` and the arithmetic are the real modules.
  * `~/net/auth.ts` is stubbed for the first half, so the panel's id can be
  * chosen; the second half is the real socket module over a fake WebSocket,
- * with what the Zuno page keeps (components/zunoPage.ts) on top of it.
+ * with what the panel keeps of Zuno (components/zunoKept.ts) on top of it.
  */
 
 /* ── State ────────────────────────────────────────────────────────────── */
@@ -43,10 +44,11 @@ import { build } from 'esbuild';
 const stateBundle = await build({
   stdin: {
     contents: `export {
-        chooseZunoTarget, openZunoRemote, zunoAgo, zunoEnabled, zunoLive, zunoPlayer, zunoPlayersById,
-        zunoPlaysOn, zunoSourceLabel, zunoStatusLine, zunoTakes, zunoTarget, zunoTargets, zunoWebhookUrl,
+        openZunoRemote, zunoAgo, zunoAwaited, zunoAwaitedOn, zunoEnabled, zunoLive, zunoPlayer, zunoPlayersById,
+        zunoPlayingOn, zunoPlaysOn, zunoProblemSince, zunoRemoteFor, zunoSourceLabel, zunoStartingOn,
+        zunoStepSince, zunoTakes, zunoTargets, zunoWebhookUrl,
       } from './state/zuno.ts';
-      export { plexHome, plexLive, plexRemote } from './state/plex.ts';
+      export { PLEX_REMOTE_WAIT_MS, plexHome, plexLive, plexRemote } from './state/plex.ts';
       export { appleTvs, selectedAppleTv } from './state/controls.ts';
       export {
         health, isRouteVisible, kiosk, navHidden, prefs, roomModeRoom, route, visiblePagesAfter, visibleRoutes,
@@ -98,7 +100,7 @@ function panel({
   globalThis.__panelId = id;
   mod.kiosk.value = false;
   mod.plexRemote.value = null;
-  mod.chooseZunoTarget(null);
+  mod.zunoAwaited.value = null;
   mod.config.value = { ...mod.config.value, rooms: ROOMS };
   mod.appleTvs.value = tvs;
   mod.selectedAppleTv.value = selected;
@@ -133,8 +135,14 @@ const playing = (over = {}) => ({
 });
 
 const zunoOn = (id, name, over = {}) => ({
-  id: `atv:${id}`, name, appleTv: id, ready: true, open: false, playing: null, sleep: null, heardAt: null, ...over,
+  id: `atv:${id}`, name, appleTv: id, ready: true, open: false, playing: null, starting: null, sleep: null,
+  heardAt: null, ...over,
 });
+
+/** What the backend says of Zuno: these Apple TVs, and these lines of its activity, newest first. */
+const said = (players, activity = []) => {
+  mod.zunoLive.value = { players, activity, webhook: 'address' };
+};
 
 test('every Apple TV this panel has is somewhere Zuno plays, in config order', () => {
   panel();
@@ -150,85 +158,6 @@ test('every Apple TV this panel has is somewhere Zuno plays, in config order', (
 
   panel({ shown: [] });
   assert.deepEqual(mod.zunoTargets.value, []);
-});
-
-test('the Zuno page drives this panel\'s room when that is an Apple TV', () => {
-  // The Apple TV named like the panel, which is where Plex plays too.
-  panel({ id: 'office', selected: 'patio' });
-  assert.equal(mod.plexHome.value, 'atv:office');
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-
-  // The room chosen in Settings comes before the name.
-  panel({ id: 'office', plexRoom: 'patio' });
-  assert.equal(mod.zunoTarget.value, 'atv:patio');
-});
-
-test('with Plex HTPC as the room, Zuno follows the Apple TV page instead', () => {
-  // Zuno is an Apple TV app: a room that is a computer is not somewhere it plays.
-  panel({ id: 'office', plexRoom: 'plex:htpc', selected: 'patio' });
-  mod.plexLive.value = { players: [htpc], sessions: [] };
-  assert.equal(mod.plexHome.value, 'plex:htpc');
-  assert.equal(mod.zunoTarget.value, 'atv:patio');
-
-  // Nothing opened on that page yet: the first Apple TV this panel has.
-  panel({ id: 'office', plexRoom: 'plex:htpc' });
-  mod.plexLive.value = { players: [htpc], sessions: [] };
-  assert.equal(mod.zunoTarget.value, 'atv:living-room');
-});
-
-test('an Apple TV chosen on the page stays chosen while the panel has it', () => {
-  panel({ id: 'office' });
-  mod.chooseZunoTarget('atv:patio');
-  assert.equal(mod.zunoTarget.value, 'atv:patio');
-
-  // Taken away from this panel under Settings › Devices: worked out again.
-  mod.prefs.value = { ...mod.prefs.value, shownDevices: ['living-room', 'office'] };
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-  // And it is the choice again the moment the panel has it back.
-  mod.prefs.value = { ...mod.prefs.value, shownDevices: null };
-  assert.equal(mod.zunoTarget.value, 'atv:patio');
-
-  mod.chooseZunoTarget(null);
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-});
-
-test('an Apple TV this panel does not show is never what Zuno drives', () => {
-  // Last looked at from somewhere else, named like the panel, and chosen:
-  // none of it makes the living room's television this panel's.
-  panel({ id: 'living-room', shown: ['office'], selected: 'living-room' });
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-  mod.chooseZunoTarget('atv:living-room');
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-  // Nor is something that is not an Apple TV at all.
-  mod.chooseZunoTarget('plex:htpc');
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-});
-
-test('a panel with no Apple TV has nothing for Zuno to drive', () => {
-  panel({ tvs: [] });
-  assert.equal(mod.zunoTarget.value, null);
-  panel({ shown: [] });
-  assert.equal(mod.zunoTarget.value, null);
-  mod.chooseZunoTarget('atv:office');
-  assert.equal(mod.zunoTarget.value, null);
-});
-
-test('in room mode Zuno drives the room\'s Apple TV or nothing', () => {
-  panel({ roomMode: 'living_room', plexRoom: 'living-room', selected: 'office' });
-  assert.equal(mod.roomModeRoom.value?.name, 'Living Room');
-  assert.equal(mod.zunoTarget.value, 'atv:living-room');
-  // What was chosen on a page this panel no longer has does not move it.
-  mod.chooseZunoTarget('atv:office');
-  assert.equal(mod.zunoTarget.value, 'atv:living-room');
-
-  // A room with no television does not go looking in the next room.
-  panel({ roomMode: 'kitchen', plexRoom: null, selected: 'office' });
-  assert.equal(mod.zunoTarget.value, null);
-
-  // Nor does one whose television is a computer running Plex.
-  panel({ roomMode: 'living_room', plexRoom: 'plex:htpc', selected: 'office' });
-  assert.equal(mod.plexHome.value, 'plex:htpc');
-  assert.equal(mod.zunoTarget.value, null);
 });
 
 test('what Zuno is doing on a target is looked up by the id Plex uses for it', () => {
@@ -249,13 +178,13 @@ test('the Plex page hands a play to Zuno only where all three say so', () => {
   assert.equal(mod.zunoPlaysOn('plex:htpc'), false);
   assert.equal(mod.zunoPlaysOn(null), false);
 
-  // The setting is off until somebody turns it on.
+  // A panel plays in Plex until somebody chooses Zuno for it.
   panel({ plays: false });
   assert.equal(mod.zunoPlaysOn('atv:office'), false);
   assert.equal(mod.DEFAULT_PREFS.zunoPlays, false);
 
   // Left on from before Zuno was switched off, or sent to an older backend:
-  // with no Zuno page there is nothing to hand a play to.
+  // with no Zuno there is nothing to hand a play to.
   panel({ plays: true, zuno: false });
   assert.equal(mod.zunoEnabled.value, false);
   assert.equal(mod.zunoPlaysOn('atv:office'), false);
@@ -269,59 +198,25 @@ test('the Plex page hands a play to Zuno only where all three say so', () => {
   assert.equal(mod.zunoPlaysOn('atv:office'), false);
 });
 
-test('a play handed to Zuno takes the panel to the Zuno page, on that Apple TV', () => {
+test('a play handed to Zuno opens the remote over the Plex page, and Zuno is what it waits for', () => {
   panel({ id: 'office', plays: true });
-  assert.equal(mod.zunoTarget.value, 'atv:office');
 
   // Played on the patio from the title's page: that is the remote wanted.
   assert.equal(mod.openZunoRemote('atv:patio'), true);
-  assert.equal(mod.route.value, 'zuno');
-  assert.equal(mod.zunoTarget.value, 'atv:patio');
-  // Plex's own remote is not opened underneath it.
-  assert.equal(mod.plexRemote.value, null);
+  assert.equal(mod.plexRemote.value, 'atv:patio');
+  assert.equal(mod.route.value, 'plex', 'the panel stays on the Plex page: the remote is a sheet over it');
+  assert.equal(mod.zunoAwaited.value?.target, 'atv:patio');
+  // And until the backend says more, it is Zuno's to draw: a title on its way, not yet named.
+  assert.deepEqual(mod.zunoRemoteFor('atv:patio'), { is: 'starting', title: null, at: null });
+  assert.equal(mod.zunoRemoteFor('atv:office'), null, 'and only there');
 });
 
-test('a panel that cannot go to the Zuno page stays where it is and says so', () => {
+test('a title sent somewhere this panel does not show opens nothing, and says so', () => {
   // `false` is the caller's cue to say where the title went instead.
-  // The page switched off for this panel under Settings › Pages.
-  panel({ plays: true, pages: mod.PANEL_PAGES.filter((page) => page !== 'zuno') });
+  panel({ plays: true, shown: ['living-room'] });
   assert.equal(mod.openZunoRemote('atv:office'), false);
-  assert.equal(mod.route.value, 'plex');
   assert.equal(mod.plexRemote.value, null);
-
-  // Held on its page by the full-screen lock: nothing moves it, this included.
-  panel({ plays: true });
-  mod.kiosk.value = true;
-  assert.equal(mod.openZunoRemote('atv:office'), false);
-  assert.equal(mod.route.value, 'plex');
-  mod.kiosk.value = false;
-
-  // Zuno switched off at the backend since the key was drawn.
-  panel({ plays: true, zuno: false });
-  assert.equal(mod.openZunoRemote('atv:office'), false);
-  assert.equal(mod.route.value, 'plex');
-});
-
-test('a reply that comes after the panel has left the Plex page does not pull it to Zuno', () => {
-  // Play is answered when the link has gone, which on an Apple TV that had
-  // to be woken is seconds later. By then somebody may be on another page
-  // with a finger on its way to a light: the page must not change under it.
-  panel({ id: 'office', plays: true });
-  mod.route.value = 'home';
-  assert.equal(mod.zunoTarget.value, 'atv:office');
-
-  // `false`, so the caller says where the title went, as for any panel that stays put.
-  assert.equal(mod.openZunoRemote('atv:patio'), false);
-  assert.equal(mod.route.value, 'home');
-  assert.equal(mod.zunoTarget.value, 'atv:office', 'the Zuno page is left on the Apple TV it was on');
-  assert.equal(mod.plexRemote.value, null);
-
-  // Gone to the Zuno page itself meanwhile: it is not turned to another Apple TV either.
-  panel({ id: 'office', plays: true });
-  mod.route.value = 'zuno';
-  assert.equal(mod.openZunoRemote('atv:patio'), false);
-  assert.equal(mod.route.value, 'zuno');
-  assert.equal(mod.zunoTarget.value, 'atv:office');
+  assert.equal(mod.zunoAwaited.value, null, 'nothing is awaited by a remote that did not open');
 });
 
 test('in room mode a play handed to Zuno is shown by the room screen', () => {
@@ -330,12 +225,147 @@ test('in room mode a play handed to Zuno is shown by the room screen', () => {
   // The room screen reads this as "leave the library and show what is on".
   assert.equal(mod.openZunoRemote('atv:living-room'), true);
   assert.equal(mod.plexRemote.value, 'atv:living-room');
-  assert.equal(mod.route.value, 'home', 'a panel in room mode has no Zuno page to go to');
+  assert.equal(mod.route.value, 'home', 'a panel in room mode stays on its room');
 
   // Not for an Apple TV the panel was not given: it says where it went instead.
   panel({ plays: true, roomMode: 'living_room', plexRoom: 'living-room', shown: ['living-room'] });
   assert.equal(mod.openZunoRemote('atv:office'), false);
   assert.equal(mod.plexRemote.value, null);
+});
+
+test('a title that was sent is only awaited for as long as a remote waits for anything', () => {
+  // Play is answered when the link has gone, which on an Apple TV that had
+  // to be woken is seconds later. By then somebody may be on another page —
+  // and the remote that was asked for is still asked for when they come
+  // back an hour later. It must not then say a title is on its way.
+  panel({ id: 'office', plays: true });
+  assert.equal(mod.openZunoRemote('atv:office'), true);
+  const at = mod.zunoAwaited.value.at;
+  assert.equal(mod.zunoAwaitedOn('atv:office', at), true);
+  assert.equal(mod.zunoAwaitedOn('atv:office', at + mod.PLEX_REMOTE_WAIT_MS - 1), true);
+  assert.equal(mod.zunoAwaitedOn('atv:office', at + mod.PLEX_REMOTE_WAIT_MS), false);
+  assert.equal(mod.zunoAwaitedOn('atv:patio', at), false);
+  assert.equal(mod.zunoAwaitedOn(null, at), false);
+
+  mod.zunoAwaited.value = { target: 'atv:office', at: Date.now() - 3_600_000 };
+  assert.equal(mod.zunoRemoteFor('atv:office'), null);
+});
+
+test('the remote for an Apple TV is Zuno\'s while Zuno is playing there, and Plex\'s otherwise', () => {
+  panel();
+  const office = zunoOn('office', 'Office', { open: true, playing: playing() });
+  said([zunoOn('living-room', 'Living Room', { open: true }), office]);
+
+  assert.equal(mod.zunoPlayingOn('atv:office'), office);
+  assert.deepEqual(mod.zunoRemoteFor('atv:office'), { is: 'playing', player: office });
+  // Open and idle is not playing: there is nothing of Zuno's to draw.
+  assert.equal(mod.zunoPlayingOn('atv:living-room'), null);
+  assert.equal(mod.zunoRemoteFor('atv:living-room'), null);
+  // Nor for one the backend does not list, or for nowhere.
+  assert.equal(mod.zunoRemoteFor('atv:patio'), null);
+  assert.equal(mod.zunoRemoteFor('plex:htpc'), null);
+  assert.equal(mod.zunoRemoteFor(null), null);
+
+  // It goes by what is playing, not by what this panel plays in: a panel
+  // that plays in Plex still draws Zuno's remote for a Zuno somebody else started.
+  assert.equal(mod.prefs.value.zunoPlays, false);
+});
+
+test('with Zuno switched off nothing is Zuno\'s to draw, whatever is still held of it', () => {
+  // What was pushed before the switch was turned off, or by a backend that
+  // says nothing of Zuno at all: Plex's remote is the one.
+  for (const zuno of [false, 'absent']) {
+    panel({ zuno, plays: true });
+    said([zunoOn('office', 'Office', { playing: playing(), starting: { title: 'Pilot', at: 1 } })]);
+    mod.zunoAwaited.value = { target: 'atv:office', at: Date.now() };
+    assert.equal(mod.zunoPlayingOn('atv:office'), null);
+    assert.equal(mod.zunoStartingOn('atv:office'), null);
+    assert.equal(mod.zunoRemoteFor('atv:office'), null);
+  }
+});
+
+test('a title being started comes before what is playing: that is what was on before', () => {
+  panel({ plays: true });
+  const at = 1_700_000_000_000;
+  // Heat was asked for while the pilot was playing: the pilot is on its way out.
+  said([zunoOn('office', 'Office', { open: true, playing: playing(), starting: { title: 'Heat', at } })]);
+  assert.deepEqual(mod.zunoStartingOn('atv:office'), { title: 'Heat', at });
+  assert.deepEqual(mod.zunoRemoteFor('atv:office'), { is: 'starting', title: 'Heat', at });
+
+  // Stopped, and nothing on yet: still starting, not a remote for nothing.
+  said([zunoOn('office', 'Office', { open: true, starting: { title: 'Heat', at } })]);
+  assert.deepEqual(mod.zunoRemoteFor('atv:office'), { is: 'starting', title: 'Heat', at });
+
+  // Seen playing: the backend lets go of it, and the remote is Zuno's own.
+  const heat = playing({ item: { ...playing().item, id: '7', kind: 'movie', title: 'Heat', subtitle: null } });
+  said([zunoOn('office', 'Office', { open: true, playing: heat })]);
+  assert.equal(mod.zunoRemoteFor('atv:office').is, 'playing');
+
+  // Given up on: nothing of Zuno's is left to draw, and the remote is put away.
+  said([zunoOn('office', 'Office', { open: true })]);
+  assert.equal(mod.zunoRemoteFor('atv:office'), null);
+});
+
+test('the backend\'s word on a title being started is believed over this panel having sent one', () => {
+  panel({ plays: true });
+  mod.openZunoRemote('atv:office');
+  const at = Date.now();
+  said([zunoOn('office', 'Office', { starting: { title: 'Heat', at } })]);
+  // Named, and timed from when the backend took it up.
+  assert.deepEqual(mod.zunoRemoteFor('atv:office'), { is: 'starting', title: 'Heat', at });
+});
+
+test('what is said while a title starts is the backend\'s last step, in its own words', () => {
+  panel({ plays: true });
+  const at = 1_700_000_000_000;
+  const line = (ms, kind, text, target = 'atv:office') => ({ at: at + ms, kind, target, text });
+  const step = (...lines) => {
+    // Newest first, as the backend sends them.
+    said([zunoOn('office', 'Office')], lines.reverse());
+    return mod.zunoStepSince('atv:office', at);
+  };
+
+  assert.equal(step(), null, 'nothing done yet');
+  // A line from the start before this one is not this one's.
+  assert.equal(step(line(-60_000, 'seen', 'Seen on the Plex server: playing Pilot')), null);
+  // Nor is another Apple TV's, or one that could not be put to any.
+  assert.equal(step(line(100, 'key', 'Pressed OK on its page', 'atv:patio'), line(200, 'heard', 'A call', null)), null);
+
+  assert.equal(step(line(0, 'key', 'Stopped what was playing, to make way')), 'Stopped what was playing, to make way');
+  // A link is not read out: what it did is.
+  assert.equal(step(line(0, 'key', 'Stopped'), line(900, 'link', 'Sent zuno://movie/949')), 'Opened its page in Zuno');
+  assert.equal(
+    step(line(900, 'link', 'Sent zuno://movie/949 — the Apple TV did not confirm it')),
+    'Sent its page to Zuno. The Apple TV did not confirm it: look at the television',
+  );
+  // But a link line that is a sentence of its own is said as it is.
+  assert.equal(step(line(900, 'link', 'Trying its page again, and giving it longer')), 'Trying its page again, and giving it longer');
+  assert.equal(
+    step(line(900, 'link', 'Sent zuno://movie/949'), line(4_000, 'key', 'Pressed OK on its page')),
+    'Pressed OK on its page',
+  );
+  // The backend stamps the start and its first line a moment apart.
+  assert.equal(step(line(-400, 'key', 'Stopped what was playing, to make way')), 'Stopped what was playing, to make way');
+});
+
+test('why a title was given up on is the backend\'s last problem since it was asked for', () => {
+  panel({ plays: true });
+  const at = 1_700_000_000_000;
+  const gaveUp = 'Heat was not seen to start after OK on its page. Look at the television: the page may not have come up, or OK may not be on Play.';
+  said([zunoOn('office', 'Office')], [
+    // Said after it was given up: the problem is still the reason, not this.
+    { at: at + 71_000, kind: 'key', target: 'atv:office', text: 'Sent Menu' },
+    { at: at + 70_000, kind: 'problem', target: 'atv:office', text: gaveUp },
+    { at: at + 40_000, kind: 'seen', target: 'atv:office', text: 'Nothing has started yet. Waiting before trying again: it may still be loading' },
+    { at: at + 4_000, kind: 'key', target: 'atv:office', text: 'Pressed OK on its page' },
+    { at: at - 90_000, kind: 'problem', target: 'atv:office', text: 'An older problem' },
+    { at: at + 1_000, kind: 'problem', target: 'atv:patio', text: 'Patio is not answering' },
+  ]);
+  assert.equal(mod.zunoProblemSince('atv:office', at), gaveUp);
+  // Nothing went wrong that was said: nothing is said.
+  assert.equal(mod.zunoProblemSince('atv:office', at + 72_000), null);
+  assert.equal(mod.zunoProblemSince('atv:office', at + 80_000), null);
+  assert.equal(mod.zunoProblemSince('atv:living-room', at), null);
 });
 
 test('Zuno is sent films, episodes, seasons and shows, and nothing else', () => {
@@ -346,142 +376,38 @@ test('Zuno is sent films, episodes, seasons and shows, and nothing else', () => 
   }
 });
 
-test('the Zuno page is in the navigation only while the backend says Zuno is on', () => {
+test('there is no Zuno page: the navigation is the same whatever the backend says of Zuno', () => {
+  assert.equal(mod.PANEL_PAGES.includes('zuno'), false);
+  assert.equal(mod.DEFAULT_PREFS.visiblePages.includes('zuno'), false);
+
   panel({ zuno: true });
-  assert.ok(mod.visibleRoutes.value.includes('zuno'));
-  assert.equal(mod.isRouteVisible('zuno'), true);
-  // After Plex, which is where it sits in the list of pages.
-  const routes = mod.visibleRoutes.value;
-  assert.equal(routes.indexOf('zuno'), routes.indexOf('plex') + 1);
+  const on = mod.visibleRoutes.value;
+  assert.equal(on.includes('zuno'), false);
+  assert.equal(mod.isRouteVisible('zuno'), false);
+  assert.ok(on.includes('plex'), 'Zuno is the Plex page\'s');
+  for (const zuno of [false, 'absent']) {
+    panel({ zuno });
+    assert.deepEqual(mod.visibleRoutes.value, on);
+  }
 
-  panel({ zuno: false });
-  assert.equal(mod.isRouteVisible('zuno'), false);
-  // A backend from before the page existed says nothing, which is no.
-  panel({ zuno: 'absent' });
-  assert.equal(mod.isRouteVisible('zuno'), false);
-  mod.health.value = null;
-  assert.equal(mod.isRouteVisible('zuno'), false);
-
-  // Switched on, and switched off for this panel under Settings › Pages.
-  panel({ zuno: true, pages: mod.PANEL_PAGES.filter((page) => page !== 'zuno') });
-  assert.equal(mod.isRouteVisible('zuno'), false);
-  assert.ok(mod.visibleRoutes.value.includes('plex'), 'the rest of the panel is as it was');
-});
-
-test('a panel in room mode has no Zuno page, whatever the backend says', () => {
-  panel({ zuno: true, roomMode: 'living_room', plexRoom: 'living-room' });
+  // A list stored while there was one, which a backend has not yet rewritten.
+  panel({ pages: ['home', 'zuno'] });
   assert.deepEqual(mod.visibleRoutes.value, ['home', 'settings']);
-  assert.equal(mod.isRouteVisible('zuno'), false);
-  panel({ zuno: true, roomMode: 'living_room', plexRoom: 'living-room', settings: false });
+  panel({ pages: ['home', 'zuno'], settings: false });
   assert.deepEqual(mod.visibleRoutes.value, ['home']);
+  assert.equal(mod.navHidden.value, true, 'a page that is not there does not bring the navigation back');
 });
 
-/**
- * The pages Settings › Pages has a switch for: the ones the backend has
- * something behind (screens/Settings.tsx, `PagesPane`).
- */
-const offered = ({ plex = true, zuno }) =>
-  mod.PANEL_PAGES.filter((page) => (page !== 'plex' || plex) && (page !== 'zuno' || zuno));
-
-/** Press the switches of some pages one after another, and say what is stored at the end. */
-const pressed = (list, pages, backend) =>
-  pages.reduce((now, page) => mod.visiblePagesAfter(now, offered(backend), page), list);
-
-test('a panel brought down to one page while Zuno is off is still one page when Zuno is switched on', () => {
-  // Every installation on the day it updates: each panel's list has every
-  // page, `zuno` among them, and no switch for that one.
-  const off = { zuno: false };
-  assert.ok(mod.DEFAULT_PREFS.visiblePages.includes('zuno'));
-  assert.equal(offered(off).includes('zuno'), false);
-
-  // Every switch there is but Home's is turned off.
-  const kept = pressed(mod.DEFAULT_PREFS.visiblePages, offered(off).filter((page) => page !== 'home'), off);
-  assert.deepEqual(kept, ['home'], 'no `zuno` is left behind by a switch nobody could see');
-
-  // Until then nothing is different: a page the backend does not have is not drawn either way.
-  panel({ zuno: false, pages: kept, settings: false });
-  assert.deepEqual(mod.visibleRoutes.value, ['home']);
-  assert.equal(mod.navHidden.value, true);
-
-  // Zuno is switched on. The panel is what it was: its one page, and no navigation.
-  panel({ zuno: true, pages: kept, settings: false });
-  assert.deepEqual(mod.visibleRoutes.value, ['home']);
-  assert.equal(mod.navHidden.value, true);
-  assert.equal(mod.route.value, 'home');
-});
-
-test('a panel with two pages or more left keeps the Zuno page for the day it is switched on', () => {
-  const off = { zuno: false };
-  const kept = pressed(
-    mod.DEFAULT_PREFS.visiblePages,
-    offered(off).filter((page) => page !== 'home' && page !== 'media'),
-    off,
-  );
-  assert.deepEqual(kept, ['home', 'zuno', 'media']);
-
-  // It has a navigation already, and gets the page as a panel nobody set up does.
-  panel({ zuno: true, pages: kept, settings: false });
-  assert.deepEqual(mod.visibleRoutes.value, ['home', 'zuno', 'media']);
-  assert.equal(mod.navHidden.value, false);
-
-  // Down to one after all, and it goes with the page before it.
-  assert.deepEqual(mod.visiblePagesAfter(kept, offered(off), 'media'), ['home']);
-
-  // A page switched back on goes where it belongs in the order, as it always has,
-  // and a panel given a second page again is given Zuno from Settings once Zuno is on.
-  assert.deepEqual(
-    mod.visiblePagesAfter(['home', 'zuno', 'photos'], offered(off), 'rooms'),
-    ['home', 'rooms', 'zuno', 'photos'],
-  );
-  assert.deepEqual(mod.visiblePagesAfter(['home'], offered(off), 'photos'), ['home', 'photos']);
-});
-
-test('switching the last page off while Zuno is off does not leave a panel that is the Zuno page alone', () => {
-  const off = { zuno: false };
-  // Every switch there is, turned off.
-  assert.deepEqual(pressed(mod.DEFAULT_PREFS.visiblePages, offered(off), off), []);
-  // And from a list that was stored with `zuno` still in it beside its one page.
-  const none = mod.visiblePagesAfter(['home', 'zuno'], offered(off), 'home');
-  assert.deepEqual(none, []);
-
-  // With Zuno on that panel has what a panel with no page has: Settings, and not Zuno.
-  panel({ zuno: true, pages: none, settings: false });
-  assert.deepEqual(mod.visibleRoutes.value, ['settings']);
-
-  // Switched back on from such a list, the one page is the only page.
-  assert.deepEqual(mod.visiblePagesAfter(['zuno'], offered(off), 'home'), ['home']);
-});
-
-test('a Plex page the backend does not have is not counted as a page left, and stays in the list', () => {
-  // Plex not configured, so no switch for it either. Its place in the list is
-  // as it has always been: kept, for the day there is a server.
-  const neither = { plex: false, zuno: false };
-  const kept = pressed(mod.DEFAULT_PREFS.visiblePages, offered(neither).filter((page) => page !== 'home'), neither);
-  assert.deepEqual(kept, ['home', 'plex']);
-});
-
-test('with Zuno switched on, a switch changes its own page and no other', () => {
-  const on = { zuno: true };
-  assert.ok(offered(on).includes('zuno'));
-
-  // Down to Home and Zuno: two pages, both chosen.
-  const two = pressed(
-    mod.DEFAULT_PREFS.visiblePages,
-    offered(on).filter((page) => page !== 'home' && page !== 'zuno'),
-    on,
-  );
-  assert.deepEqual(two, ['home', 'zuno']);
-  // A panel kept to Zuno is a panel kept to one page like any other.
-  const one = mod.visiblePagesAfter(two, offered(on), 'home');
-  assert.deepEqual(one, ['zuno']);
-  panel({ zuno: true, pages: one, settings: false });
-  assert.deepEqual(mod.visibleRoutes.value, ['zuno']);
-  assert.equal(mod.navHidden.value, true);
-
-  // Its own switch takes it out and puts it back.
-  assert.deepEqual(mod.visiblePagesAfter(two, offered(on), 'zuno'), ['home']);
-  assert.deepEqual(mod.visiblePagesAfter(['home'], offered(on), 'zuno'), ['home', 'zuno']);
-  assert.deepEqual(mod.visiblePagesAfter(one, offered(on), 'zuno'), []);
+test('a switch under Settings › Pages changes its own page and no other', () => {
+  const all = mod.DEFAULT_PREFS.visiblePages;
+  const without = mod.visiblePagesAfter(all, 'media');
+  assert.deepEqual(without, all.filter((page) => page !== 'media'));
+  // Back on, it is where it always is in the order, not at the end.
+  assert.deepEqual(mod.visiblePagesAfter(without, 'media'), all);
+  assert.deepEqual(mod.visiblePagesAfter(['home'], 'photos'), ['home', 'photos']);
+  assert.deepEqual(mod.visiblePagesAfter(['photos'], 'home'), ['home', 'photos']);
+  // The last page can be switched off: the panel is then Settings alone.
+  assert.deepEqual(mod.visiblePagesAfter(['home'], 'home'), []);
 });
 
 test('how long ago Zuno called is said to the largest unit that fits', () => {
@@ -513,21 +439,6 @@ test('the webhook address is the one the panel is served at', () => {
   assert.equal(mod.zunoWebhookUrl('https://panel.example.net/'), 'https://panel.example.net/api/zuno/webhook');
 });
 
-test('the head of the Zuno page says what was reported, and no more', () => {
-  const line = (over) => mod.zunoStatusLine(over === null ? null : zunoOn('office', 'Office', over));
-  assert.equal(line(null), 'No Apple TV');
-  assert.equal(line({}), 'Nothing playing on Office');
-  assert.equal(line({ open: true }), 'Open on Office');
-  assert.equal(line({ open: true, playing: playing() }), 'Playing on Office · Pilot');
-  assert.equal(line({ open: true, playing: playing({ state: 'paused' }) }), 'Paused on Office · Pilot');
-  assert.equal(line({ playing: playing({ state: 'buffering' }) }), 'Buffering on Office · Pilot');
-  // Only the Apple TV said anything, and it has not named the title yet.
-  const unnamed = playing({ known: false, item: { ...playing().item, id: '', title: '' } });
-  assert.equal(line({ open: true, playing: unnamed }), 'Playing on Office');
-  // Not paired or not answering: nothing can be sent, whatever it last said.
-  assert.equal(line({ ready: false, open: true, playing: playing() }), 'Office is unavailable');
-});
-
 test('where a part of the picture came from has a name for each of the three', () => {
   assert.equal(mod.zunoSourceLabel('plex'), 'Plex server');
   assert.equal(mod.zunoSourceLabel('appletv'), 'Apple TV');
@@ -539,8 +450,8 @@ test('where a part of the picture came from has a name for each of the three', (
 const socketBundle = await build({
   stdin: {
     contents: `export { connect, disconnect, zuno, zunoControl } from './net/socket.ts';
-      export { zunoAsk, zunoBusy, zunoKeyName, zunoMove, zunoMoving } from './components/zunoPage.ts';
-      export { zunoLive, zunoTarget } from './state/zuno.ts';
+      export { zunoAsk, zunoBusy, zunoHeadLine, zunoKeyName, zunoMove, zunoMoving } from './components/zunoKept.ts';
+      export { zunoLive } from './state/zuno.ts';
       export { appleTvs } from './state/controls.ts';
       export { toast } from './state/ui.ts';
       export { config } from './config/index.ts';
@@ -790,56 +701,76 @@ test('a key on Zuno\'s remote says a failure once, as a toast', async (t) => {
   assert.equal(socket.toast.value?.kind, 'error');
 });
 
-/* ── The page ─────────────────────────────────────────────────────────── */
+/* ── The check, and a move ────────────────────────────────────────────── */
 
-test('a key of the Zuno page is named for the Apple TV and the title it is about', async (t) => {
-  const page = await connected(t);
-  const name = page.zunoKeyName;
+test('a key of Zuno\'s check is named for what it does and the Apple TV it does it on', async (t) => {
+  const kept = await connected(t);
+  const name = kept.zunoKeyName;
 
-  // The same key on the next title's sheet, or on the next Apple TV's tab, is another key.
-  const play = name('play', 'atv:living-room', '104');
-  assert.notEqual(play, name('play', 'atv:living-room', '106'));
-  assert.notEqual(play, name('play', 'atv:office', '104'));
-  assert.notEqual(play, name('over', 'atv:living-room', '104'));
-  assert.notEqual(name('open', 'atv:living-room'), name('open', 'atv:office'));
+  // The same key drawn for the next Apple TV is another key.
   assert.notEqual(name('check', 'atv:living-room'), name('check', 'atv:office'));
   assert.notEqual(name('check', 'atv:living-room'), name('seek', 'atv:living-room'));
+  assert.notEqual(name('seek', 'atv:living-room'), name('skip', 'atv:living-room'));
   // And the same key each time it is drawn.
-  assert.equal(play, name('play', 'atv:living-room', '104'));
+  assert.equal(name('check', 'atv:office'), name('check', 'atv:office'));
 });
 
-test('one key of the Zuno page waits at a time, and it is the one that was pressed', async (t) => {
-  // A link that went is said as a toast, which takes itself down; nothing here waits for that.
+test('one key of the check waits at a time, and it is the one that was pressed', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const page = await connected(t);
-  const name = page.zunoKeyName;
+  const kept = await connected(t);
+  const name = kept.zunoKeyName;
   const asks = () => live.sent.filter((msg) => msg.t === 'zuno');
   const answered = [];
 
-  const first = name('play', 'atv:living-room', '104');
-  page.zunoAsk(first, { kind: 'play', id: '104', target: 'atv:living-room', resume: true, via: 'ratingKey' },
-    (result) => answered.push(['104', result.kind]));
-  assert.equal(page.zunoBusy.value, first);
-  // Which is what the next title's Play, drawn while it is out, is not: it
-  // is a key that cannot be pressed yet, not the key that is sending.
-  const second = name('play', 'atv:living-room', '106');
-  assert.notEqual(page.zunoBusy.value, second);
+  const first = name('check', 'atv:living-room');
+  kept.zunoAsk(first, { kind: 'check', target: 'atv:living-room' }, (result) => answered.push(['check', result.kind]));
+  assert.equal(kept.zunoBusy.value, first);
+  // Which is what the next Apple TV's Check, drawn while it is out, is not:
+  // it is a key that cannot be pressed yet, not the key that is checking.
+  const second = name('check', 'atv:office');
+  assert.notEqual(kept.zunoBusy.value, second);
 
   // Pressed all the same, it sends nothing, and does not become the one waiting.
-  page.zunoAsk(second, { kind: 'play', id: '106', target: 'atv:living-room', resume: true, via: 'ratingKey' },
-    (result) => answered.push(['106', result.kind]));
+  kept.zunoAsk(second, { kind: 'check', target: 'atv:office' }, (result) => answered.push(['office', result.kind]));
+  kept.zunoAsk(name('seek', 'atv:living-room'), { kind: 'try', target: 'atv:living-room', what: 'seek' });
   assert.equal(asks().length, 1);
-  assert.equal(page.zunoBusy.value, first);
+  assert.equal(kept.zunoBusy.value, first);
 
-  live.receive({
-    t: 'zuno', ref: asks()[0].id,
-    result: { kind: 'sent', target: 'atv:living-room', link: 'zuno://play?ratingKey=104', confirmed: true },
-  });
+  live.receive({ t: 'zuno', ref: asks()[0].id, result: { kind: 'check', rows: [] } });
   await flush();
   // Only the key that asked is told, and then any key can be pressed again.
-  assert.deepEqual(answered, [['104', 'sent']]);
-  assert.equal(page.zunoBusy.value, null);
-  assert.equal(page.toast.value?.message, 'Sent zuno://play?ratingKey=104');
+  assert.deepEqual(answered, [['check', 'check']]);
+  assert.equal(kept.zunoBusy.value, null);
+  assert.equal(kept.toast.value, null, 'what a check said is its rows, not a toast');
+});
+
+test('a check that is refused is over too, and says why', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const kept = await connected(t);
+  const key = kept.zunoKeyName('check', 'atv:office');
+  let told = false;
+  kept.zunoAsk(key, { kind: 'check', target: 'atv:office' }, () => {
+    told = true;
+  });
+  const sent = live.sent.find((msg) => msg.t === 'zuno');
+  live.receive({ t: 'error', ref: sent.id, code: 'zuno_failed', message: 'Office is not answering' });
+  await flush();
+
+  assert.equal(kept.zunoBusy.value, null, 'a Check key that stayed dead would be the only way to try again');
+  assert.equal(told, false);
+  assert.equal(kept.toast.value?.message, 'Office is not answering');
+  assert.equal(kept.toast.value?.kind, 'error');
+});
+
+test('the line over a title on Zuno\'s remote says what was reported, and no more', async (t) => {
+  const kept = await connected(t);
+  const line = (over, details = false) => kept.zunoHeadLine(playing(over), details);
+  assert.equal(line({}), 'Zuno');
+  assert.equal(line({ state: 'buffering' }), 'Zuno · Buffering');
+  assert.equal(line({ dynamicRange: 'Dolby Vision', profile: 'Sam' }), 'Zuno · Dolby Vision · Sam');
+  // How it is getting here is for the panel of whoever runs the server.
+  assert.equal(line({ delivery: 'Direct play' }), 'Zuno');
+  assert.equal(line({ delivery: 'Direct play' }, true), 'Zuno · Direct play');
 });
 
 test('a second move is not sent while one is out, whichever Apple TV it is asked from', async (t) => {
@@ -848,7 +779,6 @@ test('a second move is not sent while one is out, whichever Apple TV it is asked
   page.appleTvs.value = TVS;
   const office = { id: 'atv:office', name: 'Office' };
   const moves = () => live.sent.filter((msg) => msg.t === 'zuno' && msg.req.kind === 'move');
-  assert.equal(page.zunoTarget.value, 'atv:living-room');
 
   page.zunoMove('atv:living-room', office);
   assert.equal(moves().length, 1);
@@ -856,8 +786,7 @@ test('a second move is not sent while one is out, whichever Apple TV it is asked
   // Where it is leaving is written down: only that Apple TV's card says "Moving to".
   assert.deepEqual(page.zunoMoving.value, { from: 'atv:living-room', to: office });
 
-  // From the other Apple TV's card, which is what the page shows after its
-  // tab is pressed; and from the first one's again.
+  // From the other Apple TV's remote, and from the first one's again.
   page.zunoMove('atv:office', { id: 'atv:patio', name: 'Patio' });
   page.zunoMove('atv:living-room', office);
   assert.equal(moves().length, 1);
@@ -865,10 +794,9 @@ test('a second move is not sent while one is out, whichever Apple TV it is asked
 
   live.receive({ t: 'zuno', ref: moves()[0].id, result: { kind: 'ok' } });
   await flush();
-  // Answered: it is over, it is said, and the Zuno page has followed the film.
+  // Answered: it is over, and it is said.
   assert.equal(page.zunoMoving.value, null);
   assert.equal(page.toast.value?.message, 'Sent to Zuno on Office');
-  assert.equal(page.zunoTarget.value, 'atv:office');
 
   // And then the next one goes.
   page.zunoMove('atv:office', { id: 'atv:patio', name: 'Patio' });
@@ -888,8 +816,6 @@ test('a move that is refused is over too, and says why', async (t) => {
   assert.equal(page.zunoMoving.value, null, 'a Move key that stayed dead would be the only way to try again');
   assert.equal(page.toast.value?.message, 'Office is not answering');
   assert.equal(page.toast.value?.kind, 'error');
-  // The page stays on the Apple TV the film is still on.
-  assert.equal(page.zunoTarget.value, 'atv:living-room');
 });
 
 test('what Zuno is doing arrives pushed, and a snapshot replaces it whole', async (t) => {

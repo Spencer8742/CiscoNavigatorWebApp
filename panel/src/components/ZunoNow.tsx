@@ -1,4 +1,4 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { Artwork, artUrl } from '~/components/Artwork.tsx';
 import { Icon } from '~/components/Icon.tsx';
 import {
@@ -13,8 +13,8 @@ import {
 import { Pressable } from '~/components/Pressable.tsx';
 import { Progress } from '~/components/Progress.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
-import { zunoHeadLine, zunoMove, zunoMoving } from '~/components/zunoPage.ts';
-import { zuno, zunoControl } from '~/net/socket.ts';
+import { zunoHeadLine, zunoMove, zunoMoving } from '~/components/zunoKept.ts';
+import { appleTvCommand, zuno, zunoControl } from '~/net/socket.ts';
 import { plexChapterAt, plexPositionOf, plexPreviewAt, plexSleepLabel } from '~/state/plex.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
 import { zunoSourceLabel, zunoTargets } from '~/state/zuno.ts';
@@ -22,6 +22,7 @@ import {
   PLEX_SLEEP_MINUTES,
   PLEX_STEP_BACK,
   PLEX_STEP_FORWARD,
+  type AppleTvCommand,
   type PlexStream,
   type ZunoControlOp,
   type ZunoPlayerState,
@@ -46,9 +47,9 @@ import {
  * which is less, and differs between versions of Zuno. Nothing is drawn that
  * would do nothing when pressed.
  *
- * Drawn in three places: on the Zuno page, and — wherever Plex's remote
- * would otherwise stand for the same Apple TV — on its card on the device
- * page and on the room screen.
+ * Drawn wherever Plex's remote would otherwise stand for the same Apple TV:
+ * in the sheet over the Plex page, on its card on the device page and on
+ * the room screen.
  */
 
 type Picker = 'audio' | 'subtitles' | 'chapters' | 'sleep' | 'move';
@@ -61,22 +62,27 @@ const PICKER_TITLE: Record<Picker, string> = {
   move: 'Move to',
 };
 
-export function ZunoNow({ player, playing, volumeKeys = false }: {
+export function ZunoNow({ player, playing, volumeKeys = false, inline = false }: {
   player: ZunoPlayerState;
   playing: ZunoPlaying;
   /**
-   * Draw the Apple TV's two volume keys here. For the Zuno page, which has
-   * no remote beside this; on the device page and the room screen the same
-   * two keys are on the remote next to it.
+   * Draw the Apple TV's two volume keys here. For the sheet over the Plex
+   * page, which has no remote beside this; on the device page and the room
+   * screen the same two keys are on the remote next to it.
    */
   volumeKeys?: boolean;
+  /**
+   * Open a choice in place rather than in a sheet of its own. For when this
+   * is already inside one, as the Plex remote does (PlexRemote.tsx).
+   */
+  inline?: boolean;
 }) {
   const [picker, setPicker] = useState<Picker | null>(null);
   const toggle = (which: Picker): void => {
     markActivity();
     setPicker((open) => (open === which ? null : which));
   };
-  // A move is the page's, not this remote's (zunoPage.ts `zunoMoving`): the
+  // A move is the page's, not this remote's (zunoKept.ts `zunoMoving`): the
   // remote is drawn again for the next Apple TV. While one is out no Move
   // key can be pressed, and only the card it is leaving says where it is going.
   const moving = zunoMoving.value;
@@ -102,6 +108,13 @@ export function ZunoNow({ player, playing, volumeKeys = false }: {
   const chosen = (streams: PlexStream[]): string | undefined => streams.find((stream) => stream.selected)?.label;
   const running = playing.state === 'playing';
   const togglable = can('play') || can('pause');
+
+  // A choice opened in place opens under the keys, which in a sheet on a
+  // short screen is under the fold: bring it up to where it can be seen.
+  const opened = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (picker && inline) opened.current?.scrollIntoView({ block: 'nearest' });
+  }, [picker, inline]);
 
   // A timer counting down is a label that changes by the minute.
   useSlowTick(player.sleep?.kind === 'time');
@@ -326,11 +339,60 @@ export function ZunoNow({ player, playing, volumeKeys = false }: {
         ) : null}
       </div>
 
-      {picker ? (
+      {picker && inline ? (
+        <div class="plex-now-choice" ref={opened}>
+          <div class="sheet-section-label">{PICKER_TITLE[picker]}</div>
+          {choice}
+        </div>
+      ) : picker ? (
         <Sheet title={PICKER_TITLE[picker]} subtitle={playing.item.title} onClose={() => setPicker(null)}>
           <SheetSection>{choice}</SheetSection>
         </Sheet>
       ) : null}
+    </div>
+  );
+}
+
+const SCREEN_KEYS: { op: AppleTvCommand; label: string; icon?: string }[] = [
+  { op: 'up', label: 'Up', icon: 'chevronUp' },
+  { op: 'down', label: 'Down', icon: 'chevronDown' },
+  { op: 'left', label: 'Left', icon: 'chevronLeft' },
+  { op: 'right', label: 'Right', icon: 'chevronRight' },
+  { op: 'select', label: 'OK' },
+  { op: 'menu', label: 'Back' },
+];
+
+/**
+ * The Apple TV's own keys, for whatever Zuno has put on its screen.
+ *
+ * Starting a title is not always the end of it. Zuno may ask which profile
+ * is watching; tvOS asks, the first time, whether to open the link at all,
+ * and whether Zuno may use the local network. Each of those is a question
+ * on the television, answered with the remote — and the Apple TV's remote
+ * is a page away from the Plex page. Six keys answer all of them from here.
+ *
+ * These are the Apple TV's, not Zuno's: they go the way the remote page's
+ * go, and do what they do in whichever app is in front.
+ */
+export function ZunoScreenKeys({ appleTv, note }: { appleTv: string; note: string }) {
+  return (
+    <div class="zuno-keys">
+      <div class="apple-tv-transport" role="group" aria-label="Apple TV keys">
+        {SCREEN_KEYS.map((key) => (
+          <Pressable
+            key={key.op}
+            class="apple-tv-key"
+            onPress={() => {
+              appleTvCommand(appleTv, key.op);
+              markActivity();
+            }}
+            ariaLabel={key.label}
+          >
+            {key.icon ? <Icon name={key.icon} size="1.35rem" /> : key.label}
+          </Pressable>
+        ))}
+      </div>
+      <p class="settings-note">{note}</p>
     </div>
   );
 }

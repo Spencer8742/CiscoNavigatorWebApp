@@ -6,7 +6,7 @@ import { Progress } from '~/components/Progress.tsx';
 import { OptionRow, Sheet, SheetSection } from '~/components/Sheet.tsx';
 import { Slider } from '~/components/Slider.tsx';
 import { timeOpts } from '~/config/index.ts';
-import { appleTvCommand, plex, plexControl } from '~/net/socket.ts';
+import { appleTvCommand, plex, plexControl, zunoControl } from '~/net/socket.ts';
 import { formatClock, formatDuration } from '~/lib/format.ts';
 import * as act from '~/state/actions.ts';
 import { now } from '~/state/clock.ts';
@@ -31,6 +31,7 @@ import {
 } from '~/state/plex.ts';
 import { speakers } from '~/state/selectors.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
+import { zunoPlayingOn } from '~/state/zuno.ts';
 import {
   PLEX_SLEEP_MINUTES,
   PLEX_STEP_BACK,
@@ -622,61 +623,6 @@ function destinationsFrom(id: string): Destination[] {
   ];
 }
 
-/* ── Over the Plex page ─────────────────────────────────────────────────── */
-
-/**
- * The remote for one player, as a sheet.
- *
- * Reads the player by id on every render rather than being handed it, so the
- * sheet follows what it is showing — and closes itself when that stops,
- * since a remote for nothing is only something to dismiss.
- */
-export function PlexRemoteSheet({ id, onClose }: { id: string; onClose: () => void }) {
-  const player = plexPlayersById.value.get(id) ?? null;
-  const playing = player?.playing ?? null;
-  /*
-   * Whether it has been seen playing since this was opened. Pressing Play
-   * opens the remote the moment the player takes the command, which is a
-   * second or two before it says what it is doing — so "nothing playing"
-   * means two different things: not yet, and not any more.
-   */
-  const [started, setStarted] = useState(playing !== null);
-
-  useEffect(() => {
-    if (playing) {
-      setStarted(true);
-      return;
-    }
-    // It was playing and has stopped: a remote for nothing is only
-    // something to dismiss.
-    if (started) {
-      onClose();
-      return;
-    }
-    // Still to start. Given long enough, it is not going to.
-    const timer = setTimeout(onClose, PLEX_REMOTE_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [playing === null, started]);
-
-  if (!player || !playing) {
-    if (started) return null;
-    const name = player?.name ?? plexTargetName(id) ?? 'Plex';
-    return (
-      <Sheet title={name} subtitle="Starting in Plex" onClose={onClose}>
-        <div class="plex-starting" role="status">
-          <span class="spinner" />
-          <span>Starting on {name}…</span>
-        </div>
-      </Sheet>
-    );
-  }
-  return (
-    <Sheet title={player.name} subtitle={`${plexStateLabel(playing.state)} in Plex`} onClose={onClose}>
-      <PlexNow player={player} playing={playing} inline />
-    </Sheet>
-  );
-}
-
 /**
  * How much is left and when that is: "22 min left · Ends at 9:42 PM".
  *
@@ -839,7 +785,8 @@ export function PlexVolume({ player, playing, keys }: {
  */
 export function PlexRooms() {
   const players = plexPlayersHere.value;
-  if (!players.some((player) => player.playing)) return null;
+  // Zuno's own word for what it has on counts too: the server does not list every session.
+  if (!players.some((player) => player.playing || zunoPlayingOn(player.id))) return null;
   const home = plexHome.value;
 
   return (
@@ -860,7 +807,12 @@ export function PlexRooms() {
 }
 
 function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boolean; onOpen: () => void }) {
-  const playing = player.playing;
+  // While Zuno is what is playing on an Apple TV, what is drawn of it and
+  // what its two keys send are Zuno's: the Plex server lists the session
+  // too, but not with keys that Zuno takes.
+  const zunoHere = zunoPlayingOn(player.id);
+  const playing: PlexPlaying | null = zunoHere?.playing ?? player.playing;
+  const sleep = zunoHere ? zunoHere.sleep : player.sleep;
   useSlowTick(playing?.state === 'playing');
 
   if (!playing) {
@@ -879,9 +831,10 @@ function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boo
     playing.duration && playing.duration > 0 ? Math.min(1, plexPositionOf(playing) / playing.duration) : 0;
   const running = playing.state === 'playing';
   const can = (what: PlexPlaying['can'][number]): boolean => playing.can.includes(what);
-  const send = (op: PlexControlOp): void => {
+  const send = (op: 'play_pause' | 'stop'): void => {
     markActivity();
-    plexControl(player.id, op);
+    if (zunoHere) zunoControl(player.id, op);
+    else plexControl(player.id, op);
   };
 
   return (
@@ -890,8 +843,8 @@ function RoomCell({ player, here, onOpen }: { player: PlexPlayerState; here: boo
         <Artwork src={playing.item.art} icon="tv" />
         <span class="plex-room-text">
           <span class="plex-room-name truncate">
-            {player.name}{here ? ' · this room' : ''}
-            {player.sleep ? ` · sleep ${plexSleepLabel(player.sleep).toLowerCase()}` : ''}
+            {player.name}{here ? ' · this room' : ''}{zunoHere ? ' · Zuno' : ''}
+            {sleep ? ` · sleep ${plexSleepLabel(sleep).toLowerCase()}` : ''}
           </span>
           <span class="plex-room-what truncate">
             {playing.item.title}

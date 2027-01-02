@@ -112,11 +112,13 @@ export interface BackendHealth {
    */
   seerr?: boolean;
   /**
-   * ZUNO_ENABLED is on and there is a Plex server, so the panel has a Zuno
-   * page: the same library, played in the Zuno app on an Apple TV instead of
-   * in Plex's. Configured rather than working, like `plex` — whether Zuno is
-   * installed on a given Apple TV, and what it answers to there, is what that
-   * page's own checks are for. Absent from a backend older than this.
+   * ZUNO_ENABLED is on and there is a Plex server, so a panel can choose
+   * Zuno as the app its Plex page plays in on an Apple TV
+   * (`PanelPrefs.zunoPlays`): the same library, played in the Zuno app
+   * instead of in Plex's. Configured rather than working, like `plex` —
+   * whether Zuno is installed on a given Apple TV, and what it answers to
+   * there, is what the check under Settings › Plex is for. Absent from a
+   * backend older than this.
    */
   zuno?: boolean;
   /** ISO timestamp of the backend's last successful HA message. */
@@ -1549,8 +1551,12 @@ export type SeerrResult =
  * webhook (that it started, paused, reached the credits or finished).
  *
  * None of that is promised by Zuno to anything but a person, and how much of
- * it works is down to the app and the Apple TV. So the page that drives it
- * is also where each part is tried and what came of it is written down.
+ * it works is down to the app and the Apple TV. So each part can be tried
+ * from a panel that plays in Zuno (Settings › Plex), and what came of it is
+ * written down there.
+ *
+ * Zuno has no page of its own on a panel: it is an app the Plex page plays
+ * in, chosen per panel, and its remote is drawn wherever Plex's would be.
  *
  * The panel never composes a link. It names a rating key, a TMDB id, a
  * search or a screening's code, and the backend writes the link from it.
@@ -1610,6 +1616,17 @@ export interface ZunoPlayerState {
   /** The Apple TV names Zuno as the app that is playing. */
   open: boolean;
   playing: ZunoPlaying | null;
+  /**
+   * A title that is being started here — what it is called, and since when
+   * (ms since the epoch) — or null. It was asked for, and is not yet seen to
+   * be playing or given up on.
+   *
+   * Starting one takes several steps and can take most of a minute, and
+   * while it does `playing` is not what was asked for: it is what was on
+   * before, on its way out, or nothing. A remote that is waiting for the
+   * title waits on this.
+   */
+  starting: { title: string; at: number } | null;
   /** A sleep timer set on it, by any panel. */
   sleep: PlexSleep | null;
   /** When Zuno's webhook last called from this Apple TV, in ms since the epoch. Null when it never has. */
@@ -1672,8 +1689,8 @@ export type ZunoRequest =
    * on it, then checks that what started is what was asked for. The other
    * two are the links Zuno documents as playing by themselves: `ratingKey`
    * is `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
-   * which names the server too. Left out, it is the asking panel's choice
-   * (`PanelPrefs.zunoLinkPlays`, `zunoItemLink`).
+   * which names the server too. Left out, it is `page`: on the one Apple TV
+   * the two links were tried on, neither played anything.
    */
   | { kind: 'play'; id: string; target: string; resume: boolean; via?: ZunoWay; audio?: string; subtitles?: string }
   /**
@@ -1742,7 +1759,7 @@ export type ServerMessage =
       plex: PlexLive;
       /**
        * Every Apple TV as somewhere Zuno plays. Absent from a backend older
-       * than the Zuno page, and empty from one where Zuno is switched off.
+       * than Zuno's part of it, and empty from one where Zuno is switched off.
        */
       zuno?: ZunoLive;
       /** Music services this household has. Empty until they are discovered. */
@@ -2107,7 +2124,7 @@ export type ClientMessage =
  * real keyboard exists — the RoomOS soft keyboard has no numeric, date or
  * colour modes (docs/ROOMOS.md §6). These are things you pick by tapping.
  */
-export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'zuno', 'media', 'photos'] as const;
+export const PANEL_PAGES = ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'] as const;
 export type PanelPage = (typeof PANEL_PAGES)[number];
 
 /** Where a panel sits in a row of four, or `solo` for one on its own. */
@@ -2435,38 +2452,16 @@ export interface PanelPrefs {
    */
   plexRequests: boolean;
   /**
-   * Play in Zuno rather than in Plex when this panel's Plex page plays
-   * something on an Apple TV. Only means anything while there is a Zuno page
-   * (`BackendHealth.zuno`); other Plex players are untouched, since Zuno is
-   * an Apple TV app.
+   * Which app this panel's Plex page plays in on an Apple TV: Zuno (true)
+   * or the Plex app. Only means anything while Zuno is switched on at the
+   * backend (`BackendHealth.zuno`); other Plex players are untouched, since
+   * Zuno is an Apple TV app.
    *
-   * Off by default, and a choice per panel: what Zuno answers to is found
-   * out one Apple TV at a time, on the Zuno page, and the Plex page should
-   * only be handed over to it once that has been seen to work.
+   * Off by default, and a choice per panel (Settings › Plex). With it on,
+   * the page's play keys start a title in Zuno; either way the remote that
+   * is drawn for an Apple TV is the one for the app that is playing on it.
    */
   zunoPlays: boolean;
-  /**
-   * Start a title with one of the links Zuno documents as playing by
-   * themselves, and press nothing — rather than by opening the title's page
-   * and pressing OK on it, which is what a panel does otherwise.
-   *
-   * Off by default, because on the one Apple TV this has been tried on the
-   * play link brought up Zuno's front page and no more, while a title's page
-   * opened as asked. Here for a Zuno whose links do play.
-   *
-   * With the one below, how this panel starts a title: the backend reads
-   * them when the panel asks for something, so they hold for everything it
-   * starts — the Zuno page, the Plex page's play keys, the next episode, a
-   * title started again for its subtitles.
-   */
-  zunoLinkPlays: boolean;
-  /**
-   * Which link, when a link is what starts a title (`zunoLinkPlays`): the
-   * one that names the Plex server as well as the title
-   * (`zuno://item?…&play=1`) rather than the one that names the title alone
-   * (`zuno://play?ratingKey=`).
-   */
-  zunoItemLink: boolean;
   /**
    * Draw the Apple TV remote's swipe pad in place of its direction pad.
    *
@@ -2747,8 +2742,6 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexLibraries: null,
   plexRequests: true,
   zunoPlays: false,
-  zunoLinkPlays: false,
-  zunoItemLink: false,
   appleTvSwipePad: false,
   roomMode: null,
   roomSpeaker: null,
@@ -2825,8 +2818,6 @@ export const BOOLEAN_PREFS = [
   'plexServerDetails',
   'plexRequests',
   'zunoPlays',
-  'zunoLinkPlays',
-  'zunoItemLink',
   'appleTvSwipePad',
 ] as const;
 

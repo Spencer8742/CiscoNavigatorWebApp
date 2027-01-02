@@ -116,8 +116,9 @@ export interface Env {
   };
 
   /**
-   * Zuno, another app for the same Plex library on the same Apple TVs: the
-   * Zuno page, and the webhook its Smart Home setting calls.
+   * Zuno, another app for the same Plex library on the same Apple TVs: a
+   * panel can choose it as the app its Plex page plays in, and its Smart
+   * Home setting calls a webhook here.
    *
    * Off unless asked for, and off without a Plex server whatever is asked:
    * everything Zuno is sent is a title from that server.

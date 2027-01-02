@@ -59,10 +59,11 @@ import type {
  * library's own results, each title marked with where it stands, and a page
  * to ask for it from.
  *
- * On a panel told to (`zunoPlays`), Play on an Apple TV starts the title in
- * Zuno instead of in the Plex app (state/zuno.ts `zunoPlaysOn`), and the
- * panel goes to the Zuno page, which is that app's remote (`openZunoRemote`).
- * Everything else about this page is the same: it is one library.
+ * On a panel that plays in Zuno (`zunoPlays`, under Settings › Plex), Play
+ * on an Apple TV starts the title in Zuno instead of in the Plex app
+ * (state/zuno.ts `zunoPlaysOn`), and the remote that opens is Zuno's
+ * (`openZunoRemote`). Everything else about this page is the same: it is
+ * one library.
  */
 
 /** One level of the drill-down. */
@@ -1391,9 +1392,9 @@ const CHOICE_LABEL: Record<Choice, string> = { version: 'Version', audio: 'Audio
  * The choices are only there when there is one to make, and are sent only
  * when one was made: left alone, what plays is what Plex would have played.
  *
- * Where there is a Zuno page, an Apple TV has two apps this could start in,
- * and which one a key means is `inZuno`: Zuno's, for a panel told to hand
- * its plays over (`zunoPlays`) and a kind of title Zuno is sent; Plex's
+ * Where Zuno is switched on, an Apple TV has two apps this could start in,
+ * and which one a key means is `inZuno`: Zuno's, for a panel that plays in
+ * Zuno (`zunoPlays`) and a kind of title Zuno is sent; Plex's
  * otherwise. Whichever this room's key is, the other app is the first thing
  * under it, so that neither is ever further than one press away. Zuno is
  * sent no Version: it picks the copy itself (its Settings → Playback →
@@ -1427,7 +1428,7 @@ function PlayTargets({
   const homeInZuno = home !== null && inZuno(home);
   // The other app on this room's Apple TV, as a key of its own: Zuno where
   // this room's key is Plex's, Plex where it is Zuno's. Whatever the setting
-  // says, while there is a Zuno page. Busy is kept by key rather than by
+  // says, while Zuno is switched on. Busy is kept by key rather than by
   // target, because the two keys are one target.
   const otherApp =
     zunoEnabled.value && home !== null && homeName !== null && home.startsWith('atv:') && zunoTakes(item.kind)
@@ -1471,8 +1472,8 @@ function PlayTargets({
         ...(subtitles !== null ? { subtitles } : {}),
       })
         .then(() => {
-          // The Zuno page is its remote, as the sheet is Plex's; "sent" is
-          // all that is known where the panel stays put.
+          // The sheet that opens is Zuno's remote, as it is Plex's for the
+          // Plex app; "sent" is all that is known where the panel stays put.
           if (!openZunoRemote(target)) showToast(`Sent to Zuno on ${name}`);
           mark(null);
           onPlayed?.();

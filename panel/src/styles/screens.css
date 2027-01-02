@@ -5696,88 +5696,28 @@ html[data-theme='light'] .joinprompt {
 }
 
 /* ── Zuno ──────────────────────────────────────────────────────────────────
-   screens/Zuno.tsx and components/Zuno*.tsx. Nearly all of the page is made
-   of the Plex remote's, the Apple TV page's and Settings' pieces, under their
-   own names; what is here is how the page is laid out, and the few things
-   that are only Zuno's. */
+   components/Zuno*.tsx and PlexRemoteSheet.tsx. Zuno has no page of its own:
+   its remote is made of the Plex remote's pieces and its check of Settings',
+   under their own names. What is here is the few things that are only
+   Zuno's. */
 
-/* Two columns where there is the width: the remote and the library on the
-   left, what is asked of Zuno and what came of it on the right. The page
-   scrolls as a whole, so neither column is ever cut to the other's height. */
-.zuno-page {
+/* A title on its way: which one, and under it what the backend last did
+   towards starting it. That can be most of a minute, so the second line is
+   what says the panel has not hung. */
+.zuno-starting .spinner { flex: 0 0 auto; }
+.zuno-starting-text {
   display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  align-items: start;
-  column-gap: var(--s-6);
+  gap: var(--s-1);
+  min-width: 0;
 }
-.zuno-main,
-.zuno-side { min-width: 0; }
-
-/* What is on, as a card: the one part of the page that is a thing rather
-   than a list. */
-.zuno-now {
-  margin-bottom: var(--s-4);
-  padding: var(--s-5);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--r-xl);
-  background: var(--surface-1);
-}
-
-/* In that card the remote has a column of the page, not a screen: the poster
-   steps back beside the title and the keys run the full width under both —
-   as beside an Apple TV's open remote — so a track's name and the next
-   episode's are read whole rather than as an ellipsis. */
-.zuno-now .plex-now {
-  grid-template-columns: minmax(4rem, 5.5rem) minmax(0, 1fr);
-  grid-template-areas:
-    'art head'
-    'controls controls';
-  column-gap: var(--s-4);
-}
-.zuno-now .plex-now-head { align-self: center; }
-/* And three keys abreast at most, as in a sheet: four are all ellipsis. */
-.zuno-now .remote-pickers { --cols: min(var(--n, 3), 3); }
-
-/* Nothing on: what that means, and the key that opens Zuno, in one row. */
-.zuno-idle {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s-3) var(--s-4);
-}
-.zuno-idle > svg { flex: 0 0 auto; }
-.zuno-idle-text { flex: 1 1 14rem; min-width: 0; }
-.zuno-idle .empty-body {
-  max-width: none;
-  margin-top: var(--s-1);
-  font-size: 0.875rem;
-  color: var(--text-faint);
-}
-.zuno-idle .play-option {
-  flex: 1 1 12rem;
-  width: auto;
-  max-width: 18rem;
-  margin: 0;
-}
-
-/* The last link that went, word for word: it is what is being found out
-   about, and longer than a toast. */
-.zuno-sent {
-  margin: var(--s-4) 0 0;
+.zuno-starting-text small {
   font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--text-dim);
-}
-.zuno-sent-at {
-  font-size: 0.6875rem;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  line-height: 1.45;
   color: var(--text-faint);
 }
-.zuno-sent .settings-ua { font-size: 0.8125rem; color: var(--text); }
 
-/* The Apple TV's own six keys, under whichever of the two is above. */
+/* The Apple TV's own six keys, under it: for what is waiting on the
+   television. */
 .zuno-keys {
   margin-top: var(--s-4);
   padding-top: var(--s-4);
@@ -5803,27 +5743,6 @@ html[data-theme='light'] .joinprompt {
   color: var(--on-accent, #fff);
 }
 .remote-next.is-due .remote-next-label { color: inherit; }
-
-/* Play something: the search takes the width, and a shelf's posters run to
-   the edge of the column. */
-.zuno-main .plex-search { flex: none; margin: var(--s-2) 0 var(--s-3); }
-.zuno-found { margin: var(--s-3) 0 0; }
-.zuno-found .plex-title { font-size: 1.0625rem; }
-.zuno-found .sheet-back { width: var(--touch-min); height: var(--touch-min); }
-.browse-note.zuno-note { margin: var(--s-3) 0 0; }
-.browse-state.zuno-loading { min-height: 9rem; }
-.pager-btn.zuno-again { margin-top: var(--s-3); }
-
-/* A screening's code and its key: one row, under Search in Zuno. */
-.zuno-join {
-  display: flex;
-  gap: var(--s-2);
-}
-.zuno-join .browse-input {
-  min-height: var(--touch-min);
-  letter-spacing: 0.08em;
-}
-.zuno-join .browse-go { min-height: var(--touch-min); }
 
 /* Three keys abreast where they fit; a try is a short label. */
 .settings-actions.zuno-tries { gap: var(--s-2); margin-top: var(--s-2); }
@@ -5886,19 +5805,3 @@ html[data-theme='light'] .joinprompt {
 .zuno-line[data-kind='seen'] .zuno-line-kind { color: var(--ok); }
 .zuno-line[data-kind='problem'] .zuno-line-kind,
 .zuno-line[data-kind='problem'] .zuno-line-text { color: var(--danger); }
-
-@media (max-width: 900px) {
-  /* One column, in the order of the document: what is on, what to play,
-     then the bench. */
-  .zuno-page { grid-template-columns: minmax(0, 1fr); }
-}
-
-@media (max-width: 700px) {
-  .zuno-now { padding: var(--s-4); border-radius: var(--r-lg); }
-  .zuno-idle .play-option { max-width: none; }
-}
-
-@media (max-width: 560px) {
-  /* Two keys abreast, as everywhere else on a phone. */
-  .zuno-now .remote-pickers { --cols: 2; }
-}

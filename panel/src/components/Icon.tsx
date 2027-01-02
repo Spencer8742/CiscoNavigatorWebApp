@@ -117,10 +117,6 @@ const ICONS: Record<string, PathSpec> = {
       'M9.5 7.5h2.8l3.2 4.5-3.2 4.5H9.5l3.2-4.5z',
     ],
   },
-  /* A play mark in a ring: what Zuno is for, and not its logo — for the
-     reason Plex's is not Plex's. Round where that one is a tile, because the
-     two sit next to each other in the navigation and are told apart by shape. */
-  zuno: { c: [[12, 12, 8.6]], d: ['M10.2 8.4v7.2l5.6-3.6z'] },
   /* Four corners pushing outward — the standard "go full screen" mark. Its
      pair, `collapse`, is the same corners pulled back in, so the two read as
      one control in two states rather than as two different buttons. */

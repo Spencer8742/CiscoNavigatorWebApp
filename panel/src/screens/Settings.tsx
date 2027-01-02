@@ -45,7 +45,6 @@ import { SCENE_LABELS } from '~/lib/scenes.ts';
 import { theme } from '~/state/theme.ts';
 import { entityCount } from '~/state/entities.ts';
 import { plexHome, plexTargetName } from '~/state/plex.ts';
-import { zunoEnabled } from '~/state/zuno.ts';
 import { speakers } from '~/state/selectors.ts';
 import { formatRelative } from '~/lib/format.ts';
 import { deviceInfo, heapInfo } from '~/lib/device.ts';
@@ -445,7 +444,7 @@ function PagesPane({ plex }: { plex: boolean }) {
   const room = roomModeRoom.value;
   const controls = controlPages.value;
   // A page the backend has nothing behind is not one to switch on.
-  const offered = PANEL_PAGES.filter((page) => (page !== 'plex' || plex) && (page !== 'zuno' || zunoEnabled.value));
+  const offered = PANEL_PAGES.filter((page) => page !== 'plex' || plex);
 
   return (
     <>
@@ -469,7 +468,7 @@ function PagesPane({ plex }: { plex: boolean }) {
       >
         <div class="settings-page-grid" role="group" aria-label="Visible pages">
           {offered.map((page) => (
-            <PageToggle key={page} page={page} offered={offered} />
+            <PageToggle key={page} page={page} />
           ))}
         </div>
       </Section>
@@ -914,16 +913,11 @@ const PAGE_LABELS: Record<PanelPage, string> = {
   controls: 'Controls',
   'apple-tv': 'Apple TV',
   plex: 'Plex',
-  zuno: 'Zuno',
   media: 'Media',
   photos: 'Photos',
 };
 
-function PageToggle({ page, offered }: {
-  page: PanelPage;
-  /** Every page there is a switch for: what is stored depends on how many of them are left on. */
-  offered: readonly PanelPage[];
-}) {
+function PageToggle({ page }: { page: PanelPage }) {
   const active = prefs.value.visiblePages.includes(page);
   // The device page goes by the name it has in the navigation, which is the
   // device's own on a panel that was given one. Controls likewise, on a
@@ -932,7 +926,7 @@ function PageToggle({ page, offered }: {
     page === 'apple-tv' ? devicePage.value.label
     : page === 'controls' ? controlsPage.value.label
     : PAGE_LABELS[page];
-  const toggle = () => setPref('visiblePages', visiblePagesAfter(prefs.value.visiblePages, offered, page));
+  const toggle = () => setPref('visiblePages', visiblePagesAfter(prefs.value.visiblePages, page));
 
   return (
     <Pressable
