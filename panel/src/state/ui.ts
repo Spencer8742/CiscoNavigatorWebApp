@@ -355,11 +355,6 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
   // Plex is a destination only when the backend has a server to browse.
   // Configured, not reachable: a Plex that is down says so on its page.
   const plexEnabled = health.value?.plex === true;
-  // Zuno likewise, and it is the backend's to say: the page drives an app on
-  // an Apple TV from the Plex library, and is there only when that is
-  // switched on. What Zuno answers to on a given Apple TV is the page's own
-  // business to find out.
-  const zunoEnabled = health.value?.zuno === true;
   // The device page is one only while this panel has a device to put on it.
   // With no device in the config at all it stays, to say what to add.
   const devices = playbackDevices.value.length === 0 || panelDevices.value.length > 0;
@@ -370,7 +365,6 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
     (page) =>
       prefs.value.visiblePages.includes(page) &&
       (page !== 'plex' || plexEnabled) &&
-      (page !== 'zuno' || zunoEnabled) &&
       (page !== 'apple-tv' || devices) &&
       (page !== 'controls' || controls),
   );
@@ -395,36 +389,17 @@ export const visibleRoutes = computed<readonly Route[]>(() => {
 export const navHidden = computed(() => visibleRoutes.value.length <= 1);
 
 /**
- * What to store when one page is switched on or off under Settings › Pages.
+ * What to store when one page is switched on or off under Settings › Pages:
+ * the list without it, or with it, in the order the pages are always in.
  *
- * `offered` is the pages Settings has a switch for: the ones the backend
- * has something behind. The list can hold more than those — every page is
- * in it until somebody takes one out — and a page with no switch cannot be
- * taken out by hand. For Plex that has always been so, and is left alone.
- *
- * For Zuno it is not harmless. A panel brought down to one page is drawn
- * without the navigation (`navHidden`), and a `zuno` nobody could see, left
- * in its list, would give it a second page and the navigation back on the
- * day Zuno is switched on. So while Zuno has no switch, a list with one
- * offered page left in it loses `zuno` as well — and so does a list with
- * none, or the last page switched off would store a panel that is the Zuno
- * page alone.
- *
- * With two or more left it stays: that panel has a navigation already, and
- * gets the Zuno page when there is one, as a panel nobody set up does. A
- * panel taken to one page and given a second later does not get it back
- * here: it is given Zuno from Settings › Pages, once Zuno is on.
+ * The list can hold more than the pages Settings has a switch for — every
+ * page is in it until somebody takes one out, and Plex has a switch only
+ * while the backend has a server behind it. Those are left as they are.
  */
-export function visiblePagesAfter(
-  chosen: readonly PanelPage[],
-  offered: readonly PanelPage[],
-  page: PanelPage,
-): PanelPage[] {
-  const next = chosen.includes(page)
+export function visiblePagesAfter(chosen: readonly PanelPage[], page: PanelPage): PanelPage[] {
+  return chosen.includes(page)
     ? chosen.filter((item) => item !== page)
     : PANEL_PAGES.filter((item) => item === page || chosen.includes(item));
-  if (offered.includes('zuno')) return next;
-  return next.filter((item) => offered.includes(item)).length <= 1 ? next.filter((item) => item !== 'zuno') : next;
 }
 
 /**

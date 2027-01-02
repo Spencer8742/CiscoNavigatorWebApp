@@ -27,7 +27,14 @@ import {
 } from '@shared/protocol.ts';
 
 const log = logger('prefs');
-const PREFS_SCHEMA = 4;
+const PREFS_SCHEMA = 5;
+/**
+ * Pages there used to be. A stored list that names one is not a bad list —
+ * and read as one it would be thrown away, and every page the panel had
+ * switched off would be back.
+ */
+const RETIRED_PAGES: readonly string[] = ['zuno'];
+
 
 /**
  * The handful of settings a panel can change by tapping.
@@ -568,21 +575,24 @@ function readScope(
   const roomScenes = idListOf(stored['roomScenes'], ROOM_SCENES_MAX, ENTITY_ID_MAX);
   if (roomScenes) scope.roomScenes = roomScenes;
 
-  let visiblePages = sanitizeVisiblePages(stored['visiblePages']);
-  if (visiblePages && version < PREFS_SCHEMA) {
-    // Apple TV became a first-class page in schema 2, Plex in schema 3 and
-    // Zuno in schema 4. Existing panels should see each once; later user
-    // choices are stored with the current version and are respected,
-    // including deliberately hiding them.
+  // Zuno had a page of its own in schema 4, and is part of the Plex page
+  // from schema 5: a list that names it is the same list without it. It is
+  // not made into the Plex page. Schema 4 gave `zuno` to every panel of
+  // more than one page, whether or not Zuno was switched on, so a panel
+  // that has it and not Plex is as likely one that took Plex off.
+  const listed: unknown = stored['visiblePages'];
+  const retired = Array.isArray(listed) && listed.some((page) => RETIRED_PAGES.includes(page as string));
+  let visiblePages = sanitizeVisiblePages(
+    retired ? (listed as unknown[]).filter((page) => !RETIRED_PAGES.includes(page as string)) : listed,
+  );
+  if (visiblePages && (version < PREFS_SCHEMA || retired)) {
+    // Apple TV became a first-class page in schema 2 and Plex in schema 3.
+    // Existing panels should see each once; later user choices are stored
+    // with the current version and are respected, including deliberately
+    // hiding them.
     const added = new Set<PanelPage>();
     if (version < 2) added.add('apple-tv');
     if (version < 3) added.add('plex');
-    // Zuno is only given to a list of more than one page. One page is a
-    // panel kept to one thing, and none a panel kept to Settings alone:
-    // both are drawn without the navigation (panel/src/state/ui.ts
-    // `navHidden`), and another page would bring it back. They are left as
-    // they were stored, to be given Zuno from Settings › Pages.
-    if (visiblePages.length > 1) added.add('zuno');
     visiblePages = PANEL_PAGES.filter(
       (page) => added.has(page) || visiblePages!.includes(page),
     );

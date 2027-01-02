@@ -126,6 +126,12 @@ const NOTHING_SEEN = 'Nothing was seen to come of that link. Check that Zuno is 
 /** What the Apple TV calls something being on, paused or on its way. Idle and stopped are nothing being on. */
 const ON_SCREEN: readonly AppleTvState['playback'][] = ['playing', 'paused', 'loading', 'seeking'];
 
+/** A title being started, step by step: what it is called, and when that began. */
+export interface Errand {
+  title: string;
+  at: number;
+}
+
 /** One Apple TV, and what is remembered about Zuno on it. */
 export interface Seat {
   /** `atv:<config id>`. */
@@ -165,12 +171,12 @@ export interface Seat {
   way: ZunoWay;
   /**
    * What is being carried out there one step after another — a title's page
-   * opened, OK pressed on it, what then starts judged (play.ts). It names
-   * nothing: whoever holds the same object is still the one to go on, and
-   * anything else that is asked of the Apple TV puts another in its place,
-   * or none, since the screen the steps were for is not the one that is up.
+   * opened, OK pressed on it, what then starts judged (play.ts). Whoever
+   * holds the same object is still the one to go on, and anything else that
+   * is asked of the Apple TV puts another in its place, or none, since the
+   * screen the steps were for is not the one that is up.
    */
-  errand: object | null;
+  errand: Errand | null;
   /** When Zuno was last known to be up there: playing, calling, or sent something it took. */
   upAt: number | null;
   /** Its Apple TV was taken out of the configuration: whoever still holds this has nothing left to act on. */
@@ -604,13 +610,19 @@ export class ZunoWatcher {
   /* ── Something carried out step by step ────────────────────────────────── */
 
   /**
-   * Begin something that takes more than one step at an Apple TV. Whatever
-   * was under way there is over: its next step finds it is no longer the one
-   * to go on.
+   * Begin starting a title at an Apple TV, which takes more than one step.
+   * Whatever was under way there is over: its next step finds it is no
+   * longer the one to go on. Panels are told a title is on its way
+   * (`ZunoPlayerState.starting`) until this is put down.
    */
-  takeUp(seat: Seat): object {
-    const errand = {};
-    if (!this.#ended && !seat.gone) seat.errand = errand;
+  takeUp(seat: Seat, title: string): Errand {
+    const errand: Errand = { title, at: Date.now() };
+    if (!this.#ended && !seat.gone) {
+      seat.errand = errand;
+      // Said at once, before the first step: a remote that is open for what
+      // was playing there is told it is being replaced before it is stopped.
+      this.#assemble();
+    }
     return errand;
   }
 
@@ -621,7 +633,10 @@ export class ZunoWatcher {
 
   /** It is over — or, with no errand named, whatever is under way there is. */
   putDown(seat: Seat, errand?: object): void {
-    if (errand === undefined || seat.errand === errand) seat.errand = null;
+    if (seat.errand === null || (errand !== undefined && seat.errand !== errand)) return;
+    seat.errand = null;
+    // And said when it is over, however it ended: nothing is waiting for it any more.
+    if (!this.#ended && !seat.gone) this.#assemble();
   }
 
   /**
@@ -1092,6 +1107,7 @@ export class ZunoWatcher {
           ready: Boolean(state?.reachable && state.paired),
           open: openOf(state),
           playing,
+          starting: seat.errand === null ? null : { title: seat.errand.title, at: seat.errand.at },
           sleep: this.#sleeps.of(seat.id),
           heardAt: seat.heardAt,
         });

@@ -13,8 +13,9 @@ import {
   seerrOpenSeasons,
   seerrRequestLabel,
 } from '~/state/seerr.ts';
+import { plexHome, plexTargetName } from '~/state/plex.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
-import { zunoEnabled, zunoTarget, zunoTargets } from '~/state/zuno.ts';
+import { zunoPlaysOn } from '~/state/zuno.ts';
 import type { PlexItem, SeerrDetails, SeerrItem, SeerrState } from '@shared/protocol.ts';
 
 /**
@@ -163,10 +164,11 @@ function RequestCard({ item, state, onOpen }: {
  * "Choose seasons" until one is. All of a long show is a lot to fetch, and
  * should be a decision, not what a single press does.
  *
- * Where there is a Zuno page, the title can also be put on the television:
- * Zuno opens a film's or a show's own page from its TMDB id, which is the id
- * Seerr knows it by, whether or not the library has it. It goes to the Apple
- * TV the Zuno page drives (state/zuno.ts `zunoTarget`).
+ * On a panel that plays in Zuno, the title can also be put on the
+ * television: Zuno opens a film's or a show's own page from its TMDB id,
+ * which is the id Seerr knows it by, whether or not the library has it. It
+ * goes to this panel's room (state/plex.ts `plexHome`), when that is an
+ * Apple TV.
  */
 export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onRequested }: {
   item: SeerrItem;
@@ -192,8 +194,9 @@ export function RequestPage({ item: opened, from, libraries, onBack, onPlex, onR
   const [showing, setShowing] = useState(false);
   const item = details?.item ?? opened;
   const show = item.media === 'tv';
-  const tv = zunoEnabled.value ? zunoTarget.value : null;
-  const tvName = zunoTargets.value.find((target) => target.id === tv)?.name ?? 'the Apple TV';
+  const home = plexHome.value;
+  const tv = home !== null && zunoPlaysOn(home) ? home : null;
+  const tvName = plexTargetName(tv) ?? 'the Apple TV';
 
   useStageArt(opened.backdrop);
   useGrowFrom(poster, from);

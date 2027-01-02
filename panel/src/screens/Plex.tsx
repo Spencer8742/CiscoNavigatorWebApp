@@ -1,8 +1,10 @@
 import { useEffect } from 'preact/hooks';
 import { PlexBrowser } from '~/components/PlexBrowser.tsx';
-import { PlexRemoteSheet, PlexRooms } from '~/components/PlexRemote.tsx';
+import { PlexRooms } from '~/components/PlexRemote.tsx';
+import { PlexRemoteSheet } from '~/components/PlexRemoteSheet.tsx';
 import { plexPlayersById, plexRemote } from '~/state/plex.ts';
 import { screensaverActive } from '~/state/ui.ts';
+import { zunoRemoteFor } from '~/state/zuno.ts';
 
 /**
  * Plex, as its own destination.
@@ -19,6 +21,11 @@ import { screensaverActive } from '~/state/ui.ts';
  * pressing Play anywhere in the library (`plexRemote`): once something is
  * on, what the panel is for is controlling it, and the library is still
  * there underneath when the sheet is closed.
+ *
+ * Which app an Apple TV plays in is the panel's choice (Settings › Plex):
+ * the Plex app, or Zuno. The page is the same either way. What changes is
+ * where Play sends a title, and whose remote the sheet is — which follows
+ * what is playing, so it is always keys the app on the television takes.
  */
 export function Plex() {
   const remote = plexRemote.value;
@@ -32,7 +39,7 @@ export function Plex() {
    */
   useEffect(() => {
     const kept = plexRemote.peek();
-    if (kept && !plexPlayersById.peek().get(kept)?.playing) plexRemote.value = null;
+    if (kept && !plexPlayersById.peek().get(kept)?.playing && !zunoRemoteFor(kept)) plexRemote.value = null;
     return () => {
       if (!screensaverActive.peek()) plexRemote.value = null;
     };

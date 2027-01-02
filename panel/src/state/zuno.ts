@@ -2,31 +2,26 @@ import { computed, signal } from '@preact/signals';
 import {
   EMPTY_ZUNO_LIVE,
   type PlexKind,
+  type ZunoActivity,
   type ZunoLive,
   type ZunoPlayerState,
+  type ZunoPlaying,
   type ZunoSource,
 } from '@shared/protocol.ts';
-import { openPlexRemote, plexHome, plexStateLabel } from '~/state/plex.ts';
-import {
-  activeDevice,
-  health,
-  isRouteVisible,
-  navigate,
-  panelDevices,
-  prefs,
-  roomModeRoom,
-  route,
-} from '~/state/ui.ts';
+import { PLEX_REMOTE_WAIT_MS, openPlexRemote } from '~/state/plex.ts';
+import { health, panelDevices, prefs } from '~/state/ui.ts';
 
 /**
- * Zuno on this panel: which Apple TV its page drives, whether the Plex page
- * hands its plays over, and how what the backend says is put into words.
+ * Zuno on this panel: whether the Plex page plays in it, where it is
+ * playing, and how what the backend says is put into words.
  *
  * Zuno is another app for the same Plex library, and it does not speak
  * Plex's remote protocol: the backend opens links on the Apple TV and reads
  * what came of them from three places (shared/protocol.ts, "Zuno"). All of
- * that is the backend's. What is worked out here is only what is this
- * panel's own — which of its Apple TVs is meant — and the words.
+ * that is the backend's. There is no page of Zuno's own: it is the Plex
+ * page, for a panel that has chosen Zuno as the app its Apple TVs play in
+ * (`zunoPlays`), and the remote drawn for an Apple TV is Zuno's whenever
+ * Zuno is what is playing on it.
  *
  * Nothing here sends anything: the socket module imports this one to write
  * `zunoLive`, so this one cannot import it back.
@@ -40,9 +35,9 @@ import {
 export const zunoLive = signal<ZunoLive>(EMPTY_ZUNO_LIVE);
 
 /**
- * Whether there is a Zuno page at all. The backend's to say, and it says
- * "switched on", not "working": what Zuno answers to on a given Apple TV is
- * what the page's own checks are for.
+ * Whether Zuno is there to be chosen at all. The backend's to say, and it
+ * says "switched on", not "working": what Zuno answers to on a given Apple
+ * TV is what the check under Settings › Plex is for.
  */
 export const zunoEnabled = computed<boolean>(() => health.value?.zuno === true);
 
@@ -51,87 +46,54 @@ export const zunoPlayersById = computed(
 );
 
 /**
- * Every Apple TV this panel has, for the switcher: as a target id
- * (`atv:<config id>`, the same one the Plex page uses for it) and a name.
+ * Every Apple TV this panel has, as a target id (`atv:<config id>`, the same
+ * one the Plex page uses for it) and a name: where what Zuno is playing can
+ * be moved to, and what its check is run against.
  *
  * The panel's own list (`prefs.shownDevices`) is the whole answer here as it
  * is everywhere else: an Apple TV switched off for this panel is not
- * somewhere its Zuno page can send a film.
+ * somewhere it can send a film.
  */
 export const zunoTargets = computed<{ id: string; name: string }[]>(() =>
   panelDevices.value.map((device) => ({ id: `atv:${device.key}`, name: device.name })),
 );
 
 /**
- * The Apple TV chosen on the Zuno page, as a target id. Not stored: it is a
- * place within a page, and on a panel with one Apple TV there is nothing to
- * choose. Kept in a signal rather than in the page because the Plex page
- * sets it too, on the way over with something it has just started.
- */
-const chosen = signal<string | null>(null);
-
-/**
- * The Apple TV the Zuno page drives, as a target id (`atv:<id>`), or null
- * when this panel has none.
+ * Where this panel has just sent a title in Zuno, as a target id, and when
+ * — until the backend is seen to be starting it there
+ * (`ZunoPlayerState.starting`) or Zuno to be playing.
  *
- * In order: the one chosen, while this panel still has it; this panel's
- * room (state/plex.ts `plexHome`), when that is an Apple TV — so that Zuno
- * and Plex mean the same television by "here"; the one the Apple TV page is
- * showing; nothing.
+ * The backend's word is what a remote waits on. This is for the moment
+ * before it, and for a remote opened on the strength of it: so that it is
+ * Zuno it says it is waiting for, and not what the Plex server still lists
+ * there from a moment ago.
  *
- * **In room mode nothing is worked out**, for the reason `plexHome` gives:
- * the room's television is what the setup chose, and a panel whose room has
- * none — or has Plex HTPC — must not go and find an Apple TV in the next
- * room to show a film on. There it is the room's Apple TV or nothing.
+ * It holds for as long as a remote waits for anything to start
+ * (`PLEX_REMOTE_WAIT_MS`) and no longer: a title sent from a page that was
+ * then left is not still on its way an hour later.
  */
-export const zunoTarget = computed<string | null>(() => {
-  const targets = zunoTargets.value;
-  const has = (id: string | null): id is string => id !== null && targets.some((target) => target.id === id);
-  const home = plexHome.value;
-  if (roomModeRoom.value) return has(home) ? home : null;
+export const zunoAwaited = signal<{ target: string; at: number } | null>(null);
 
-  const picked = chosen.value;
-  if (has(picked)) return picked;
-  if (has(home)) return home;
-  const device = activeDevice.value;
-  return device ? `atv:${device.key}` : null;
-});
-
-/** Choose it for this panel (null = let the panel work it out again). Not persisted. */
-export function chooseZunoTarget(target: string | null): void {
-  chosen.value = target;
+/** Whether this panel sent a title to a target in Zuno a moment ago, and has not yet heard of it. */
+export function zunoAwaitedOn(target: string | null, now = Date.now()): boolean {
+  const awaited = zunoAwaited.value;
+  return awaited !== null && awaited.target === target && now - awaited.at < PLEX_REMOTE_WAIT_MS;
 }
 
 /**
- * Take the panel to Zuno's remote for a target something has just been sent
- * to from another page. Says whether it did, as `openPlexRemote` does, so
- * that a panel which stays where it is can say where the title went instead.
+ * Open the remote for a target something has just been sent to in Zuno.
+ * Says whether it did, as `openPlexRemote` does, so that a panel which stays
+ * where it is can say where the title went instead.
  *
- * The Plex remote is not where to send anybody: Zuno does not speak Plex's
- * remote protocol, and what the Plex page can do for it is five keys. Zuno's
- * own remote is the Zuno page, so the panel goes there, on the Apple TV that
- * was just played on. That gives up the place in the library, which is the
- * price of being handed the remote.
- *
- * A panel without that page — switched off under Settings › Pages, or held
- * where it is by the full-screen lock — does not move. A panel in room mode
- * has no pages at all: its room screen is told what the Plex page's remote
- * is told (`openPlexRemote`), which there means "leave the library and show
- * what is on".
- *
- * Nor does a panel that has left the Plex page since it asked. This is
- * called when the Apple TV has answered, and one that had to be woken takes
- * seconds: by then somebody may be on another page, with a finger on its
- * way to a light. A page that changes under it puts that press on whatever
- * key of Zuno's is now there, so the panel stays, and says where it went.
+ * It is the Plex page's remote that opens — a sheet over the library there,
+ * the room screen's "what is on" in room mode — and it is drawn as Zuno's:
+ * waiting for Zuno while the title is being started, Zuno's own keys once it
+ * is playing (components/PlexRemoteSheet.tsx).
  */
 export function openZunoRemote(target: string): boolean {
-  if (isRouteVisible('zuno') && route.peek() === 'plex') {
-    chosen.value = target;
-    navigate('zuno');
-    if (route.peek() === 'zuno') return true;
-  }
-  return roomModeRoom.peek() !== null && openPlexRemote(target);
+  if (!openPlexRemote(target)) return false;
+  zunoAwaited.value = { target, at: Date.now() };
+  return true;
 }
 
 /** What Zuno is doing on a target, or null for one the backend does not list. */
@@ -140,12 +102,93 @@ export function zunoPlayer(target: string | null): ZunoPlayerState | null {
 }
 
 /**
- * Whether the Plex page should hand a play on this target to Zuno.
+ * Zuno on a target while Zuno is what is playing there, and null otherwise.
  *
- * Three things have to hold: there is a Zuno page, this panel has been told
- * to (`zunoPlays`, off until somebody has seen Zuno answer on the Zuno
- * page), and the target is an Apple TV — Zuno is an Apple TV app, so Plex
- * HTPC and every other Plex player are untouched.
+ * Where this says so, the remote to draw for that Apple TV is Zuno's. The
+ * Plex server lists what Zuno plays as a session too, but the keys Plex
+ * would draw for it are not ones Zuno takes.
+ */
+export function zunoPlayingOn(target: string | null): ZunoPlayingState | null {
+  const player = zunoEnabled.value ? zunoPlayer(target) : null;
+  return player?.playing ? (player as ZunoPlayingState) : null;
+}
+
+/** Zuno on an Apple TV that it is playing something on. */
+export type ZunoPlayingState = ZunoPlayerState & { playing: ZunoPlaying };
+
+/**
+ * The title Zuno is being made to start on a target, or null.
+ *
+ * Starting one is several steps, and can be most of a minute when it is
+ * slow to load (server/src/zuno/play.ts). Until it is over, what is playing
+ * there is not it.
+ */
+export function zunoStartingOn(target: string | null): { title: string; at: number } | null {
+  return zunoEnabled.value ? (zunoPlayer(target)?.starting ?? null) : null;
+}
+
+/**
+ * What a remote for a target is to draw of Zuno: Zuno's own remote for what
+ * it is playing there, or that a title is on its way — and null when the
+ * remote is not Zuno's to draw at all.
+ *
+ * A title being started comes before what is playing, because until it is
+ * over what is playing is what was there before, on its way out. Failing
+ * both, this panel having just sent a title there (`zunoAwaited`) is enough
+ * to wait for Zuno: the title is not named, since nobody has said yet which
+ * it is.
+ */
+export type ZunoRemote =
+  | { is: 'playing'; player: ZunoPlayingState }
+  | { is: 'starting'; title: string | null; at: number | null };
+
+export function zunoRemoteFor(target: string | null): ZunoRemote | null {
+  const starting = zunoStartingOn(target);
+  if (starting) return { is: 'starting', title: starting.title, at: starting.at };
+  const player = zunoPlayingOn(target);
+  if (player) return { is: 'playing', player };
+  return zunoEnabled.value && zunoAwaitedOn(target) ? { is: 'starting', title: null, at: null } : null;
+}
+
+/**
+ * One Apple TV's own lines of Zuno's activity since a moment, newest first.
+ * A second's grace: the backend stamps a start and its first line apart.
+ */
+function linesSince(target: string, since: number): ZunoActivity[] {
+  return zunoLive.value.activity.filter((line) => line.target === target && line.at >= since - 1000);
+}
+
+/**
+ * What the backend last did towards starting a title, in its own words:
+ * "Pressed OK on its page", "Nothing has started yet. Waiting before trying
+ * again: it may still be loading".
+ *
+ * Starting a title in Zuno is several steps and can be most of a minute,
+ * and a spinner with nothing beside it for that long reads as a panel that
+ * has hung.
+ */
+export function zunoStepSince(target: string, since: number): string | null {
+  const line = linesSince(target, since)[0];
+  if (!line) return null;
+  // The link itself is for the list under Settings, not for a remote.
+  if (line.kind !== 'link' || !line.text.startsWith('Sent ')) return line.text;
+  return line.text.includes('did not confirm')
+    ? 'Sent its page to Zuno. The Apple TV did not confirm it: look at the television'
+    : 'Opened its page in Zuno';
+}
+
+/** Why a title that was being started was given up on, if the backend said. */
+export function zunoProblemSince(target: string, since: number): string | null {
+  return linesSince(target, since).find((line) => line.kind === 'problem')?.text ?? null;
+}
+
+/**
+ * Whether a play on this target from this panel goes to Zuno.
+ *
+ * Three things have to hold: Zuno is switched on at the backend, this panel
+ * has chosen it (`zunoPlays`, under Settings › Plex), and the target is an
+ * Apple TV — Zuno is an Apple TV app, so Plex HTPC and every other Plex
+ * player are untouched.
  */
 export function zunoPlaysOn(target: string | null): boolean {
   return zunoEnabled.value && prefs.value.zunoPlays && target !== null && target.startsWith('atv:');
@@ -196,26 +239,4 @@ export function zunoAgo(at: number | null, now = Date.now()): string {
  */
 export function zunoWebhookUrl(origin: string): string {
   return `${origin.replace(/\/+$/, '')}/api/zuno/webhook`;
-}
-
-/**
- * One short line for the head of the Zuno page: what Zuno is doing on the
- * Apple TV the page drives.
- *
- * It says only what was reported. "Nothing playing" is what the backend has
- * heard, from the three places it listens — a Zuno none of them can see is
- * playing all the same, which is what the page's Check is there to find.
- */
-export function zunoStatusLine(player: ZunoPlayerState | null): string {
-  if (!player) return 'No Apple TV';
-  // Not paired, or not answering: nothing can be sent, whatever it last said.
-  if (!player.ready) return `${player.name} is unavailable`;
-  const playing = player.playing;
-  if (playing) {
-    // A title only the Apple TV named can be one it has not named yet.
-    const title = playing.item.title.trim();
-    const state = `${plexStateLabel(playing.state)} on ${player.name}`;
-    return title ? `${state} · ${title}` : state;
-  }
-  return player.open ? `Open on ${player.name}` : `Nothing playing on ${player.name}`;
 }

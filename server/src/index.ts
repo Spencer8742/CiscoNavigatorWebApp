@@ -589,14 +589,10 @@ async function main(): Promise<void> {
 
   /**
    * How a panel starts a title in Zuno: from its page, with OK pressed on
-   * it, unless the panel has one of Zuno's own play links sent instead. Read
-   * when the panel asks for something, so a choice changed on the Zuno page
-   * holds from the next key.
+   * it. The two links Zuno documents as playing by themselves played nothing
+   * on the Apple TV they were tried on, and are no longer a panel's to choose.
    */
-  const zunoHow = (panelId: string | null): ZunoWay => {
-    const { zunoLinkPlays, zunoItemLink } = prefs.for(panelId);
-    return zunoLinkPlays ? (zunoItemLink ? 'item' : 'ratingKey') : 'page';
-  };
+  const ZUNO_WAY: ZunoWay = 'page';
 
   hub = new Hub(server, {
     auth,
@@ -634,11 +630,11 @@ async function main(): Promise<void> {
     },
 
     onBrowse: (req) => sonosBrowser.browse(req),
-    onPlex: async (req, panelId) => {
+    onPlex: async (req) => {
       // `req` is as it came off the socket, so it is looked at before it is
       // believed. Everything but this one key goes to Plex exactly as it came.
       if (req?.kind === 'control' && req.op === 'up_next' && typeof req.target === 'string' && upNextIsZunos(req.target)) {
-        await zuno.handle({ kind: 'control', target: req.target, op: 'up_next' }, zunoHow(panelId));
+        await zuno.handle({ kind: 'control', target: req.target, op: 'up_next' }, ZUNO_WAY);
         return { kind: 'ok' };
       }
       return plex.handle(req);
@@ -650,7 +646,7 @@ async function main(): Promise<void> {
       plex.poke();
       return plex.live;
     },
-    onZuno: (req, panelId) => zuno.handle(req, zunoHow(panelId)),
+    onZuno: (req) => zuno.handle(req, ZUNO_WAY),
     getZunoLive: () => {
       // The same moment, for the same reason. Empty, and nothing is looked
       // at, while Zuno is off.

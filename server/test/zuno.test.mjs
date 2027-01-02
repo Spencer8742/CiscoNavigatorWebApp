@@ -825,8 +825,8 @@ describe('what is playing', () => {
     set('bedroom', { reachable: false });
     const live = await zuno.refresh();
     assert.deepEqual(live.players, [
-      { id: 'atv:living', name: 'Living Room', appleTv: 'living', ready: true, open: false, playing: null, sleep: null, heardAt: null },
-      { id: 'atv:bedroom', name: 'Bedroom', appleTv: 'bedroom', ready: false, open: false, playing: null, sleep: null, heardAt: null },
+      { id: 'atv:living', name: 'Living Room', appleTv: 'living', ready: true, open: false, playing: null, starting: null, sleep: null, heardAt: null },
+      { id: 'atv:bedroom', name: 'Bedroom', appleTv: 'bedroom', ready: false, open: false, playing: null, starting: null, sleep: null, heardAt: null },
     ]);
     assert.equal(live.webhook, 'address');
   });
@@ -2645,6 +2645,161 @@ describe('a title started from its page', () => {
     await pause(400);
     assert.deepEqual(r.sent('command'), []);
     assert.deepEqual(r.links(), [FILM(949)]);
+  });
+
+  /*
+   * A panel is told that a title is on its way (`starting`), from the first
+   * step of starting it to the last. A remote that is open for the Apple TV
+   * waits on it: what is playing meanwhile is what was on before, and the
+   * stop that makes way for the title is not the end of anything.
+   */
+  /** Every reading that was pushed, as what it said was on its way and what it said was playing. */
+  const told = (r) => r.lives.map((live) => {
+    const player = live.players.find((one) => one.id === 'atv:living');
+    return { starting: player.starting, playing: player.playing?.item.title ?? null, links: live.activity.filter((line) => line.kind === 'link').length };
+  });
+
+  test('a panel is told a title is on its way from before the first step until it is seen playing', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    television(r, [{}]);
+    assert.equal(r.player().starting, null);
+    // What panels had last been told each time a link went to the Apple TV.
+    const toldWhenSent = [];
+    r.world.openUrl = () => {
+      toldWhenSent.push(r.lives.at(-1)?.players.find((one) => one.id === 'atv:living')?.starting?.title ?? null);
+      return { error: null, unsure: false };
+    };
+    const asked = Date.now();
+    await byPage(r.zuno);
+    assert.deepEqual(toldWhenSent, ['Heat'], 'told before its page was sent, which here is the first step');
+    const starting = r.player().starting;
+    assert.equal(starting?.title, 'Heat');
+    assert.ok(starting.at >= asked && starting.at <= Date.now(), 'since when it was asked for');
+    await until('it is playing, and no longer on its way', () => r.playing()?.item.title === 'Heat' && r.player().starting === null);
+
+    const said = told(r);
+    const from = said.findIndex((reading) => reading.starting !== null);
+    assert.equal(said[from].links, 0, 'said before anything was sent for it');
+    const to = said.findIndex((reading, index) => index > from && reading.starting === null);
+    assert.ok(said.slice(from, to).every((reading) => reading.starting.title === 'Heat' && reading.starting.at === starting.at));
+    // Never "nothing on its way" and nothing playing at once: a remote that saw that would close.
+    assert.equal(said[to].playing, 'Heat', 'it is let go of only once it is what is playing');
+    assert.ok(said.slice(to).every((reading) => reading.starting === null));
+  });
+
+  test('on an Apple TV Zuno is not up on, it is told before Zuno is opened', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [{}]);
+    // What panels had last been told when Zuno was opened: the first thing sent, here.
+    const toldWhenOpened = [];
+    r.world.openApp = () => {
+      toldWhenOpened.push(r.lives.at(-1)?.players.find((one) => one.id === 'atv:living')?.starting?.title ?? null);
+      return null;
+    };
+    // The server has only just been asked what is playing, so nothing is
+    // waited for before Zuno is opened: it is said because it was taken up.
+    await r.zuno.refresh();
+    await byPage(r.zuno);
+    assert.deepEqual(toldWhenOpened, ['Heat']);
+    await until('it is playing, and no longer on its way', () => r.playing()?.item.title === 'Heat' && r.player().starting === null);
+  });
+
+  test('and before what was on is stopped for it: that is not the title, and its stop is not the end', async () => {
+    const r = rig({ pace: PACE });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    television(r, [RONIN]);
+    await byPage(r.zuno, '101');
+    await until('the film asked for is playing', () => r.playing()?.item.id === '101' && r.player().starting === null);
+
+    const said = told(r);
+    const from = said.findIndex((reading) => reading.starting !== null);
+    assert.deepEqual([said[from].starting.title, said[from].playing], ['Ronin', 'Heat'], 'Heat is still on when Ronin is said to be on its way');
+    const to = said.findIndex((reading, index) => index > from && reading.starting === null);
+    const between = said.slice(from, to);
+    assert.ok(between.some((reading) => reading.playing === null), 'Heat was stopped, and nothing was on for a moment');
+    assert.ok(between.every((reading) => reading.starting.title === 'Ronin'), 'all of which was Ronin on its way');
+    assert.equal(said[to].playing, 'Ronin');
+  });
+
+  test('given up on, it is not on its way any more, and why was said first', async () => {
+    const r = rig({ pace: { ...PACE, follow: 100 } });
+    television(r, [null]);
+    await byPage(r.zuno);
+    const since = r.player().starting.at;
+    await until('it is given up', () => r.player().starting === null, 6_000);
+    assert.equal(r.playing(), null);
+    const why = r.zuno.live.activity.find((line) => line.kind === 'problem' && line.target === 'atv:living');
+    assert.match(why.text, /^Heat was not seen to start after OK on its page/);
+    assert.ok(why.at >= since, 'a problem of this start, which a remote says as it closes');
+    // Said while it was still on its way, or with the same reading that ended it: never after.
+    const ended = r.lives.findIndex((live, index) =>
+      index > 0 && live.players[0].starting === null && r.lives[index - 1].players[0].starting !== null);
+    assert.ok(r.lives[ended].activity.some((line) => line.text === why.text));
+  });
+
+  test('it is not on its way once something else is asked of the Apple TV, or somebody stops it', async () => {
+    for (const other of [
+      { kind: 'search', query: 'heat', target: 'atv:living' },
+      { kind: 'open', target: 'atv:living' },
+      { kind: 'control', target: 'atv:living', op: 'stop' },
+    ]) {
+      const r = rig({ pace: { ...PACE, page: 150 } });
+      up(r);
+      await byPage(r.zuno);
+      assert.equal(r.player().starting?.title, 'Heat');
+      await r.zuno.handle(other).catch(() => undefined);
+      await until(`a panel is told so, after ${other.kind}`, () => r.player().starting === null);
+      await pause(400);
+      assert.equal(r.player().starting, null);
+    }
+  });
+
+  test('the second of two titles asked for is the one said to be on its way', async () => {
+    const r = rig({ pace: { ...PACE, page: 120 } });
+    up(r);
+    television(r, [RONIN]);
+    await byPage(r.zuno);
+    await byPage(r.zuno, '101');
+    assert.equal(r.player().starting?.title, 'Ronin');
+    await until('the film asked for last is playing', () => r.playing()?.item.id === '101' && r.player().starting === null);
+    // The first one ending — overtaken — did not say that nothing was on its way.
+    const said = told(r);
+    const from = said.findIndex((reading) => reading.starting?.title === 'Ronin');
+    const to = said.findIndex((reading, index) => index > from && reading.starting === null);
+    assert.equal(said[to].playing, 'Ronin');
+  });
+
+  test('a page the Apple TV refuses is not a title on its way', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
+    await assert.rejects(byPage(r.zuno), /not installed/);
+    assert.equal(r.player().starting, null);
+    await pause(200);
+    assert.equal(r.player().starting, null);
+  });
+
+  test('a title started again for its audio is on its way while it is, under its own name', async () => {
+    const r = rig({ pace: PACE });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    television(r, [{ tv: { elapsed: 0 } }]);
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '502' }, 'page');
+    assert.equal(r.player().starting?.title, 'Heat');
+    await until('it is playing again', () => r.playing()?.item.title === 'Heat' && r.player().starting === null, 4_000);
+  });
+
+  test('a link that plays by itself is never a title on its way: nothing is carried on with after it', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    await r.zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true }, 'ratingKey');
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, 'item');
+    await pause(300);
+    assert.ok(told(r).every((reading) => reading.starting === null));
   });
 
   test('nothing is pressed after a link that plays by itself', async () => {

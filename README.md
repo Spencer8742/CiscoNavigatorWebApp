@@ -488,27 +488,28 @@ gone, and the remote does not say "Direct play" or "Transcoding".
 
 [Zuno](https://docs.zunoplayer.app) is another app for the same Plex
 library, and it does not answer Plex's remote control. Set
-`ZUNO_ENABLED=true` beside the Plex settings and the panel gets a **Zuno**
-page that drives it another way: it opens Zuno's own links on the Apple TV —
-a title's page, a search, a screening — and presses the Apple TV's remote,
-with a scrub bar, Skip Intro and chapters where Zuno takes a seek. What is
-on is put together from the Apple TV, your Plex server and, if you set it
-up, Zuno's own webhook. **Settings → Plex → Play in Zuno on Apple TVs** hands
-the Plex page's play keys to it, a panel at a time.
+`ZUNO_ENABLED=true` beside the Plex settings and each panel can choose,
+under **Settings → Plex → Plays in**, which app its Plex page plays in on an
+Apple TV: **Plex** or **Zuno**. The page is the same either way — the same
+library, the same rooms along its foot. With Zuno chosen, Play starts the
+title in Zuno, and the remote that opens is Zuno's: the keys Zuno says it
+takes and no others, with a scrub bar, Skip Intro and chapters where it
+takes a seek. What is on is put together from the Apple TV, your Plex
+server and, if you set it up, Zuno's own webhook.
 
-*Play in Zuno* starts a title the way a person would: it opens the title's
-page on the Apple TV, presses OK there, and checks with your Plex server
-that what started is what was asked for — anything else is stopped and the
-page tried again. (The link Zuno documents for playing a title opened its
-front page and played nothing on the Apple TV this was tried on; it is
-still there to choose, on a title's sheet.)
+A title is started in Zuno the way a person would start it: its page is
+opened on the Apple TV, OK is pressed there, and your Plex server is asked
+whether what started is what was asked for — anything else is stopped and
+the page tried again. While that goes on the remote says *Starting … in
+Zuno* and which step it is at. It takes a few seconds, and up to a minute
+for a title that is slow to load.
 
 Only some of it has been tried on a real Apple TV. Zuno documents its links
-for people, not for other software, so the page is also where you find out
-what yours answers to: a **Check**, keys that try a seek and a skip, and a
-list of what was sent and what was then seen. What it cannot do — switch a
-track without starting again, choose the version, set a volume level — and
-how to set it up are under
+for people, not for other software, so Settings → Plex is also where you
+find out what yours answers to: a **Check**, keys that try a seek and a
+skip, and a list of what was sent and what was then seen. What it cannot do
+— switch a track without starting again, choose the version, set a volume
+level — and how to set it up are under
 [Zuno](docs/DEPLOYMENT.md#zuno--the-same-library-played-in-zuno-on-an-apple-tv).
 
 ## Controls: the macro pages

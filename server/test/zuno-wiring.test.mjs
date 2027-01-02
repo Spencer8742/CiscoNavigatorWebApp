@@ -398,7 +398,7 @@ describe('with Zuno switched off', () => {
     }
   });
 
-  test('a panel is told there is no Zuno page, and is sent nothing of Zuno', async () => {
+  test('a panel is told Zuno is not there to choose, and is sent nothing of it', async () => {
     const panel = await off.panel();
     assert.equal(panel.hello.health.zuno, false);
     assert.deepEqual(panel.hello.zuno, { players: [], activity: [], webhook: 'address' });
@@ -501,7 +501,7 @@ describe('the webhook, with a token set', () => {
     return line;
   }
 
-  test('a panel is told there is a Zuno page, and that a token lets the webhook in', () => {
+  test('a panel is told Zuno is there to choose, and that a token lets the webhook in', () => {
     assert.equal(wall.hello.health.zuno, true);
     assert.equal(wall.hello.zuno.webhook, 'token');
     assert.deepEqual(wall.hello.zuno.players.map((player) => [player.id, player.name]), [[TARGET, 'Living Room']]);
@@ -748,9 +748,6 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     panel = await home.panel();
     await waitFor(() => panel.player()?.ready, 'the Apple TV to be connected', 20_000);
     await waitFor(() => panel.player()?.playing?.next?.id === '212', 'Zuno to be seen playing, with the next episode known', 20_000);
-    // These are about what is joined to what, and a title is started with one
-    // link and nothing after it here: from its page is the describe below.
-    panel.ws.send(JSON.stringify({ t: 'pref', key: 'zunoLinkPlays', value: true }));
   });
   after(() => home.stop());
 
@@ -772,22 +769,18 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     assert.deepEqual(home.launches.slice(launched), ['zuno://search?q=the%20wire'], 'opened once, as it was written');
   });
 
-  test('a panel that has a play link sent has the one it chose sent, and nothing pressed after it', async () => {
+  test('a request that names a play link has that link sent, and nothing pressed after it', async () => {
+    // Not what a panel asks for — it names no way, and a title is then
+    // started from its page — but the two links are still there to be tried.
     const keys = () => home.calls.filter((call) => call.event === 'command').length;
-    const set = (key, value) => panel.ws.send(JSON.stringify({ t: 'pref', key, value }));
     const before = keys();
     const launched = home.launches.length;
-    await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
-    set('zunoItemLink', true);
-    try {
-      // Sent on the same socket after the setting, so it is answered under it.
-      await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
-      assert.deepEqual(home.launches.slice(launched), ['zuno://play?ratingKey=212', 'zuno://item?serverID=abc123machine&nativeID=212&play=1']);
-      await sleep(2_000);
-      assert.equal(keys(), before, 'no key: each of these links is one Zuno documents as playing by itself');
-    } finally {
-      set('zunoItemLink', false);
-    }
+    await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true, via: 'ratingKey' });
+    await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true, via: 'item' });
+    assert.deepEqual(home.launches.slice(launched), ['zuno://play?ratingKey=212', 'zuno://item?serverID=abc123machine&nativeID=212&play=1']);
+    await sleep(2_000);
+    assert.equal(keys(), before, 'no key: each of these links is one Zuno documents as playing by itself');
+    assert.equal(panel.player().starting, null, 'and nothing is carried on with after a link that plays by itself');
   });
 
   test('a request that is refused is answered with why, under its own code', async () => {
@@ -808,16 +801,7 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     assert.equal(home.launches.length, launched, 'and nothing was opened for any of them');
   });
 
-  test('Up next on the Plex page starts the next episode in Zuno, not in the Plex app', async () => {
-    const launched = home.launches.length;
-    const answer = await panel.ask('plex', { kind: 'control', target: TARGET, op: 'up_next' });
-    assert.deepEqual(answer, { t: 'plex', ref: answer.ref, result: { kind: 'ok' } });
-    assert.deepEqual(home.launches.slice(launched), ['zuno://play?ratingKey=212']);
-    assert.ok(!home.launches.includes('com.plexapp.plex'), 'the Plex app was not opened over it');
-    await waitFor(() => panel.lines('link').includes('Sent zuno://play?ratingKey=212'), 'the Zuno page to say what was sent');
-  });
-
-  test('and everything else the Plex page asks still goes to Plex', async () => {
+  test('what the Plex page asks still goes to Plex, all but Up next over Zuno\'s session', async () => {
     const launched = home.launches.length;
     const keys = panel.lines('key').length;
     // Up next where Zuno is playing nothing is Plex's to answer, and Plex has nothing there either.
@@ -836,16 +820,30 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     assert.equal(home.launches.length, launched, 'nothing more was opened');
     assert.equal(panel.lines('key').length, keys, 'and Zuno was asked for nothing');
   });
+
+  // Last: it starts a title from its page, which goes on after it is answered.
+  test('Up next on the Plex page starts the next episode in Zuno, not in the Plex app', async () => {
+    const launched = home.launches.length;
+    const page = 'zuno://item?serverID=abc123machine&nativeID=212&play=0';
+    const answer = await panel.ask('plex', { kind: 'control', target: TARGET, op: 'up_next' });
+    assert.deepEqual(answer, { t: 'plex', ref: answer.ref, result: { kind: 'ok' } });
+    // The way a panel starts anything in Zuno: the episode's page, and OK on it after.
+    assert.deepEqual(home.launches.slice(launched), [page]);
+    assert.ok(!home.launches.includes('com.plexapp.plex'), 'the Plex app was not opened over it');
+    await waitFor(() => panel.lines('link').includes(`Sent ${page}`), 'the activity list to say what was sent');
+    // And a remote that is open there is told a title is on its way, and which.
+    assert.equal(panel.player().starting?.title, 'The Wire · S1 E2 · The Detail');
+  });
 });
 
 /* ── From its page ─────────────────────────────────────────────────────── */
 
-describe('a panel with nothing set, and a title to start', () => {
+describe('a panel, and a title to start', () => {
   /*
-   * What a panel does by default, through everything real there is: its
-   * settings decide how, the page's link and the OK both go through the
-   * bridge to the (fake) Apple TV, and what the Plex server then lists is
-   * what it is judged by.
+   * What a panel does, through everything real there is: the page's link
+   * and the OK both go through the bridge to the (fake) Apple TV, what the
+   * Plex server then lists is what it is judged by, and the panel is told a
+   * title is on its way from the first step to the last.
    */
   test('its page is opened, OK is pressed on the Apple TV, and what starts is checked', async () => {
     const listed = [];
@@ -861,9 +859,15 @@ describe('a panel with nothing set, and a title to start', () => {
     // Zuno is up there: it has just called. (One that is not is opened first, and waited for.)
     assert.equal((await home.hook({ body: { event: 'test', device: 'Living Room Apple TV' } })).status, 204);
 
+    assert.equal(panel.player().starting, null);
+    const asked = Date.now();
     const answer = await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
     const page = 'zuno://item?serverID=abc123machine&nativeID=212&play=0';
     assert.deepEqual(answer.result, { kind: 'sent', target: TARGET, link: page, confirmed: true });
+    // Told before it was answered: the push is on the socket ahead of the reply.
+    const starting = panel.player().starting;
+    assert.equal(starting?.title, 'The Wire · S1 E2 · The Detail');
+    assert.ok(starting.at >= asked - 1000 && starting.at <= Date.now(), 'since when it was asked for');
     assert.equal(oks(), 0, 'not with the link: the page has to be up first');
     await waitFor(() => oks() === 1, 'OK to be pressed on the Apple TV', 10_000);
     // It plays, and the Plex server says which title it is.
@@ -874,6 +878,9 @@ describe('a panel with nothing set, and a title to start', () => {
     assert.deepEqual(home.launches, [page]);
     assert.ok(panel.lines('key').includes('Pressed OK on its page'));
     assert.deepEqual(panel.lines('problem'), []);
+    // Seen playing, so it is not on its way any more: the remote is its own.
+    await waitFor(() => panel.player().starting === null, 'the panel to be told it has started', 5_000);
+    assert.equal(panel.player().playing?.item.id, '212');
     await home.stop();
   });
 });
@@ -905,7 +912,7 @@ describe('how soon a panel is told', () => {
     await home.stop();
   });
 
-  test('what an Apple TV reports reaches the Zuno page with it', async () => {
+  test('what an Apple TV reports reaches a panel with it', async () => {
     const home = await boot({ plex: [], appleTvs: [LIVING], env, control: ELSEWHERE });
     const panel = await home.panel();
     await waitFor(() => panel.player()?.ready, 'the Apple TV to be connected', 20_000);
@@ -1028,7 +1035,7 @@ describe('the panel hub', () => {
 
 /* ── Stored preferences ────────────────────────────────────────────────── */
 
-describe('a panel\'s stored pages, when the Zuno page arrives', () => {
+describe('a panel\'s stored pages, now that Zuno has no page of its own', () => {
   const dirs = [];
   after(() => {
     for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
@@ -1046,108 +1053,105 @@ describe('a panel\'s stored pages, when the Zuno page arrives', () => {
     };
   }
 
-  test('a panel that has never chosen its pages has the Zuno page, after Plex', () => {
+  test('a panel that has never chosen its pages has every page there is, and Zuno is not one', () => {
     assert.deepEqual(
       stored(null).open().for('office').visiblePages,
-      ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'zuno', 'media', 'photos'],
+      ['home', 'rooms', 'controls', 'apple-tv', 'plex', 'media', 'photos'],
     );
   });
 
-  test('a stored list is given the page once, and a panel\'s other choices are kept', () => {
+  test('a list that names the Zuno page is the same list without it, and a panel\'s other choices are kept', () => {
+    // As schema 4 left it: every panel of more than one page was given `zuno`.
     const file = stored({
-      version: 3,
-      default: { visiblePages: ['home', 'controls', 'plex', 'photos'], homeSide: 'photos', plexAutoSkip: true },
+      version: 4,
+      default: { visiblePages: ['home', 'controls', 'plex', 'zuno', 'photos'], homeSide: 'photos', plexAutoSkip: true },
       panels: {
-        office: { visiblePages: ['home', 'media'], look: 'classic', plexRoom: 'living-room', lastPage: 'media' },
+        office: { visiblePages: ['home', 'zuno', 'media'], look: 'classic', plexRoom: 'living-room', lastPage: 'media', zunoPlays: true },
         // No list of its own: it goes by the shared one.
         hall: { showSettings: false },
       },
     });
     const store = file.open();
-    assert.deepEqual(store.for(null).visiblePages, ['home', 'controls', 'plex', 'zuno', 'photos']);
-    assert.deepEqual(store.for('office').visiblePages, ['home', 'zuno', 'media']);
-    assert.deepEqual(store.for('hall').visiblePages, ['home', 'controls', 'plex', 'zuno', 'photos']);
+    assert.deepEqual(store.for(null).visiblePages, ['home', 'controls', 'plex', 'photos']);
+    // Not made into the Plex page: this panel may be one that took Plex off.
+    assert.deepEqual(store.for('office').visiblePages, ['home', 'media']);
+    assert.deepEqual(store.for('hall').visiblePages, ['home', 'controls', 'plex', 'photos']);
     const office = store.for('office');
     assert.deepEqual(
-      [office.look, office.plexRoom, office.lastPage, office.homeSide, office.plexAutoSkip],
-      ['classic', 'living-room', 'media', 'photos', true],
+      [office.look, office.plexRoom, office.lastPage, office.homeSide, office.plexAutoSkip, office.zunoPlays],
+      ['classic', 'living-room', 'media', 'photos', true, true],
     );
     assert.equal(store.for('hall').showSettings, false);
 
-    // Written back under the new schema, so it is not gone over again…
-    assert.equal(file.read().version, 4);
-    assert.deepEqual(file.read().panels.office.visiblePages, ['home', 'zuno', 'media']);
+    // Written back under the new schema, without it…
+    assert.equal(file.read().version, 5);
+    assert.deepEqual(file.read().panels.office.visiblePages, ['home', 'media']);
+    assert.deepEqual(file.read().default.visiblePages, ['home', 'controls', 'plex', 'photos']);
     assert.equal(file.read().panels.hall.visiblePages, undefined, 'and a panel with no list was not given one');
-
-    // …which is what lets somebody take the page off again, for good.
-    assert.equal(store.set('visiblePages', ['home', 'media'], 'office'), null);
+    // …and the same after another restart.
     assert.deepEqual(file.open().for('office').visiblePages, ['home', 'media']);
-    assert.deepEqual(file.open().for(null).visiblePages, ['home', 'controls', 'plex', 'zuno', 'photos']);
   });
 
-  test('a panel kept to one page is left as it is', () => {
-    const file = stored({
-      version: 3,
-      default: { visiblePages: ['home', 'plex'] },
-      panels: { desk: { visiblePages: ['controls'], shownControlPages: ['desk'] }, frame: { visiblePages: ['photos'] } },
-    });
+  test('a list that names it is never thrown away for naming it', () => {
+    // Read as a bad list it would be dropped whole, and every page this
+    // panel had switched off would be back.
+    const file = stored({ version: 4, default: {}, panels: { den: { visiblePages: ['zuno'] }, desk: { visiblePages: ['controls', 'zuno'] } } });
     const store = file.open();
-    assert.deepEqual(store.for('desk').visiblePages, ['controls']);
-    assert.deepEqual(store.for('desk').shownControlPages, ['desk']);
-    assert.deepEqual(store.for('frame').visiblePages, ['photos']);
-    assert.deepEqual(store.for(null).visiblePages, ['home', 'plex', 'zuno'], 'the others were still given it');
-    assert.equal(file.read().version, 4);
-    assert.deepEqual(file.open().for('desk').visiblePages, ['controls'], 'and still is after another restart');
-    // Settings › Pages is where it is given Zuno, if it is wanted.
-    assert.equal(store.set('visiblePages', ['controls', 'zuno'], 'desk'), null);
-    assert.deepEqual(file.open().for('desk').visiblePages, ['controls', 'zuno']);
+    assert.deepEqual(store.for('den').visiblePages, [], 'a panel that was the Zuno page alone shows Settings alone');
+    assert.deepEqual(store.for('desk').visiblePages, ['controls'], 'and one kept to a page and Zuno is kept to the page');
+    assert.deepEqual(file.open().for('desk').visiblePages, ['controls']);
   });
 
-  test('nor is a panel kept to no page at all, which shows Settings alone', () => {
-    const file = stored({
-      version: 3,
-      default: { visiblePages: [] },
-      panels: { hall: { visiblePages: [] }, den: { visiblePages: ['home', 'media'] } },
-    });
+  test('the page can no longer be asked for, and a list that never named it is left alone', () => {
+    const file = stored({ version: 4, default: { visiblePages: ['home', 'plex', 'media'] }, panels: { den: { visiblePages: ['photos'] } } });
     const store = file.open();
-    assert.deepEqual(store.for(null).visiblePages, []);
-    assert.deepEqual(store.for('hall').visiblePages, []);
-    assert.deepEqual(store.for('den').visiblePages, ['home', 'zuno', 'media'], 'a panel of several pages was still given it');
-    assert.equal(file.read().version, 4);
-    assert.deepEqual(file.open().for('hall').visiblePages, [], 'and still is after another restart');
+    assert.deepEqual(store.for(null).visiblePages, ['home', 'plex', 'media']);
+    assert.deepEqual(store.for('den').visiblePages, ['photos']);
+    assert.equal(file.read().version, 5, 'written back, so it is only looked at once');
+
+    assert.match(store.set('visiblePages', ['home', 'zuno'], 'den'), /Invalid visiblePages/);
+    assert.deepEqual(store.for('den').visiblePages, ['photos']);
+    // Nor is it a page a panel can be said to have been on last.
+    store.set('lastPage', 'zuno', 'den');
+    assert.notEqual(store.for('den').lastPage, 'zuno');
   });
 
-  test('a file where every list is one page is still written back, so it is only looked at once', () => {
-    const file = stored({ version: 3, default: { visiblePages: ['controls'] }, panels: {} });
-    assert.deepEqual(file.open().for(null).visiblePages, ['controls']);
-    assert.equal(file.read().version, 4);
-  });
+  test('files from before Plex and before the Apple TV page are given those, as they always were, and no Zuno', () => {
+    const three = stored({ version: 3, default: { visiblePages: ['home', 'controls', 'plex', 'photos'] }, panels: { office: { visiblePages: ['home', 'media'] } } });
+    assert.deepEqual(three.open().for(null).visiblePages, ['home', 'controls', 'plex', 'photos']);
+    assert.deepEqual(three.open().for('office').visiblePages, ['home', 'media']);
+    assert.equal(three.read().version, 5);
 
-  test('files from before Plex and before the Apple TV page are given those too, as they always were', () => {
     const two = stored({ version: 2, default: { visiblePages: ['home', 'media'] }, panels: { desk: { visiblePages: ['controls'] } } });
-    assert.deepEqual(two.open().for(null).visiblePages, ['home', 'plex', 'zuno', 'media']);
-    // What schema 3 did to a one-page list is not undone here; only Zuno is held back from it.
+    assert.deepEqual(two.open().for(null).visiblePages, ['home', 'plex', 'media']);
     assert.deepEqual(two.open().for('desk').visiblePages, ['controls', 'plex']);
 
     // The oldest shape: one flat object, before panels could be told apart.
     const flat = stored({ visiblePages: ['home', 'media'], homeSide: 'photos' });
     const store = flat.open();
-    assert.deepEqual(store.for('anywhere').visiblePages, ['home', 'apple-tv', 'plex', 'zuno', 'media']);
+    assert.deepEqual(store.for('anywhere').visiblePages, ['home', 'apple-tv', 'plex', 'media']);
     assert.equal(store.for('anywhere').homeSide, 'photos');
-    assert.equal(flat.read().version, 4);
-    assert.deepEqual(flat.open().for(null).visiblePages, ['home', 'apple-tv', 'plex', 'zuno', 'media'], 'once, not once per restart');
+    assert.equal(flat.read().version, 5);
+    assert.deepEqual(flat.open().for(null).visiblePages, ['home', 'apple-tv', 'plex', 'media'], 'once, not once per restart');
   });
 
-  test('a list stored under this schema is believed as it stands', () => {
-    const file = stored({ version: 4, default: { visiblePages: ['home', 'plex', 'media'] }, panels: { den: { visiblePages: ['zuno'] } } });
-    assert.deepEqual(file.open().for(null).visiblePages, ['home', 'plex', 'media']);
-    assert.deepEqual(file.open().for('den').visiblePages, ['zuno']);
+  test('the two settings for which link starts a title are gone, and a file that has them is read without them', () => {
+    const file = stored({ version: 4, default: {}, panels: { office: { zunoPlays: true, zunoLinkPlays: true, zunoItemLink: true, look: 'classic' } } });
+    const store = file.open();
+    const office = store.for('office');
+    assert.equal(office.zunoPlays, true);
+    assert.equal(office.look, 'classic');
+    assert.equal('zunoLinkPlays' in office, false);
+    assert.equal('zunoItemLink' in office, false);
+    for (const key of ['zunoLinkPlays', 'zunoItemLink']) {
+      assert.equal(typeof store.set(key, true, 'office'), 'string', `${key} is not a setting any more`);
+    }
   });
 
-  test('playing in Zuno from the Plex page is a setting a panel can turn on, and only with a real yes or no', () => {
+  test('which app a panel plays in is its own choice, Plex until it says otherwise, and only a real yes or no', () => {
     const file = stored(null);
     const store = file.open();
-    assert.equal(store.for('office').zunoPlays, false, 'off until somebody asks for it');
+    assert.equal(store.for('office').zunoPlays, false, 'the Plex app until somebody chooses Zuno');
     for (const bad of ['true', 1, null, ['true'], {}]) {
       assert.match(store.set('zunoPlays', bad, 'office'), /not valid for zunoPlays/);
     }

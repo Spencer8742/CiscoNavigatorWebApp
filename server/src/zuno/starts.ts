@@ -12,8 +12,8 @@ import { sameText } from '~/zuno/words.ts';
  * listing a session for it, Zuno's webhook saying so. Each is watched for
  * after a link, for two reasons:
  *
- *  - so the page can say what was seen, and after how long — or that nothing
- *    was, which on a test bench is the finding;
+ *  - so a panel can say what was seen, and after how long — or that nothing
+ *    was, which to somebody finding out what Zuno answers to is the finding;
  *  - because a seek may be owed to what is about to start. Zuno's link takes
  *    no position, so "from the beginning", "where the other room had got to"
  *    and "where it was before the subtitles were changed" are all a seek
