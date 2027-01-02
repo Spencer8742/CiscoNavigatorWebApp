@@ -113,6 +113,8 @@ export interface PlexMetadata {
    * (`com.plexapp.agents.themoviedb://603?lang=en`).
    */
   guid?: string;
+  /** An episode's show, named the same way. */
+  grandparentGuid?: string;
   /** With includeGuids: the same title in other databases, `tmdb://603`. */
   Guid?: { id?: string }[];
 }

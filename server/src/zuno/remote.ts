@@ -243,6 +243,18 @@ export class ZunoRemote {
     }
   }
 
+  /**
+   * The stop key and nothing more, for a stop that is a step on the way to
+   * something else: a title about to be started from its page, or the wrong
+   * title, started by an OK that landed on another screen. Whatever is being
+   * followed there, and any sleep timer, stand.
+   */
+  async halt(seat: Seat): Promise<void> {
+    await this.#stop(seat);
+    // Gone from the page at once, as after any stop; the next look says whether it is.
+    this.#watcher.apply(seat, null);
+  }
+
   /** One of the Apple TV's own keys. A refusal is written down and thrown, as it came. */
   async #press(seat: Seat, command: AppleTvCommand, said: string): Promise<void> {
     const problem = await answered(this.#deps.appleTvCommand(seat.tv.id, command));

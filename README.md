@@ -490,21 +490,25 @@ gone, and the remote does not say "Direct play" or "Transcoding".
 library, and it does not answer Plex's remote control. Set
 `ZUNO_ENABLED=true` beside the Plex settings and the panel gets a **Zuno**
 page that drives it another way: it opens Zuno's own links on the Apple TV —
-*Play in Zuno*, *Show it on the TV*, a search, a screening — and presses the
-Apple TV's remote for what is playing, with a scrub bar, Skip Intro and
-chapters where Zuno takes a seek. What is on is put together from the Apple
-TV, your Plex server and, if you set it up, Zuno's own webhook. **Settings →
-Plex → Play in Zuno on Apple TVs** hands the Plex page's play keys to it, a
-panel at a time.
+a title's page, a search, a screening — and presses the Apple TV's remote,
+with a scrub bar, Skip Intro and chapters where Zuno takes a seek. What is
+on is put together from the Apple TV, your Plex server and, if you set it
+up, Zuno's own webhook. **Settings → Plex → Play in Zuno on Apple TVs** hands
+the Plex page's play keys to it, a panel at a time.
 
-Very little of it has been tried on a real Apple TV. Zuno documents its
-links for people, not for other software, so the page is also where you find
-out what yours answers to: a **Check**, keys that try a seek and a skip, and
-a list of what was sent and what was then seen. Where the television asks
-*Open in Zuno?* for every link, or shows a title's page instead of playing
-it, the page's *After a link* switches have the panel press OK for you. What it cannot do — switch a track
-without starting again, choose the version, set a volume level — and how to
-set it up are under
+*Play in Zuno* starts a title the way a person would: it opens the title's
+page on the Apple TV, presses OK there, and checks with your Plex server
+that what started is what was asked for — anything else is stopped and the
+page tried again. (The link Zuno documents for playing a title opened its
+front page and played nothing on the Apple TV this was tried on; it is
+still there to choose, on a title's sheet.)
+
+Only some of it has been tried on a real Apple TV. Zuno documents its links
+for people, not for other software, so the page is also where you find out
+what yours answers to: a **Check**, keys that try a seek and a skip, and a
+list of what was sent and what was then seen. What it cannot do — switch a
+track without starting again, choose the version, set a volume level — and
+how to set it up are under
 [Zuno](docs/DEPLOYMENT.md#zuno--the-same-library-played-in-zuno-on-an-apple-tv).
 
 ## Controls: the macro pages

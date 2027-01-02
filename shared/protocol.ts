@@ -1651,6 +1651,12 @@ export const EMPTY_ZUNO_LIVE: ZunoLive = { players: [], activity: [], webhook: '
  * `skip` is the marker the position is inside (Skip Intro, Skip Credits);
  * `up_next` is the next episode, started by name rather than left to Zuno.
  */
+/**
+ * How a title is started in Zuno: by opening its page and pressing OK on it,
+ * or by one of the two links Zuno documents as playing by themselves.
+ */
+export type ZunoWay = 'page' | 'ratingKey' | 'item';
+
 export type ZunoControlOp =
   | 'play' | 'pause' | 'play_pause' | 'stop' | 'seek' | 'back' | 'forward'
   | 'next' | 'previous' | 'skip' | 'up_next' | 'audio' | 'subtitles';
@@ -1660,14 +1666,16 @@ export type ZunoRequest =
    * Play a Plex title in Zuno. `id` is a rating key from a Plex answer. A
    * show or a season plays the episode Plex would start; `resume: false` is
    * "from the beginning", done by seeking back once it has started, since
-   * Zuno's link takes no position.
+   * nothing Zuno is sent takes a position.
    *
-   * `via` is which of Zuno's two links is written: `ratingKey` is
-   * `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
+   * `via` is how it is started. `page` opens the title's page and presses OK
+   * on it, then checks that what started is what was asked for. The other
+   * two are the links Zuno documents as playing by themselves: `ratingKey`
+   * is `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
    * which names the server too. Left out, it is the asking panel's choice
-   * (`PanelPrefs.zunoItemLink`).
+   * (`PanelPrefs.zunoLinkPlays`, `zunoItemLink`).
    */
-  | { kind: 'play'; id: string; target: string; resume: boolean; via?: 'ratingKey' | 'item'; audio?: string; subtitles?: string }
+  | { kind: 'play'; id: string; target: string; resume: boolean; via?: ZunoWay; audio?: string; subtitles?: string }
   /**
    * Bring a title's page up in Zuno without playing it. `tmdb` (the default
    * for a film or a show) opens it by its TMDB id; `item` by server and
@@ -2438,31 +2446,27 @@ export interface PanelPrefs {
    */
   zunoPlays: boolean;
   /**
-   * Send Zuno the link that names the Plex server as well as the title
-   * (`zuno://item?…&play=1`) rather than the one that names the title alone
-   * (`zuno://play?ratingKey=`). Zuno documents both as starting a title, and
-   * on a given Apple TV one may play where the other only brings the
-   * title's page up.
+   * Start a title with one of the links Zuno documents as playing by
+   * themselves, and press nothing — rather than by opening the title's page
+   * and pressing OK on it, which is what a panel does otherwise.
    *
-   * With the two below, how this panel's links are sent: the backend reads
+   * Off by default, because on the one Apple TV this has been tried on the
+   * play link brought up Zuno's front page and no more, while a title's page
+   * opened as asked. Here for a Zuno whose links do play.
+   *
+   * With the one below, how this panel starts a title: the backend reads
    * them when the panel asks for something, so they hold for everything it
-   * sends — the Zuno page, the Plex page's play keys, the next episode, a
+   * starts — the Zuno page, the Plex page's play keys, the next episode, a
    * title started again for its subtitles.
    */
+  zunoLinkPlays: boolean;
+  /**
+   * Which link, when a link is what starts a title (`zunoLinkPlays`): the
+   * one that names the Plex server as well as the title
+   * (`zuno://item?…&play=1`) rather than the one that names the title alone
+   * (`zuno://play?ratingKey=`).
+   */
   zunoItemLink: boolean;
-  /**
-   * Press OK on the Apple TV a moment after a link has gone to it. tvOS asks
-   * whether a link from outside may be opened, and nothing switches that
-   * question off; this answers it. Off by default: an Apple TV that does not
-   * ask would have the OK land on whatever Zuno then shows.
-   */
-  zunoAnswer: boolean;
-  /**
-   * Press OK again when a title was sent and nothing is then seen to start:
-   * for a Zuno that answers its play link with the title's page, where OK
-   * is on Play. Pressed at most twice, and never once something is playing.
-   */
-  zunoPress: boolean;
   /**
    * Draw the Apple TV remote's swipe pad in place of its direction pad.
    *
@@ -2743,9 +2747,8 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexLibraries: null,
   plexRequests: true,
   zunoPlays: false,
+  zunoLinkPlays: false,
   zunoItemLink: false,
-  zunoAnswer: false,
-  zunoPress: false,
   appleTvSwipePad: false,
   roomMode: null,
   roomSpeaker: null,
@@ -2822,9 +2825,8 @@ export const BOOLEAN_PREFS = [
   'plexServerDetails',
   'plexRequests',
   'zunoPlays',
+  'zunoLinkPlays',
   'zunoItemLink',
-  'zunoAnswer',
-  'zunoPress',
   'appleTvSwipePad',
 ] as const;
 
