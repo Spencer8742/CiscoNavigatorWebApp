@@ -4067,10 +4067,22 @@ describe('when the speakers cannot push, a command is followed up', () => {
 describe('one volume for a group', () => {
   const ctx = isolated();
 
+  /*
+   * Every volume these tests go on to use, not the first to arrive. A
+   * speaker's volume reaches a panel when that speaker has reported it, one
+   * speaker at a time, and a group's level is worked out from whichever are
+   * known by then: waiting for the Kitchen alone left the Living Room's and
+   * the Bedroom's to chance, and on a slow machine they were read too soon.
+   */
+  const volumesRead = (panel) =>
+    panel.player('RINCON_LIVING')?.volume === 35 &&
+    panel.player('RINCON_KITCHEN')?.volume === 18 &&
+    panel.player('RINCON_BEDROOM')?.volume === 8;
+
   test('a panel is given the level of the whole group', async () => {
     const panel = new TestPanel(ctx.port);
     await panel.connect();
-    await waitFor(() => panel.player('RINCON_KITCHEN')?.volume === 18, 'the volumes');
+    await waitFor(() => volumesRead(panel), 'the volumes');
 
     // Living Room 35 and Kitchen 18. The bonded sub is not a speaker.
     assert.equal(panel.player('RINCON_LIVING').groupVolume, groupLevel([35, 18]));
@@ -4084,7 +4096,7 @@ describe('one volume for a group', () => {
   test('moving the group keeps the balance between its speakers', async () => {
     const panel = new TestPanel(ctx.port);
     await panel.connect();
-    await waitFor(() => panel.player('RINCON_KITCHEN')?.volume === 18, 'the volumes');
+    await waitFor(() => volumesRead(panel), 'the volumes');
 
     const [living, kitchen] = scaleVolumes([35, 18], 60);
     assert.ok(living > kitchen, 'the quieter speaker stays quieter');
