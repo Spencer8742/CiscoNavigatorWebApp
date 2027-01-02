@@ -79,7 +79,19 @@ const PACE = {
   page: 3_000,
   /** How long Zuno is given to open, on an Apple TV it was not already up on, before it is sent a link. */
   launch: 7_000,
-  /** How long after OK a title is given to be seen to start — and, once something has, the server to say which. */
+  /**
+   * How long after OK a title is given to be seen to start before its page
+   * is tried again. Long, because trying again is not free: a title that is
+   * still loading — from a disk that had to spin up, a copy being converted —
+   * is backed out of to do it. While the Apple TV says Zuno is loading, twice
+   * as long.
+   */
+  starting: 30_000,
+  /**
+   * Once something has been seen to start, how long the server is given to
+   * say which title it is. Also how long after OK it is before the activity
+   * list says that nothing has started yet and it is being waited for.
+   */
   verdict: 8_000,
   /** Between looks while that is waited for. */
   look: 1_000,
@@ -504,10 +516,8 @@ export class ZunoWatcher {
       const owe: Owed = { ...owed, settled: false };
       start.owed = owe;
       start.timers.push(this.#later(this.pace.pending, () => this.#due(seat, start, () => {
-        if (owe.settled) return;
-        owe.settled = true;
-        this.note('problem', seat.id, unpaid(owe));
-        this.#finish(seat, start);
+        // One that is still being judged has not run out of time: whether it started is not known yet, and `settle` sees to it.
+        if (!start.checking) this.#lapse(seat, start, owe);
       })));
     }
     this.#assemble();
@@ -562,7 +572,8 @@ export class ZunoWatcher {
     if (start.displaced) witness(start.displaced, reading);
     witness(start, reading);
     if (!start.sent) return;
-    if (start.followUntil > now) for (const text of untold(start)) this.note('seen', seat.id, text);
+    // One that is being judged is written down for as long as that takes: a title may be long in loading.
+    if (start.followUntil > now || start.checking) for (const text of untold(start)) this.note('seen', seat.id, text);
     const owe = start.owed;
     // One that is being judged is paid only on the server's word that it is the title: a seek is not owed to another.
     const ready = start.checking ? verdictOf(start) === 'right' : started(start);
@@ -622,6 +633,19 @@ export class ZunoWatcher {
     start.checking = false;
     if (seat.start !== start) return;
     this.#assemble();
+    const owe = start.owed;
+    if (owe && !owe.settled && Date.now() - start.sentAt >= this.pace.pending) {
+      // It was so long in starting that its seek would have been given up by now: the seek is given a moment yet.
+      start.timers.push(this.#later(this.pace.attempt, () => this.#due(seat, start, () => this.#lapse(seat, start, owe))));
+    }
+    this.#finish(seat, start);
+  }
+
+  /** The seek a title was owed is given up: the title did not start, or Zuno did not take one. */
+  #lapse(seat: Seat, start: Start, owe: Owed): void {
+    if (owe.settled) return;
+    owe.settled = true;
+    this.note('problem', seat.id, unpaid(owe));
     this.#finish(seat, start);
   }
 
@@ -662,6 +686,16 @@ export class ZunoWatcher {
   playingOn(seat: Seat): boolean {
     const state = seat.claim?.session.Player?.state;
     return state === 'playing' || state === 'buffering';
+  }
+
+  /**
+   * Whether the Apple TV says Zuno is loading something: a title on its way,
+   * which is given longer before anything more is pressed. Not every Zuno
+   * need say so — nothing is read into its not saying it.
+   */
+  loading(seat: Seat): boolean {
+    const state = this.stateOf(seat.tv.id);
+    return openOf(state) && state?.playback === 'loading';
   }
 
   /**
