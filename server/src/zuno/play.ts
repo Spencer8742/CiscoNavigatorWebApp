@@ -57,7 +57,9 @@ const log = logger('zuno');
  *  4. What starts is judged by the Plex server's word for it. The title
  *     asked for: done. Another: it is stopped, and the page is tried again,
  *     given longer; then the other link there is for the page, if there is
- *     one; then it is given up, and said.
+ *     one; then it is given up, and said. Nothing having started is only
+ *     concluded after a long wait: a title may be slow to load, and trying
+ *     again would interrupt it.
  *
  * The two links are still here (`ratingKey`, `item`) for a Zuno they play
  * on, and nothing is pressed after those.
@@ -441,22 +443,42 @@ export class ZunoPlays {
 
   /**
    * Wait for what comes of it: until the server says which title started, or
-   * for as long as a start is given to be seen. Once something has been seen
-   * to start, the server is given that long again to name it.
+   * for as long as a title is given to start.
+   *
+   * That is long. Trying again is not free — the page is opened over a
+   * player that is still loading, which is backed out of first — and a title
+   * can be a good while in starting: a disk that has to spin up, a copy that
+   * has to be converted. Tried on a real Apple TV with eight seconds, a title
+   * that was slow to load was interrupted by its own second try. While the
+   * Apple TV says Zuno is loading it is given as long again.
+   *
+   * Once something has been seen to start, the server is given a moment to
+   * say which title it is.
    */
   async #await(seat: Seat, errand: object, start: Start): Promise<Verdict | null> {
     const watcher = this.#watcher;
-    let until = Date.now() + watcher.pace.verdict;
-    let extended = false;
+    const pace = watcher.pace;
+    const began = Date.now();
+    let seenAt: number | null = null;
+    let told = false;
     for (;;) {
-      await watcher.wait(watcher.pace.look);
+      await watcher.wait(pace.look);
       const verdict = await this.#judge(seat, errand, start);
       if (verdict === null || verdict === 'right' || verdict === 'wrong') return verdict;
-      if (verdict === 'unsure' && !extended) {
-        extended = true;
-        until = Math.max(until, Date.now() + watcher.pace.verdict);
+      const now = Date.now();
+      if (verdict === 'unsure') {
+        seenAt ??= now;
+        if (now - seenAt >= pace.verdict) return verdict;
+        continue;
       }
-      if (Date.now() >= until) return verdict;
+      seenAt = null;
+      const waited = now - began;
+      if (waited >= pace.starting * (watcher.loading(seat) ? 2 : 1)) return verdict;
+      if (!told && waited >= pace.verdict) {
+        told = true;
+        // So that a list with nothing new on it for half a minute is not taken for nothing being done.
+        watcher.note('seen', seat.id, 'Nothing has started yet. Waiting before trying again: it may still be loading');
+      }
     }
   }
 

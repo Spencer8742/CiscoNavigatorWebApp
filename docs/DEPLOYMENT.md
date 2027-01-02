@@ -811,6 +811,15 @@ Zuno* does, the way a person would from there:
    activity list says so. A seek that was owed — *From the beginning* — is
    only ever sent to the title that was asked for.
 
+   **A title that is slow to start is waited for.** Nothing having started
+   is only concluded thirty seconds after OK — a minute, while the Apple TV
+   says Zuno is loading — because trying again is not free: a title still
+   loading, from a disk that had to spin up or as a copy being converted,
+   would be backed out of to open its page again. Eight seconds in, the
+   activity list says *Nothing has started yet. Waiting before trying
+   again*. If OK really did start nothing, pressing it on the Apple TV's
+   own remote in that time does what the panel would have done.
+
 Every step is on the activity list: *Stopping what is playing first*,
 *Opened Zuno first*, the link, *Pressed OK on its page*, what the Plex
 server and the Apple TV were then seen to be playing, *Zuno started X, not
@@ -1671,7 +1680,8 @@ worth taking literally:
 | Zuno: a link is sent and nothing plays | Not known until it is tried on your Apple TV: tvOS may be asking first, Zuno may be waiting on a profile picker, or it may not take the link | Look at the television. The Zuno page's *Check* and its activity list say what was sent and what was seen — see [Zuno](#zuno--the-same-library-played-in-zuno-on-an-apple-tv) |
 | Zuno: the television asks *Open in Zuno?* | tvOS asks the first time a link is sent to an Apple TV from outside | Answer it once with the Apple TV's remote; it has not been seen to ask again |
 | Zuno: *Play in Zuno* plays another title for a moment, then the right one | OK landed on Zuno's front page before the title's page was up; the panel saw the wrong title, stopped it and tried again | Nothing, if it is now and then. Zuno › Settings › Home & Interface › *Instantly Play* off stops a stray OK playing anything — see [How a title is started](#how-a-title-is-started) |
-| Zuno: *Play in Zuno* opens the title's page and nothing plays | OK was not on *Play*, or went before the page was up three times running; the activity list says which steps were taken | Press OK on the Apple TV's remote. If it is every time, the activity list's lines for one attempt say where it stops |
+| Zuno: *Play in Zuno* opens the title's page and nothing plays for half a minute | OK was not on *Play*, or went before the page was up. The panel waits thirty seconds before it tries again, in case the title is only slow to load | Press OK on the Apple TV's remote, or wait: the page is opened again and given longer. If it is every time, the activity list's lines for one attempt say where it stops |
+| Zuno: a title starts loading, is backed out of, and starts again | It took more than thirty seconds to start, and the panel took that for nothing having started | Usually a disk that was spun down: the second start is the quick one. If it happens often, keep the library's disks from spinning down |
 | Zuno: *Play in Zuno* gives up with *Zuno played something else* | The link for that title's page does not open its page on your Zuno — most likely for an episode, which is opened by server and rating key | *Show it on the TV* for the same title shows what the link opens. Play the show instead of the episode: its page is opened by TMDB id |
 | Zuno's *Send Test* never shows on the Zuno page | The call did not reach the backend, or was turned away | Zuno's own *Activity* list gives the reply: `401` is the token, or the address the call came from; `405` is the address it was sent to; `404` is Zuno not switched on — see [The webhook](#the-webhook--zuno-says-what-it-is-doing) |
 | Unraid: no `dashboard.yaml` appears | appdata folder not writable | See [File permissions](#file-permissions) |

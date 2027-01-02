@@ -2007,7 +2007,9 @@ describe('what came of a link', () => {
 
 describe('a title started from its page', () => {
   // The pacing of a television that answers at once: a page is "up" in 40 ms, and a start is given 200 ms to show.
-  const PACE = { follow: 5_000, page: 40, launch: 30, verdict: 200, look: 20 };
+  const PACE = { follow: 5_000, page: 40, launch: 30, starting: 200, verdict: 200, look: 20 };
+  const LOADING = { playback: 'loading', elapsed: null, elapsedAt: null, duration: null, can: [] };
+  const NOT_YET = 'Nothing has started yet. Waiting before trying again: it may still be loading';
   const FILM = (tmdb) => `zuno://movie/${tmdb}`;
   const SHOW = (tmdb) => `zuno://show/${tmdb}`;
   const ITEM = (id) => `zuno://item?serverID=${MACHINE}&nativeID=${id}&play=0`;
@@ -2171,8 +2173,130 @@ describe('a title started from its page', () => {
     );
   });
 
+  test('a title that is slow to start is waited for: its page is not opened again, nor OK pressed again', async () => {
+    // Tried on a real Apple TV: a title that had to load was interrupted by its own second try.
+    const r = rig({ pace: { ...PACE, follow: 100, verdict: 100, starting: 1_500 } });
+    up(r);
+    // OK starts it, and it is a good while before anything plays.
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        setTimeout(() => {
+          sessions = [session({ sessionKey: '21', Session: { id: 'session-21' } })];
+          r.set('living', inZuno());
+        }, 700);
+      }
+      return null;
+    };
+    await byPage(r.zuno);
+    await until('OK is pressed', () => oks(r) === 1);
+    await pause(500);
+    assert.deepEqual(r.links(), [FILM(949)], 'nothing more while it is waited for');
+    assert.ok(r.lines('seen').includes(NOT_YET), 'and the list says that it is being waited for');
+    // Written down when it does start, long after what comes of a link is usually written down.
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)), 4_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [FILM(949)]);
+    assert.equal(oks(r), 1);
+    assert.equal(stops(r), 0);
+    assert.equal(r.lines('seen').filter((line) => line === NOT_YET).length, 1, 'said once');
+    assert.deepEqual(r.lines('problem'), []);
+    assert.equal(r.playing()?.item.title, 'Heat');
+  });
+
+  test('one that starts promptly is not said to be waited for', async () => {
+    const r = rig({ pace: { ...PACE, verdict: 200, starting: 1_500 } });
+    up(r);
+    // Not at once, all the same: it is looked for a few times first.
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        setTimeout(() => {
+          sessions = [session({ sessionKey: '21', Session: { id: 'session-21' } })];
+          r.set('living', inZuno());
+        }, 70);
+      }
+      return null;
+    };
+    await byPage(r.zuno);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)));
+    await pause(400);
+    assert.ok(!r.lines('seen').includes(NOT_YET));
+  });
+
+  test('while the Apple TV says Zuno is loading it is given as long again', async () => {
+    const r = rig({ pace: { ...PACE, starting: 400 } });
+    up(r);
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        r.set('living', inZuno(LOADING));
+        // Later than a title is given that nothing is known of, and sooner than twice that.
+        setTimeout(() => {
+          sessions = [session({ sessionKey: '21', Session: { id: 'session-21' } })];
+          r.set('living', inZuno());
+        }, 600);
+      }
+      return null;
+    };
+    await byPage(r.zuno);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)), 4_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [FILM(949)]);
+    assert.equal(oks(r), 1);
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('and no longer: one still loading then is backed out of, and its page opened again', async () => {
+    const r = rig({ pace: { ...PACE, starting: 150 } });
+    up(r);
+    const at = [];
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        at.push(['ok', Date.now()]);
+        if (at.length === 1) {
+          r.set('living', inZuno(LOADING));
+        } else {
+          sessions = [session({ sessionKey: '22', Session: { id: 'session-22' } })];
+          r.set('living', inZuno());
+        }
+      } else if (op === 'menu' || op === 'stop') {
+        at.push(['stop', Date.now()]);
+        r.set('living', { app: null, appId: null, playback: 'idle', title: null, elapsed: null, can: [] });
+      }
+      return null;
+    };
+    await byPage(r.zuno);
+    await until('OK is pressed on its page again', () => at.length === 3, 5_000);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)), 4_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [FILM(949), FILM(949)]);
+    assert.deepEqual(at.map(([what]) => what), ['ok', 'stop', 'ok']);
+    assert.ok(at[1][1] - at[0][1] >= 290, `it was given ${at[1][1] - at[0][1]} ms`);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('only Zuno loading is given longer: a trailer playing on the page is not a title on its way', async () => {
+    const r = rig({ pace: { ...PACE, starting: 500 } });
+    up(r);
+    const at = [];
+    r.world.command = (device, op) => {
+      if (at.length === 0 && op === 'select') {
+        at.push(Date.now());
+        // OK started nothing, and the page's trailer plays on.
+        r.set('living', inZuno({ title: 'Heat', duration: 150, elapsed: 3 }));
+      } else if (at.length === 1 && (op === 'menu' || op === 'stop')) {
+        at.push(Date.now());
+        r.set('living', { app: null, appId: null, playback: 'idle', title: null, elapsed: null, can: [] });
+      }
+      return null;
+    };
+    await byPage(r.zuno);
+    await until('its page is made way for again', () => at.length === 2, 5_000);
+    const given = at[1] - at[0];
+    assert.ok(given >= 490 && given < 900, `it was given ${given} ms`);
+  });
+
   test('the second time, the page is given twice as long before OK', async () => {
-    const r = rig({ pace: { ...PACE, page: 150, verdict: 60 } });
+    const r = rig({ pace: { ...PACE, page: 150, starting: 60 } });
     up(r);
     const at = [];
     r.world.command = (device, op) => { if (op === 'select') at.push(Date.now()); return null; };
@@ -2362,6 +2486,48 @@ describe('a title started from its page', () => {
     assert.equal(r.playing()?.item.id, '101');
     await pause(300);
     assert.equal(r.sent('seek').length, 1);
+  });
+
+  test('a seek owed to a title that was slow to start is still paid', async () => {
+    // Longer in starting than a seek is kept for a title that never starts.
+    const r = rig({ pace: { ...PACE, pending: 200, starting: 2_000 } });
+    up(r);
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        setTimeout(() => {
+          sessions = [session({ ...RONIN, sessionKey: '21', Session: { id: 'session-21' } })];
+          r.set('living', inZuno({ title: 'Ronin', duration: 7_200 }));
+        }, 600);
+      }
+      return null;
+    };
+    await byPage(r.zuno, '101', { resume: false });
+    await until('it is taken back to the beginning', () => r.sent('seek').length === 1, 5_000);
+    assert.deepEqual(r.sent('seek'), [['seek', 'living', 0]]);
+    await pause(500);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('and where Zuno then takes no seek, that is said a moment after it has started', async () => {
+    const r = rig({ pace: { ...PACE, pending: 200, attempt: 150, starting: 2_000 } });
+    up(r);
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        setTimeout(() => {
+          sessions = [session({ ...RONIN, sessionKey: '21', Session: { id: 'session-21' } })];
+          r.set('living', inZuno({ title: 'Ronin', duration: 7_200, can: ['play', 'pause'] }));
+        }, 600);
+      }
+      return null;
+    };
+    await byPage(r.zuno, '101', { resume: false });
+    await pause(450);
+    assert.deepEqual(r.lines('problem'), [], 'not while it may yet start');
+    await until('it is said', () => r.lines('problem').length === 1, 5_000);
+    assert.match(r.lines('problem')[0], /did not offer a seek, so it was not taken back to the beginning/);
+    assert.deepEqual(r.sent('seek'), []);
+    await pause(400);
+    assert.equal(r.lines('problem').length, 1);
   });
 
   test('anything else asked of the Apple TV ends it: OK is not pressed on another screen', async () => {
