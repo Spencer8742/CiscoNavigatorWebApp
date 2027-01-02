@@ -1777,7 +1777,10 @@ media:
         'theme',
         'visiblePages',
         'watchDim',
+        'zunoAnswer',
+        'zunoItemLink',
         'zunoPlays',
+        'zunoPress',
       ],
       'no extra keys were introduced by a hostile payload',
     );

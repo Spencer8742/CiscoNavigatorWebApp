@@ -769,6 +769,29 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     assert.deepEqual(home.launches.slice(launched), ['zuno://search?q=the%20wire'], 'opened once, as it was written');
   });
 
+  test('a panel that has the Apple TV\'s question answered has OK pressed after its link, and the link it chose sent', async () => {
+    const oks = () => home.calls.filter((call) => call.event === 'command' && call.op === 'select').length;
+    const set = (key, value) => panel.ws.send(JSON.stringify({ t: 'pref', key, value }));
+    const before = oks();
+    const launched = home.launches.length;
+    // As it is: nothing is pressed after a link, and the shorter link is the one that goes.
+    await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
+    await sleep(2_500);
+    assert.equal(oks(), before, 'nothing is pressed for a panel that has not asked for it');
+    set('zunoAnswer', true);
+    set('zunoItemLink', true);
+    try {
+      // Sent on the same socket after the two settings, so it is answered under them.
+      await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
+      await waitFor(() => oks() === before + 1, 'OK to be pressed on the Apple TV');
+      await waitFor(() => panel.lines('key').includes('Pressed OK, for the Apple TV asking whether to open the link'), 'the page to say so');
+      assert.deepEqual(home.launches.slice(launched), ['zuno://play?ratingKey=212', 'zuno://item?serverID=abc123machine&nativeID=212&play=1']);
+    } finally {
+      set('zunoAnswer', false);
+      set('zunoItemLink', false);
+    }
+  });
+
   test('a request that is refused is answered with why, under its own code', async () => {
     const refusals = [
       [{ kind: 'play', id: '../../status/sessions', target: TARGET, resume: true }, /Not a Plex item/],

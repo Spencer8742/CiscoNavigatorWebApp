@@ -42,6 +42,7 @@ export type Sent = Extract<ZunoResult, { kind: 'sent' }>;
 export interface PlayOptions {
   /** False is "from the beginning": a seek back to the start, owed when the title has a place saved. */
   resume: boolean;
+  /** Which of Zuno's two links is written. Left out, it is the asking panel's choice (`seat.how`). */
   via?: 'ratingKey' | 'item';
   audio?: string;
   subtitles?: string;
@@ -77,6 +78,8 @@ export class ZunoPlays {
     // Before it goes, so that anything seen while the Apple TV is still
     // making up its mind about an answer counts as coming after.
     const start = options.follow ? this.#watcher.begin(seat, options.follow.key) : null;
+    // What is to be pressed after it, where this panel has anything pressed (live.ts `followThrough`).
+    const unpress = this.#watcher.followThrough(seat, start);
     let sent: { error: string | null; unsure: boolean };
     try {
       sent = await this.#deps.openUrl(seat.tv.id, link, { id: ZUNO_BUNDLE_ID, name: 'Zuno' });
@@ -85,6 +88,8 @@ export class ZunoPlays {
     }
     const what = options.say ?? link;
     if (sent.error !== null && !sent.unsure) {
+      // Nothing went, so there is nothing on the screen to press OK on.
+      unpress();
       if (start) this.#watcher.abandon(seat, start);
       this.#watcher.note('problem', seat.id, sent.error);
       throw new Error(sent.error);
@@ -124,7 +129,7 @@ export class ZunoPlays {
     await this.#server.identity();
     const { key, meta } = await this.#pick(id);
     await this.choose(meta, options, null);
-    const link = options.via === 'item' ? itemLink(this.#server.machineId, key, true) : playLink(key);
+    const link = this.#link(key, options.via ?? (seat.how.item ? 'item' : 'ratingKey'));
     // With nothing to go back from, "from the beginning" is what it will do anyway.
     const saved = typeof meta.viewOffset === 'number' && meta.viewOffset > 0;
     const owed = options.owed ?? (!options.resume && saved ? { to: 0, why: 'beginning' as const } : null);
@@ -137,8 +142,16 @@ export class ZunoPlays {
    * was started a moment ago, and has not been seen to start — that is the
    * place it is owed now too, not wherever it has got to in the meantime.
    */
-  again(seat: Seat, key: string, at: number): Promise<Sent> {
-    return this.#start(seat, key, playLink(key), this.#watcher.owedFor(seat, key) ?? { to: at, why: 'restart' });
+  async again(seat: Seat, key: string, at: number): Promise<Sent> {
+    // The same link it is started with, whichever that is here: the one that plays is the one to send again.
+    if (seat.how.item) await this.#server.identity();
+    const link = this.#link(key, seat.how.item ? 'item' : 'ratingKey');
+    return this.#start(seat, key, link, this.#watcher.owedFor(seat, key) ?? { to: at, why: 'restart' });
+  }
+
+  /** Whichever of Zuno's two links for starting a title was asked for. */
+  #link(key: string, via: 'ratingKey' | 'item'): string {
+    return via === 'item' ? itemLink(this.#server.machineId, key, true) : playLink(key);
   }
 
   async #start(seat: Seat, key: string, link: string, owed: Pick<Owed, 'to' | 'why'> | null): Promise<Sent> {

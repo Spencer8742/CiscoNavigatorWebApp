@@ -1662,9 +1662,10 @@ export type ZunoRequest =
    * "from the beginning", done by seeking back once it has started, since
    * Zuno's link takes no position.
    *
-   * `via` is which of Zuno's two links is written: `ratingKey` (the default)
-   * is `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
-   * for a Zuno signed in to more than one server.
+   * `via` is which of Zuno's two links is written: `ratingKey` is
+   * `zuno://play?ratingKey=`, `item` is `zuno://item?serverID=…&play=1`,
+   * which names the server too. Left out, it is the asking panel's choice
+   * (`PanelPrefs.zunoItemLink`).
    */
   | { kind: 'play'; id: string; target: string; resume: boolean; via?: 'ratingKey' | 'item'; audio?: string; subtitles?: string }
   /**
@@ -2437,6 +2438,32 @@ export interface PanelPrefs {
    */
   zunoPlays: boolean;
   /**
+   * Send Zuno the link that names the Plex server as well as the title
+   * (`zuno://item?…&play=1`) rather than the one that names the title alone
+   * (`zuno://play?ratingKey=`). Zuno documents both as starting a title, and
+   * on a given Apple TV one may play where the other only brings the
+   * title's page up.
+   *
+   * With the two below, how this panel's links are sent: the backend reads
+   * them when the panel asks for something, so they hold for everything it
+   * sends — the Zuno page, the Plex page's play keys, the next episode, a
+   * title started again for its subtitles.
+   */
+  zunoItemLink: boolean;
+  /**
+   * Press OK on the Apple TV a moment after a link has gone to it. tvOS asks
+   * whether a link from outside may be opened, and nothing switches that
+   * question off; this answers it. Off by default: an Apple TV that does not
+   * ask would have the OK land on whatever Zuno then shows.
+   */
+  zunoAnswer: boolean;
+  /**
+   * Press OK again when a title was sent and nothing is then seen to start:
+   * for a Zuno that answers its play link with the title's page, where OK
+   * is on Play. Pressed at most twice, and never once something is playing.
+   */
+  zunoPress: boolean;
+  /**
    * Draw the Apple TV remote's swipe pad in place of its direction pad.
    *
    * Off by default. The swipe pad passes a finger through to the Apple TV's
@@ -2716,6 +2743,9 @@ export const DEFAULT_PREFS: PanelPrefs = {
   plexLibraries: null,
   plexRequests: true,
   zunoPlays: false,
+  zunoItemLink: false,
+  zunoAnswer: false,
+  zunoPress: false,
   appleTvSwipePad: false,
   roomMode: null,
   roomSpeaker: null,
@@ -2792,6 +2822,9 @@ export const BOOLEAN_PREFS = [
   'plexServerDetails',
   'plexRequests',
   'zunoPlays',
+  'zunoItemLink',
+  'zunoAnswer',
+  'zunoPress',
   'appleTvSwipePad',
 ] as const;
 

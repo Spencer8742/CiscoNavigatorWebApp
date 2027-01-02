@@ -19,6 +19,8 @@ import {
 import { timeOpts } from '~/config/index.ts';
 import { formatClock } from '~/lib/format.ts';
 import { now } from '~/state/clock.ts';
+import { setPref } from '~/net/socket.ts';
+import { prefs } from '~/state/ui.ts';
 import { zunoAgo, zunoLive, zunoWebhookUrl } from '~/state/zuno.ts';
 import { ZUNO_CODE_PATTERN, type PlexCheckRow, type ZunoPlayerState } from '@shared/protocol.ts';
 
@@ -33,6 +35,64 @@ import { ZUNO_CODE_PATTERN, type PlexCheckRow, type ZunoPlayerState } from '@sha
  * nothing looks the same whichever of them was missing. So the page says
  * what it sent, shows what came back, and keeps a list of both.
  */
+
+/**
+ * After a link: what this panel has pressed on the Apple TV once a link has
+ * gone to it (shared/protocol.ts `zunoAnswer`, `zunoPress`).
+ *
+ * Here, beside the activity list, because each is the cure for something
+ * that is only ever seen on the television — tvOS asking whether to open
+ * the link, Zuno stopping at the title's page — and whether it worked is
+ * seen there too. The backend does the pressing (server/src/zuno/live.ts
+ * `followThrough`); these only say whether it should.
+ */
+export function ZunoAfterLink({ name }: { name: string }) {
+  const switchFor = (label: string, key: 'zunoAnswer' | 'zunoPress') => {
+    const on = prefs.value[key];
+    return (
+      <Pressable
+        class={on ? 'settings-page is-active' : 'settings-page'}
+        onPress={() => setPref(key, !on)}
+        ariaPressed={on}
+        ariaLabel={`${label} ${on ? 'on' : 'off'}`}
+      >
+        <span>{label}</span>
+        <span class="settings-page-state">{on ? 'On' : 'Off'}</span>
+      </Pressable>
+    );
+  };
+
+  return (
+    <SettingsSection
+      title="After a link"
+      help={
+        <>
+          <p>
+            An Apple TV asks whether a link sent to it may be opened — “Open in Zuno?” — and has no
+            setting that stops it asking. With the first on, OK is pressed on {name} a moment after
+            each link, which answers it. Leave it off where the Apple TV does not ask every time:
+            the OK would land on whatever Zuno shows next.
+          </p>
+          <p>
+            Zuno may answer a play link with the title’s page rather than by playing it. With the
+            second on, OK is pressed there when nothing is seen to start — it is on Play — and once
+            more a few seconds later. Never while something is playing. Try the other link first,
+            on a title’s sheet under Link: one that plays by itself is the better cure.
+          </p>
+          <p>
+            Both are this panel’s, and hold for everything it sends to Zuno, the Plex page’s play
+            keys included. Each press is on the activity list.
+          </p>
+        </>
+      }
+    >
+      <div class="settings-page-grid" role="group" aria-label="After a link">
+        {switchFor('Answer “Open in Zuno?”', 'zunoAnswer')}
+        {switchFor('Press OK if it does not start', 'zunoPress')}
+      </div>
+    </SettingsSection>
+  );
+}
 
 /**
  * On the television: the two things Zuno is asked to do with its own

@@ -69,8 +69,36 @@ const PACE = {
   pending: 45_000,
   /** How long the server's last list stands in for one it did not send. */
   stale: 30_000,
+  /** How long after a link goes the Apple TV's question about it is answered, where it is to be. */
+  answer: 1_500,
+  /** How long Zuno is then given to start a title before OK is pressed on what it shows instead, and again. */
+  press: 3_500,
 };
 export type Pace = typeof PACE;
+
+/** How many times OK is pressed on a title that does not start: once for its page, once for a question on it. */
+const TITLE_PRESSES = 2;
+
+/**
+ * How links are sent to an Apple TV, and what is pressed after one: the
+ * settings of the panel that last asked something of it (`PanelPrefs`
+ * `zunoItemLink`, `zunoAnswer`, `zunoPress`).
+ *
+ * Kept with the Apple TV rather than handed down with each request, because
+ * a link is not always sent by the request that caused it: the next episode
+ * and a title started again for its subtitles are links too.
+ */
+export interface ZunoHow {
+  /** Write the link that names the server as well as the title. */
+  item: boolean;
+  /** Press OK once a link has gone: tvOS asks whether it may be opened. */
+  answer: boolean;
+  /** Press OK when a title that was sent is not seen to start: Zuno is showing its page. */
+  press: boolean;
+}
+
+/** As Zuno documents it: the shorter link, and nothing pressed. */
+export const PLAIN: ZunoHow = { item: false, answer: false, press: false };
 
 /** Opening an app is reported a moment before the server hears of it. */
 const NOTICED_MS = 700;
@@ -125,6 +153,10 @@ export interface Seat {
   lastKnown: PlexItem | null;
   /** What the Apple TV was last seen doing, to notice when it changes. */
   noticed: string;
+  /** How its links are sent, as the panel that last asked has it. */
+  how: ZunoHow;
+  /** The presses waiting to follow the last link sent to it. */
+  presses: ReturnType<typeof setTimeout>[];
   /** Its Apple TV was taken out of the configuration: whoever still holds this has nothing left to act on. */
   gone: boolean;
 }
@@ -209,6 +241,7 @@ export class ZunoWatcher {
       this.#giveUp(seat.start?.displaced ?? null);
       this.#giveUp(seat.start);
       seat.start = null;
+      this.#unpress(seat);
     }
     for (const wait of [...this.#waits]) {
       clearTimeout(wait.timer);
@@ -544,6 +577,80 @@ export class ZunoWatcher {
     this.poke(this.pace.settle);
   }
 
+  /* ── What is pressed after a link ──────────────────────────────────────── */
+
+  /**
+   * A link is about to go to an Apple TV: press what the panel that sent it
+   * wants pressed after one (`seat.how`). Returns what takes the presses
+   * back, for a link the Apple TV then refuses.
+   *
+   * Two things stand between a link and a title playing that only a key
+   * gets past, and neither can be seen from here:
+   *
+   *  - tvOS asks whether a link from outside may be opened. It is the
+   *    system's question, there is no setting for it, and it is answered
+   *    with OK. Timed from when the link is sent and not from when the Apple
+   *    TV answers for it, since the answer may be what waits on the
+   *    question.
+   *  - Zuno may answer its play link with the title's page rather than with
+   *    the title. OK there is on Play.
+   *
+   * The first is pressed blind, which is why it is a choice: on an Apple TV
+   * that does not ask, it lands on whatever Zuno shows next. The second is
+   * only for a link that plays something (`start`), and only while nothing
+   * has been seen to start — OK on a title that is playing pauses it.
+   *
+   * A later link to the same Apple TV takes these back: the screen they were
+   * meant for is not the one that is up any more.
+   */
+  followThrough(seat: Seat, start: Start | null): () => void {
+    this.#unpress(seat);
+    if (seat.gone) return () => undefined;
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    let after = 0;
+    if (seat.how.answer) {
+      after += this.pace.answer;
+      timers.push(this.#later(after, () => void this.#pressOk(seat, start, 'question')));
+    }
+    if (seat.how.press && start) {
+      for (let n = 0; n < TITLE_PRESSES; n += 1) {
+        after += this.pace.press;
+        timers.push(this.#later(after, () => void this.#pressOk(seat, start, 'title')));
+      }
+    }
+    seat.presses = timers;
+    return () => {
+      if (seat.presses === timers) this.#unpress(seat);
+    };
+  }
+
+  async #pressOk(seat: Seat, start: Start | null, why: 'question' | 'title'): Promise<void> {
+    if (start) {
+      // As things are now, not as they were a poll ago: a title that has just started is not one to press OK on.
+      await this.refresh();
+      // Given up, overtaken, or stopped since; or it has started, and there was nothing to get past.
+      if (this.#ended || seat.start !== start || anythingSeen(start)) return;
+      // Something is playing there all the same — what was on before, untouched by the link: OK would pause it.
+      if (why === 'title' && seat.raw !== null && seat.raw.state !== 'paused') return;
+    }
+    if (this.#ended || seat.gone) return;
+    const problem = await this.#deps.appleTvCommand(seat.tv.id, 'select').catch((error: unknown) => messageOf(error));
+    if (this.#ended || seat.gone) return;
+    if (problem) {
+      this.note('problem', seat.id, `OK could not be pressed on ${seat.tv.name}: ${problem}`);
+      return;
+    }
+    this.note('key', seat.id, why === 'question'
+      ? 'Pressed OK, for the Apple TV asking whether to open the link'
+      : 'Pressed OK on what Zuno was showing: nothing had started');
+    this.poke(this.pace.settle);
+  }
+
+  #unpress(seat: Seat): void {
+    for (const timer of seat.presses) clearTimeout(timer);
+    seat.presses = [];
+  }
+
   #finish(seat: Seat, start: Start): void {
     if (seat.start !== start || start.followUntil > 0 || (start.owed && !start.owed.settled)) return;
     this.#drop(start);
@@ -819,6 +926,7 @@ export class ZunoWatcher {
       this.#giveUp(seat.start?.displaced ?? null);
       this.#giveUp(seat.start);
       seat.start = null;
+      this.#unpress(seat);
       seat.gone = true;
       this.#sleeps.clear(id);
     }
@@ -946,6 +1054,7 @@ function blankSeat(id: string, tv: AppleTvConfig): Seat {
     id, tv,
     claim: null, anchor: null, wants: null,
     heard: null, lastCall: null, heardAt: null, startedAt: null, finishedAt: null,
-    since: null, raw: null, held: null, heldUntil: 0, start: null, lastKnown: null, noticed: '', gone: false,
+    since: null, raw: null, held: null, heldUntil: 0, start: null, lastKnown: null, noticed: '',
+    how: PLAIN, presses: [], gone: false,
   };
 }
