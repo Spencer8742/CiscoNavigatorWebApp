@@ -26,6 +26,18 @@ import { sameText } from '~/zuno/words.ts';
  * that differs from what was there before it — never from the reading that
  * was current when the link was sent.
  *
+ * ## Whether it was the right title
+ *
+ * A title started from its page is started with a key — OK, pressed on
+ * whatever is on the screen by then. On the page that is Play. On Zuno's
+ * front page it is whatever was under the cursor, which plays at once. So
+ * what is seen to start is also judged (`verdictOf`): the server names what
+ * is playing by rating key, and that is the one word there is for WHICH
+ * title started. The webhook says that a title did. The Apple TV says that
+ * Zuno is playing something, which a trailer or a theme tune on a title's
+ * page may be too — so it is believed of a title only when what it plays is
+ * as long as the title that was asked for.
+ *
  * Nothing here talks to anything: it is told what is seen, and remembers.
  */
 
@@ -53,9 +65,41 @@ export interface Owed {
   settled: boolean;
 }
 
-export interface Start {
-  /** The rating key the link named. */
+/** What was asked for, closely enough to tell it from anything else that starts. */
+export interface Wanted {
+  /** The film or the episode. */
   key: string;
+  /** What Plex's agent calls it: the same for another copy of it, in another library. */
+  guid: string | null;
+  /** The show it is an episode of, when it is one. */
+  show: { key: string; guid: string | null } | null;
+  /** A show was what was asked for: any episode of it is then what was wanted. */
+  anyEpisode: boolean;
+  /** How long it is, in seconds, when the server says: what the Apple TV's word for a start is checked by. */
+  duration: number | null;
+  /** What to call it when it does not start. */
+  title: string;
+}
+
+/**
+ * What came of it, as far as can be told: the title asked for, another one,
+ * something nobody has named yet, or nothing at all.
+ */
+export type Verdict = 'right' | 'wrong' | 'unsure' | 'nothing';
+
+export interface Start {
+  /** The rating key that was asked for. */
+  key: string;
+  /** More of what was asked for, when what starts is to be judged by it. */
+  wanted: Wanted | null;
+  /**
+   * Somebody is still deciding whether what started is what was asked for
+   * (play.ts): until they have, no seek is paid to it — it may be another
+   * title — and it is not let go of.
+   */
+  checking: boolean;
+  /** Why it did not start has been written down already: "nothing was seen" is not said as well. */
+  said: boolean;
   /** Just before the link went. */
   sentAt: number;
   before: Before;
@@ -68,7 +112,25 @@ export interface Start {
   /** How long after the link each was first seen, in ms. Null until it is. */
   seen: {
     appletv: number | null;
-    plex: { after: number; key: string | null; product: string; device: string; how: ZunoMatch } | null;
+    /**
+     * Whether what the Apple TV was playing was as long as what was asked
+     * for. Null while it has not said how long, or there is nothing to
+     * compare it with.
+     */
+    fits: boolean | null;
+    plex: {
+      after: number;
+      key: string | null;
+      /** What the server says it is, for telling another copy of the title from another title. */
+      guid: string | null;
+      show: string | null;
+      showGuid: string | null;
+      /** What to call it. */
+      title: string;
+      product: string;
+      device: string;
+      how: ZunoMatch;
+    } | null;
     webhook: number | null;
   };
   /** Which of the three have been written to the activity list. */
@@ -112,15 +174,18 @@ export function beforeOf(state: AppleTvState | undefined, claim: ZunoClaim | nul
   };
 }
 
-export function startOf(key: string, before: Before, now: number): Start {
+export function startOf(key: string, before: Before, now: number, wanted: Wanted | null = null): Start {
   return {
     key,
+    wanted,
+    checking: false,
+    said: false,
     sentAt: now,
     before,
     sent: false,
     away: false,
     steady: false,
-    seen: { appletv: null, plex: null, webhook: null },
+    seen: { appletv: null, fits: null, plex: null, webhook: null },
     told: new Set(),
     followUntil: 0,
     owed: null,
@@ -151,7 +216,12 @@ export function witness(start: Start, reading: Reading): void {
     }
     const playing = open && (tv.playback === 'playing' || tv.playback === 'paused');
     if (playing) start.steady = true;
-    if (start.away && playing && start.seen.appletv === null) start.seen.appletv = after;
+    if (start.away && playing) {
+      if (start.seen.appletv === null) start.seen.appletv = after;
+      // As it is now: how long something is arrives after the word that it is playing.
+      const fits = fitOf(start.wanted, tv.duration);
+      if (fits !== null) start.seen.fits = fits;
+    }
   }
 
   // Only a list the server was asked for after the link went says anything about what the link did.
@@ -166,6 +236,11 @@ export function witness(start: Start, reading: Reading): void {
       start.seen.plex = {
         after,
         key,
+        guid: textOf(session.guid),
+        show: textOf(session.grandparentRatingKey),
+        showGuid: textOf(session.grandparentGuid),
+        title: [session.grandparentTitle, session.title].filter((part) => typeof part === 'string' && part !== '').join(' · ')
+          || 'something it did not name',
         product: session.Player?.product ?? 'an unnamed app',
         device: session.Player?.title ?? 'an unnamed device',
         how: claim.how,
@@ -179,14 +254,66 @@ export function witness(start: Start, reading: Reading): void {
 }
 
 /**
- * Whether the title the link named has been seen to start. The server's word
- * counts only when it is for that title; the other two cannot say which
+ * Whether the title that was asked for has been seen to start. The server's
+ * word counts only when it is for that title; the other two cannot say which
  * title, and are believed.
  */
 export function started(start: Start): boolean {
   return start.seen.appletv !== null
     || start.seen.webhook !== null
-    || (start.seen.plex !== null && start.seen.plex.key === start.key);
+    || (start.seen.plex !== null && isWanted(start, start.seen.plex));
+}
+
+/**
+ * What came of it. The server's word settles which title it was, either
+ * way. Without it, a title is known to have started — not which — when
+ * Zuno's webhook says so, which it does not for a trailer or a theme tune,
+ * or when the Apple TV is playing something as long as what was asked for.
+ */
+export function verdictOf(start: Start): Verdict {
+  const plex = start.seen.plex;
+  // A session the server cannot name says no more than the webhook does.
+  if (plex && (plex.key !== null || plex.guid !== null)) return isWanted(start, plex) ? 'right' : 'wrong';
+  if (plex || start.seen.webhook !== null) return 'unsure';
+  return start.seen.appletv !== null && start.seen.fits === true ? 'unsure' : 'nothing';
+}
+
+/** Within this of the length asked for, in seconds, or this much of it: the same title, allowing for credits and rounding. */
+const FITS_S = 90;
+const FITS_SHARE = 0.15;
+
+function fitOf(wanted: Wanted | null, seconds: number | null | undefined): boolean | null {
+  const length = wanted?.duration;
+  if (typeof length !== 'number' || length <= 0 || typeof seconds !== 'number' || seconds <= 0) return null;
+  return Math.abs(seconds - length) <= Math.max(FITS_S, length * FITS_SHARE);
+}
+
+/**
+ * Whether what started is an episode of the show that what was asked for
+ * belongs to: the right page, then, whichever episode was under its Play.
+ */
+export function sameShow(start: Start): boolean {
+  const plex = start.seen.plex;
+  const show = start.wanted?.show;
+  if (!plex || !show) return false;
+  return plex.show === show.key || (show.guid !== null && plex.showGuid === show.guid);
+}
+
+/**
+ * The title itself; another copy of it, which the server keeps under another
+ * number and Zuno shows as one title; or, when a show was asked for, any
+ * episode of it.
+ */
+function isWanted(start: Start, plex: NonNullable<Start['seen']['plex']>): boolean {
+  if (plex.key === start.key) return true;
+  const wanted = start.wanted;
+  if (!wanted) return false;
+  if (wanted.guid !== null && plex.guid === wanted.guid) return true;
+  return wanted.anyEpisode && sameShow(start);
+}
+
+function textOf(raw: unknown): string | null {
+  return typeof raw === 'string' && raw !== '' ? raw : null;
 }
 
 /** Whether anything at all was seen to come of it. */

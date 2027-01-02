@@ -224,6 +224,7 @@ const subs = (id) => ({ id, streamType: 3, displayTitle: `Subtitles ${id}` });
 const LIBRARY = {
   100: {
     ratingKey: '100', type: 'movie', title: 'Heat', duration: 10_200_000, thumb: '/library/metadata/100/thumb/1',
+    guid: 'plex://movie/heat',
     Guid: [{ id: 'imdb://tt0113277' }, { id: 'tmdb://949' }],
     Media: [{ Part: [{ id: 9001, Stream: [audio(501, true), audio(502), subs(601)] }] }],
   },
@@ -582,7 +583,7 @@ describe('what may be asked', () => {
     const { zuno, calls } = rig();
     await assert.rejects(zuno.handle({ kind: 'control', target: 'atv:living', op: 'volume', value: 5 }), /Unknown Zuno command/);
     await assert.rejects(zuno.handle({ kind: 'control', target: 'atv:living', op: 'launch' }), /Unknown Zuno command/);
-    await assert.rejects(zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true, via: 'url' }), /Unknown kind of Zuno link/);
+    await assert.rejects(zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true, via: 'url' }), /Unknown way of starting something in Zuno/);
     await assert.rejects(zuno.handle({ kind: 'show', id: '100', target: 'atv:living', via: 'ratingKey' }), /Unknown kind of Zuno link/);
     await assert.rejects(zuno.handle({ kind: 'try', target: 'atv:living', what: 'stop' }), /seek or a skip/);
     assert.equal(calls.length, 0);
@@ -2004,233 +2005,541 @@ describe('what came of a link', () => {
   });
 });
 
-describe('what a panel has pressed after a link', () => {
-  // Every rig here follows its link for longer than anything is pressed after it, as the real pacing does:
-  // a link that is no longer followed has nothing pressed for it, and that is not what these are about.
-  const presses = (r) => r.sent('command').filter((call) => call[2] === 'select').length;
-  const play = (zuno, how, id = '101') => zuno.handle({ kind: 'play', id, target: 'atv:living', resume: true }, how);
+describe('a title started from its page', () => {
+  // The pacing of a television that answers at once: a page is "up" in 40 ms, and a start is given 200 ms to show.
+  const PACE = { follow: 5_000, page: 40, launch: 30, verdict: 200, look: 20 };
+  const FILM = (tmdb) => `zuno://movie/${tmdb}`;
+  const SHOW = (tmdb) => `zuno://show/${tmdb}`;
+  const ITEM = (id) => `zuno://item?serverID=${MACHINE}&nativeID=${id}&play=0`;
+  const byPage = (zuno, id = '100', more = {}) => zuno.handle({ kind: 'play', id, target: 'atv:living', resume: true, ...more }, 'page');
+  const keys = (r, ...ops) => r.sent('command').filter((call) => ops.includes(call[2])).length;
+  const oks = (r) => keys(r, 'select');
+  const stops = (r) => keys(r, 'menu', 'stop');
+  /** Zuno is up on the Apple TV already: its webhook has just called. */
+  const up = (r) => r.zuno.heard({ event: 'test' }, { address: LIVING.host, hint: null });
+  const RONIN = { ratingKey: '101', title: 'Ronin' };
+  const TARGET = { ratingKey: '211', type: 'episode', title: 'The Target', grandparentTitle: 'The Wire', grandparentRatingKey: '200' };
+  const DETAIL = { ratingKey: '212', type: 'episode', title: 'The Detail', grandparentTitle: 'The Wire', grandparentRatingKey: '200' };
 
-  test('nothing, unless the panel has it so', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 20, press: 30 } });
-    await play(r.zuno, undefined);
-    await r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' });
-    await pause(300);
-    assert.deepEqual(r.sent('command'), []);
-  });
+  /**
+   * A television as a person would see it: each OK starts the next of
+   * `plays` (the last of them again after that; null is an OK that starts
+   * nothing), and Menu stops what is playing. `tv` is what the Apple TV
+   * says of one besides its title.
+   */
+  function television(r, plays) {
+    let pressed = 0;
+    r.world.command = (device, op) => {
+      if (op === 'select') {
+        const next = plays[Math.min(pressed, plays.length - 1)];
+        pressed += 1;
+        if (next) {
+          const { tv = {}, ...listed } = next;
+          sessions = [session({ sessionKey: String(20 + pressed), Session: { id: `session-${20 + pressed}` }, ...listed })];
+          r.set('living', inZuno({ title: listed.title ?? 'Heat', ...tv }));
+        }
+      } else if (op === 'power_on') {
+        r.set('living', { power: 'on' });
+      } else if (op === 'menu' || op === 'stop') {
+        sessions = [];
+        r.set('living', { app: null, appId: null, playback: 'idle', title: null, elapsed: null, can: [] });
+      }
+      return null;
+    };
+  }
 
-  test('OK once, a moment after the link, where the Apple TV asks whether to open it', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40, press: 30 } });
-    await play(r.zuno, { answer: true });
-    assert.equal(presses(r), 0, 'not with the link: the question has to be up first');
-    await until('the question is answered', () => presses(r) === 1);
-    await pause(300);
-    assert.deepEqual(r.sent('command'), [['command', 'living', 'select']], 'and once');
-    assert.deepEqual(r.lines('key'), ['Pressed OK, for the Apple TV asking whether to open the link']);
-  });
-
-  test('for a link that plays nothing, too', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40 } });
-    await r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' }, { answer: true, press: true });
-    await until('the question is answered', () => presses(r) === 1);
-    await pause(300);
-    assert.equal(presses(r), 1, 'and nothing more: there is no title to wait for');
-  });
-
-  test('before the Apple TV has answered for the link, which may be waiting on the question', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40 } });
-    let answered = false;
-    let answer;
-    r.world.openUrl = () => new Promise((resolve) => { answer = () => { answered = true; resolve({ error: null, unsure: false }); }; });
-    const sent = play(r.zuno, { answer: true });
-    await until('the question is answered', () => presses(r) === 1);
-    assert.equal(answered, false);
-    answer();
-    assert.equal((await sent).confirmed, true);
-  });
-
-  test('and after a link the Apple TV never confirmed', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40 } });
-    r.world.openUrl = { error: 'The Apple TV did not answer', unsure: true };
-    assert.equal((await play(r.zuno, { answer: true })).confirmed, false);
-    await until('the question is answered', () => presses(r) === 1);
-  });
-
-  test('nothing after a link the Apple TV refused', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40, press: 40 } });
-    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
-    await assert.rejects(play(r.zuno, { answer: true, press: true }), /not installed/);
+  test('a film’s page is opened by its TMDB id, OK is pressed there, and what starts is checked', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    television(r, [{}]);
+    const sent = await byPage(r.zuno);
+    assert.deepEqual(sent, { kind: 'sent', target: 'atv:living', link: FILM(949), confirmed: true });
+    assert.equal(oks(r), 0, 'not with the link: the page has to be up first');
+    await until('OK is pressed', () => oks(r) === 1);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)));
     await pause(400);
-    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.links(), [FILM(949)], 'once: it was the film that was asked for');
+    assert.equal(oks(r), 1);
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.sent('openApp'), [], 'Zuno was up already');
+    assert.deepEqual(r.lines('key'), ['Pressed OK on its page']);
+    assert.deepEqual(r.lines('problem'), []);
+    assert.equal(r.playing()?.item.title, 'Heat');
   });
 
-  test('nor after a refused link that was to play nothing', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 40 } });
-    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
-    await assert.rejects(r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' }, { answer: true }), /not installed/);
+  test('a film Plex has no TMDB id for is opened by server and item', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [{ ratingKey: '102', title: 'Thief' }]);
+    assert.equal((await byPage(r.zuno, '102')).link, ITEM('102'));
+    await until('OK is pressed', () => oks(r) === 1);
+    await pause(300);
+    assert.deepEqual(r.links(), [ITEM('102')]);
+  });
+
+  test('a show is opened at its own page, and any episode of it is what was asked for', async () => {
+    const r = rig({ pace: PACE });
+    // Plex would carry on with The Detail; Zuno's Play is on The Target.
+    television(r, [TARGET]);
+    assert.equal((await byPage(r.zuno, '200')).link, SHOW(1438));
+    await until('OK is pressed', () => oks(r) === 1);
     await pause(400);
-    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.links(), [SHOW(1438)]);
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.lines('problem'), []);
   });
 
-  test('two searches one after the other are one question, and one OK', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 200 } });
-    const search = (query) => r.zuno.handle({ kind: 'search', query, target: 'atv:living' }, { answer: true });
-    await search('heat');
-    await search('ronin');
-    await until('the question is answered', () => presses(r) === 1);
+  test('an episode the show carries on with is opened at the show’s page, and any other at its own', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [DETAIL]);
+    assert.equal((await byPage(r.zuno, '212')).link, SHOW(1438));
+    const other = rig({ pace: PACE });
+    television(other, [TARGET]);
+    assert.equal((await byPage(other.zuno, '211')).link, ITEM('211'));
+  });
+
+  test('from the show’s page it has to be that episode: another is stopped, and its own page opened', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [TARGET, DETAIL]);
+    await byPage(r.zuno, '212');
+    await until('the episode asked for is playing', () => r.playing()?.item.id === '212', 5_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [SHOW(1438), ITEM('212')], 'not the show’s page again: its Play is on another episode');
+    assert.equal(oks(r), 2);
+    assert.equal(stops(r), 1);
+    assert.deepEqual(r.lines('problem'), ['Zuno started The Wire · The Target, not The Wire · S1 E2 · The Detail: stopping it']);
+    assert.ok(r.lines('link').includes('Trying the other link for its page'));
+  });
+
+  test('the wrong film is stopped, and the page is tried again', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    television(r, [RONIN, {}]);
+    await byPage(r.zuno);
+    await until('the film asked for is playing', () => r.playing()?.item.id === '100', 5_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [FILM(949), FILM(949)]);
+    assert.equal(oks(r), 2);
+    assert.equal(stops(r), 1, 'one stop, and no second to make sure: Menu again would leave Zuno');
+    assert.deepEqual(r.lines('problem'), ['Zuno started Ronin, not Heat: stopping it']);
+    assert.ok(r.lines('link').includes('Trying its page again, and giving it longer'));
+    // Every OK went after the link it was for, and the stop between the two.
+    const order = r.calls.filter((call) => call[0] !== 'apps').map((call) => (call[0] === 'openUrl' ? 'link' : call[2]));
+    assert.deepEqual(order, ['link', 'select', 'menu', 'link', 'select']);
+  });
+
+  test('the wrong film twice, and it is given up, stopped, and said', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [RONIN]);
+    await byPage(r.zuno);
+    await until('it is given up', () => r.lines('problem').some((line) => /was not started/.test(line)), 5_000);
     await pause(500);
-    assert.equal(presses(r), 1);
+    assert.equal(oks(r), 2);
+    assert.equal(stops(r), 2);
+    assert.deepEqual(r.links(), [FILM(949), FILM(949)], 'the other link is not tried: a third wrong film is not risked');
+    assert.equal(r.lines('problem')[0], 'Heat was not started: Zuno played something else when OK was pressed. Its page may not be what the link opens.');
+    assert.equal(sessions.length, 0, 'and nothing is left playing');
+    assert.ok(!r.lines('problem').some((line) => /^Nothing was seen/.test(line)));
   });
 
-  test('OK on what Zuno shows instead of a title that does not start, and once more', async () => {
-    const r = rig({ pace: { follow: 5_000, press: 50 } });
-    await play(r.zuno, { press: true });
-    await until('OK is pressed twice', () => r.lines('key').length === 2);
+  test('another copy of the film, which the server keeps under another number, is the film', async () => {
+    const r = rig({ pace: PACE });
+    television(r, [{ ratingKey: '150', guid: 'plex://movie/heat' }]);
+    await byPage(r.zuno);
+    await until('OK is pressed', () => oks(r) === 1);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)));
     await pause(400);
-    assert.equal(presses(r), 2, 'and no more than that');
-    assert.deepEqual(r.lines('key'), [
-      'Pressed OK on what Zuno was showing: nothing had started',
-      'Pressed OK on what Zuno was showing: nothing had started',
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.links(), [FILM(949)]);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('when nothing starts the page is tried again, then the other link for it, and then it is said', async () => {
+    const r = rig({ pace: { ...PACE, follow: 100 } });
+    television(r, [null]);
+    await byPage(r.zuno);
+    await until('it is given up', () => r.lines('problem').length > 0, 6_000);
+    await pause(400);
+    assert.deepEqual(r.links(), [FILM(949), FILM(949), ITEM('100')], 'three tries, and no more');
+    assert.equal(oks(r), 3);
+    assert.equal(stops(r), 0, 'nothing was playing to stop');
+    assert.deepEqual(r.lines('problem'), [
+      'Heat was not seen to start after OK on its page. Look at the television: the page may not have come up, or OK may not be on Play.',
     ]);
+    assert.deepEqual(
+      r.lines('link').filter((line) => /^Trying/.test(line)).reverse(),
+      ['Trying its page again, and giving it longer', 'Trying the other link for its page'],
+    );
   });
 
-  test('not on a title that has started', async () => {
-    const r = rig({ pace: { follow: 5_000, press: 300 } });
-    await play(r.zuno, { press: true });
-    r.set('living', inZuno({ title: 'The Target' }));
-    await pause(900);
-    assert.deepEqual(r.sent('command'), [], 'OK there would pause it');
+  test('the second time, the page is given twice as long before OK', async () => {
+    const r = rig({ pace: { ...PACE, page: 150, verdict: 60 } });
+    up(r);
+    const at = [];
+    r.world.command = (device, op) => { if (op === 'select') at.push(Date.now()); return null; };
+    r.world.openUrl = () => { at.push(Date.now()); return { error: null, unsure: false }; };
+    await byPage(r.zuno);
+    await until('the second OK', () => at.length >= 4, 5_000);
+    const [link1, ok1, link2, ok2] = at;
+    assert.ok(ok1 - link1 >= 140, `the first after ${ok1 - link1} ms`);
+    assert.ok(ok2 - link2 >= 290, `the second after ${ok2 - link2} ms`);
   });
 
-  test('nor is a question answered that was never asked: the title is already playing by then', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 300 } });
-    await play(r.zuno, { answer: true });
-    r.set('living', inZuno({ title: 'The Target' }));
-    await pause(900);
-    assert.deepEqual(r.sent('command'), []);
-  });
-
-  test('the server is asked first, so a title only it has seen start is not pressed on', async () => {
-    // Nothing looks by itself in the meantime, and the Apple TV says nothing: only the look before the press can know.
-    const r = rig({ pace: { follow: 5_000, press: 500, busy: 60_000, idle: 60_000 } });
-    await play(r.zuno, { press: true });
-    await pause(150);
-    sessions = [session({ ratingKey: '101', title: 'Ronin' })];
-    await pause(1_500);
-    assert.deepEqual(r.sent('command'), []);
-    assert.ok(r.lines('seen').some((line) => line.startsWith('Seen on the Plex server')), r.lines('seen').join(' | '));
-  });
-
-  test('the question first and the title after, and nothing once it plays', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 30, press: 500 } });
-    await play(r.zuno, { answer: true, press: true });
-    await until('the question is answered', () => presses(r) === 1);
-    // Answered, Zuno plays it: there is no page of the title to get past.
-    r.set('living', inZuno({ title: 'The Target' }));
-    await pause(1_300);
-    assert.equal(presses(r), 1);
-  });
-
-  test('and all three when it does not', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 30, press: 50 } });
-    await play(r.zuno, { answer: true, press: true });
-    await until('the question and the page twice', () => r.lines('key').length === 3);
-    assert.equal(presses(r), 3);
-    // The newest first, as the page lists them.
-    assert.deepEqual(r.lines('key'), [
-      'Pressed OK on what Zuno was showing: nothing had started',
-      'Pressed OK on what Zuno was showing: nothing had started',
-      'Pressed OK, for the Apple TV asking whether to open the link',
-    ]);
-  });
-
-  test('not on what was already playing, when the link has not been seen to change it', async () => {
-    const r = rig({ pace: { follow: 5_000, press: 50 } });
+  test('what is playing is stopped first, once, and the page opened when it has gone', async () => {
+    const r = rig({ pace: PACE });
     sessions = [session()];
     r.set('living', inZuno());
     await r.zuno.refresh();
-    assert.equal(r.playing().state, 'playing');
-    await play(r.zuno, { press: true });
-    await pause(500);
-    assert.deepEqual(r.sent('command'), [], 'the film that is still on is not paused for a link that did nothing');
+    television(r, [RONIN]);
+    await byPage(r.zuno, '101');
+    await until('the film asked for is playing', () => r.playing()?.item.id === '101');
+    await pause(300);
+    const order = r.calls.filter((call) => call[0] !== 'apps').map((call) => (call[0] === 'openUrl' ? 'link' : call[2]));
+    assert.deepEqual(order, ['menu', 'link', 'select']);
+    assert.deepEqual(r.links(), [FILM(8195)]);
+    assert.ok(r.lines('key').includes('Stopping what is playing first: a page opens behind it'));
+    assert.deepEqual(r.lines('problem'), []);
   });
 
-  test('a later link takes back what was to be pressed for the one before', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 200 } });
-    await play(r.zuno, { answer: true });
-    await play(r.zuno, { answer: true }, '100');
-    await until('the question is answered', () => presses(r) === 1);
-    await pause(500);
-    assert.equal(presses(r), 1, 'one question is up, not two');
+  test('a paused title is stopped first too: its player is still up', async () => {
+    const r = rig({ pace: PACE });
+    sessions = [session({ Player: { state: 'paused' } })];
+    r.set('living', inZuno({ playback: 'paused' }));
+    await r.zuno.refresh();
+    television(r, [RONIN]);
+    await byPage(r.zuno, '101');
+    await until('OK is pressed', () => oks(r) === 1);
+    assert.equal(stops(r), 1);
   });
 
-  test('and a panel that has nothing pressed takes it back too', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 200 } });
-    await play(r.zuno, { answer: true });
-    await play(r.zuno, undefined, '100');
-    await pause(600);
+  test('OK is not pressed on a title that is still playing: it would pause it', async () => {
+    const r = rig({ pace: PACE });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    // A television that takes Menu and does nothing with it.
+    await byPage(r.zuno, '101');
+    await until('it is given up', () => r.lines('problem').some((line) => /was not seen to start/.test(line)), 8_000);
+    assert.equal(oks(r), 0);
+    assert.ok(r.lines('problem').includes('Something is still playing there, so OK was not pressed: it would pause it'));
+  });
+
+  test('what only the webhook still says is playing is not something to stop', async () => {
+    const r = rig({ pace: PACE });
+    // A Zuno that calls when playback starts and is not set to call when it finishes.
+    r.zuno.heard({ event: 'playing', title: 'Heat' }, { address: LIVING.host, hint: null });
+    television(r, [RONIN]);
+    await byPage(r.zuno, '101');
+    await until('OK is pressed', () => oks(r) === 1);
+    await pause(300);
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('Zuno is opened first on an Apple TV it is not up on, and given a moment before its page', async () => {
+    const r = rig({ pace: { ...PACE, launch: 150 } });
+    television(r, [{}]);
+    const at = {};
+    r.world.openApp = () => { at.app = Date.now(); return null; };
+    r.world.openUrl = () => { at.link = Date.now(); return { error: null, unsure: false }; };
+    await byPage(r.zuno);
+    assert.deepEqual(r.sent('openApp'), [['openApp', 'living', ZUNO]]);
+    assert.ok(at.link - at.app >= 140, `the page went ${at.link - at.app} ms after Zuno was opened`);
+    assert.ok(r.lines('key').includes('Opened Zuno first, and gave it a moment: it was not up on this Apple TV'));
+    // Up now: the next title goes straight to its page.
+    await until('OK is pressed', () => oks(r) === 1);
+    await byPage(r.zuno, '101');
+    assert.equal(r.sent('openApp').length, 1);
+  });
+
+  test('and on one that is asleep, or has another app playing', async () => {
+    const asleep = rig({ pace: PACE });
+    up(asleep);
+    television(asleep, [{}]);
+    asleep.set('living', { power: 'off' });
+    await byPage(asleep.zuno);
+    assert.deepEqual(asleep.calls.slice(0, 3).map((call) => call[2]), ['power_on', ZUNO, FILM(949)]);
+
+    const elsewhere = rig({ pace: PACE });
+    up(elsewhere);
+    elsewhere.set('living', { app: 'Netflix', appId: 'com.netflix.Netflix', playback: 'playing' });
+    await byPage(elsewhere.zuno);
+    assert.deepEqual(elsewhere.calls.slice(0, 2).map((call) => call[2]), [ZUNO, FILM(949)]);
+    assert.equal(stops(elsewhere), 0, 'what another app is playing is not Zuno’s to stop');
+  });
+
+  test('a Zuno that cannot be opened is said, and nothing is sent to it', async () => {
+    const r = rig({ pace: PACE });
+    r.world.openApp = 'Zuno is not installed on Living Room';
+    await assert.rejects(byPage(r.zuno), /not installed/);
+    await pause(300);
+    assert.deepEqual(r.links(), []);
     assert.deepEqual(r.sent('command'), []);
   });
 
-  test('stopped, nothing more is pressed', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 100, press: 100 } });
-    await play(r.zuno, { answer: true, press: true });
+  test('a title that starts before OK is pressed is not pressed on', async () => {
+    const r = rig({ pace: { ...PACE, page: 200 } });
+    up(r);
+    await byPage(r.zuno);
+    sessions = [session({ sessionKey: '31' })];
+    r.set('living', inZuno());
+    await pause(700);
+    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('nor is one only the Apple TV has seen start, when it is as long as what was asked for', async () => {
+    const r = rig({ pace: { ...PACE, page: 200 } });
+    up(r);
+    sessionsDown = true;
+    await byPage(r.zuno);
+    r.set('living', inZuno());
+    await pause(900);
+    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.links(), [FILM(949)]);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('a trailer playing on its page is not the title: OK is pressed all the same', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    await byPage(r.zuno);
+    // The page is up, and Zuno is playing something two and a half minutes long on it.
+    r.set('living', inZuno({ title: 'Heat', duration: 150, elapsed: 3 }));
+    television(r, [{}]);
+    await until('OK is pressed', () => oks(r) === 1);
+    await until('the server names it', () => r.lines('seen').some((line) => /^Seen on the Plex server/.test(line)));
+    await pause(300);
+    assert.equal(oks(r), 1);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('and a trailer is not the title having started: its page is tried again', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    // OK starts nothing; the trailer plays on.
+    r.world.command = (device, op) => {
+      if (op === 'menu') r.set('living', { app: null, appId: null, playback: 'idle', title: null, elapsed: null, duration: null });
+      return null;
+    };
+    const trailer = () => r.set('living', inZuno({ title: 'Heat', duration: 150, elapsed: 3 }));
+    r.world.openUrl = () => { setTimeout(trailer, 5); return { error: null, unsure: false }; };
+    await byPage(r.zuno);
+    await until('it is given up', () => r.lines('problem').some((line) => /was not seen to start/.test(line)), 8_000);
+    assert.equal(oks(r), 3);
+    assert.equal(r.links().length, 3);
+  });
+
+  test('where the server says nothing of it, what starts is taken for what was asked for', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    sessionsDown = true;
+    r.world.command = (device, op) => {
+      // As long as Ronin is: that is what says it is a title, and not a trailer on its page.
+      if (op === 'select') r.set('living', inZuno({ title: 'Ronin', duration: 7_200 }));
+      return null;
+    };
+    await byPage(r.zuno, '101', { resume: false });
+    await until('OK is pressed', () => oks(r) === 1);
+    assert.deepEqual(r.sent('seek'), [], 'not yet: the server may still say it is another title');
+    await until('it is taken back to the beginning', () => r.sent('seek').length === 1, 4_000);
+    await pause(300);
+    assert.equal(oks(r), 1);
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.links(), [FILM(8195)]);
+    assert.deepEqual(r.lines('problem'), []);
+  });
+
+  test('a seek that is owed is paid to the title asked for, and never to another', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    television(r, [{}, RONIN]);
+    // Ronin has a place saved: from the beginning is a seek owed to it.
+    await byPage(r.zuno, '101', { resume: false });
+    await until('Heat, which was not asked for, is stopped', () => stops(r) === 1, 4_000);
+    assert.deepEqual(r.sent('seek'), [], 'Heat was not sent back to its beginning');
+    await until('Ronin is', () => r.sent('seek').length === 1, 4_000);
+    assert.deepEqual(r.sent('seek'), [['seek', 'living', 0]]);
+    assert.equal(r.playing()?.item.id, '101');
+    await pause(300);
+    assert.equal(r.sent('seek').length, 1);
+  });
+
+  test('anything else asked of the Apple TV ends it: OK is not pressed on another screen', async () => {
+    for (const other of [
+      { kind: 'search', query: 'heat', target: 'atv:living' },
+      { kind: 'show', id: '101', target: 'atv:living' },
+      { kind: 'open', target: 'atv:living' },
+      { kind: 'play', id: '101', target: 'atv:living', resume: true },
+    ]) {
+      const r = rig({ pace: { ...PACE, page: 150 } });
+      up(r);
+      await byPage(r.zuno);
+      await r.zuno.handle(other);
+      await pause(500);
+      assert.deepEqual(r.sent('command'), [], `after ${other.kind}`);
+    }
+  });
+
+  test('a stop ends it too: what somebody has stopped is not started again', async () => {
+    const r = rig({ pace: { ...PACE, verdict: 600 } });
+    up(r);
+    // The wrong film starts, and the server is slow to name it: somebody at the panel is quicker.
+    sessionsDelay = 300;
+    television(r, [RONIN, {}]);
+    await byPage(r.zuno);
+    await until('something has started', () => r.playing() !== null);
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'stop' });
+    sessionsDelay = 0;
+    await pause(900);
+    assert.deepEqual(r.links(), [FILM(949)], 'its page is not tried again');
+    assert.equal(oks(r), 1);
+    assert.equal(stops(r), 1, 'and the one stop is theirs');
+  });
+
+  test('and one pressed while what was playing is being stopped: no page is opened after it', async () => {
+    // A television that takes Menu and does nothing with it, so the stop is still being waited for.
+    const r = rig({ pace: { ...PACE, settle: 80, hold: 1 } });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    const asked = byPage(r.zuno, '101');
+    await until('its stop has gone', () => stops(r) === 1);
+    await pause(10);
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'stop' });
+    await assert.rejects(asked, /Something else was asked of Living Room/);
+    await pause(500);
+    assert.deepEqual(r.links(), []);
+    assert.equal(oks(r), 0);
+  });
+
+  test('the second of two titles asked for is the one that is carried out', async () => {
+    const r = rig({ pace: { ...PACE, page: 120 } });
+    up(r);
+    television(r, [RONIN]);
+    await byPage(r.zuno);
+    await byPage(r.zuno, '101');
+    await until('the film asked for last is playing', () => r.playing()?.item.id === '101');
+    await pause(500);
+    assert.equal(oks(r), 1, 'one OK, for the page that is up');
+    assert.equal(stops(r), 0);
+    assert.deepEqual(r.links(), [FILM(949), FILM(8195)]);
+  });
+
+  test('a page the Apple TV refuses is said, and nothing is pressed', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    r.world.openUrl = { error: 'Zuno is not installed on Living Room', unsure: false };
+    await assert.rejects(byPage(r.zuno), /not installed/);
+    await pause(400);
+    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.lines('problem'), ['Zuno is not installed on Living Room']);
+  });
+
+  test('one the Apple TV never confirmed is carried on with', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    television(r, [{}]);
+    r.world.openUrl = { error: 'The Apple TV did not answer', unsure: true };
+    assert.equal((await byPage(r.zuno)).confirmed, false);
+    await until('OK is pressed', () => oks(r) === 1);
+  });
+
+  test('an OK the Apple TV would not take is said, and that is the end of it', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    r.world.command = (device, op) => (op === 'select' ? 'The Apple TV did not answer' : null);
+    await byPage(r.zuno);
+    await until('it is said', () => r.lines('problem').length > 0);
+    await pause(500);
+    assert.deepEqual(r.lines('problem'), ['OK could not be pressed on Living Room, so Heat was not started: The Apple TV did not answer']);
+    assert.equal(oks(r), 1);
+    assert.deepEqual(r.links(), [FILM(949)]);
+  });
+
+  test('a title started again for its audio is stopped, and started from its page again', async () => {
+    const r = rig({ pace: PACE });
+    sessions = [session()];
+    r.set('living', inZuno());
+    await r.zuno.refresh();
+    // Started again, it is at the beginning: where it was is a seek owed to it.
+    television(r, [{ tv: { elapsed: 0 } }]);
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '502' }, 'page');
+    await until('it is playing again, where it was', () => r.sent('seek').length === 1, 4_000);
+    const order = r.calls.filter((call) => call[0] !== 'apps').map((call) => (call[0] === 'openUrl' ? 'link' : call[0] === 'seek' ? 'seek' : call[2]));
+    assert.deepEqual(order, ['menu', 'link', 'select', 'seek']);
+    assert.deepEqual(r.links(), [FILM(949)]);
+    assert.deepEqual(r.sent('seek'), [['seek', 'living', 100]]);
+  });
+
+  test('stopped, nothing more is pressed and nothing more is sent', async () => {
+    const r = rig({ pace: { ...PACE, page: 100 } });
+    up(r);
+    await byPage(r.zuno);
     r.zuno.stop();
-    await pause(600);
+    await pause(400);
     assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.links(), [FILM(949)]);
   });
 
-  test('an OK the Apple TV would not take is said, and the rest are still tried', async () => {
-    const r = rig({ pace: { follow: 5_000, answer: 30, press: 50 } });
-    r.world.command = (device, op) => (op === 'select' && presses(r) === 1 ? 'Living Room is not answering' : null);
-    await play(r.zuno, { answer: true, press: true });
-    await until('all three are tried', () => r.lines('key').length === 2);
-    assert.equal(presses(r), 3);
-    assert.deepEqual(r.lines('problem').filter((line) => line.startsWith('OK could not')), [
-      'OK could not be pressed on Living Room: Living Room is not answering',
-    ]);
+  test('nothing is pressed after a link that plays by itself', async () => {
+    const r = rig({ pace: PACE });
+    up(r);
+    await r.zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true }, 'ratingKey');
+    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, 'item');
+    await r.zuno.handle({ kind: 'search', query: 'heat', target: 'atv:living' }, 'page');
+    await pause(500);
+    assert.deepEqual(r.sent('command'), []);
+    assert.deepEqual(r.sent('openApp'), []);
   });
 });
 
-describe('which link a panel has sent', () => {
+describe('which way a panel starts a title', () => {
   const ITEM = (id) => `zuno://item?serverID=${MACHINE}&nativeID=${id}&play=1`;
+  const play = (zuno, way, more = {}) => zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true, ...more }, way);
 
-  test('the one that names the title alone, unless the panel has it otherwise', async () => {
+  test('by the link Zuno documents for playing one, where nothing says how', async () => {
     const r = rig();
-    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: false });
-    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101']);
+    await play(r.zuno, undefined);
+    await play(r.zuno, 'sideways');
+    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101', 'zuno://play?ratingKey=101']);
   });
 
-  test('the one that names the server too, where the panel has it so', async () => {
+  test('by the one that names the server too, where the panel has it so', async () => {
     const r = rig();
-    const sent = await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: true });
+    const sent = await play(r.zuno, 'item');
     assert.equal(sent.link, ITEM('101'));
     assert.deepEqual(r.links(), [ITEM('101')]);
   });
 
-  test('a request that says which is sent that one, whatever the panel has', async () => {
-    const r = rig();
-    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true, via: 'ratingKey' }, { item: true });
-    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true, via: 'item' }, { item: false });
-    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101', ITEM('101')]);
+  test('from its page, where the panel has it so', async () => {
+    const r = rig({ pace: { launch: 10, page: 5_000 } });
+    assert.equal((await play(r.zuno, 'page')).link, 'zuno://movie/8195');
   });
 
-  test('a title started again for its audio goes by the same link it was started with', async () => {
+  test('a request that says how is started that way, whatever the panel has', async () => {
+    const r = rig({ pace: { launch: 10, page: 5_000 } });
+    await play(r.zuno, 'item', { via: 'ratingKey' });
+    await play(r.zuno, 'page', { via: 'item' });
+    await play(r.zuno, 'ratingKey', { via: 'page' });
+    assert.deepEqual(r.links(), ['zuno://play?ratingKey=101', ITEM('101'), 'zuno://movie/8195']);
+  });
+
+  test('a title started again for its audio goes the same way it was started', async () => {
     const r = rig();
     sessions = [session()];
     r.set('living', inZuno());
     await r.zuno.refresh();
-    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '502' }, { item: true });
+    await r.zuno.handle({ kind: 'control', target: 'atv:living', op: 'audio', value: '502' }, 'item');
     assert.deepEqual(r.links(), [ITEM('100')]);
   });
 
   test('what one panel has does not stay with the Apple TV for the next', async () => {
-    const r = rig({ pace: { answer: 30 } });
-    await r.zuno.handle({ kind: 'play', id: '101', target: 'atv:living', resume: true }, { item: true, answer: true });
-    await until('the first panel\'s OK', () => r.sent('command').length === 1);
+    const r = rig({ pace: { launch: 10, page: 60 } });
+    await play(r.zuno, 'page');
     await r.zuno.handle({ kind: 'play', id: '100', target: 'atv:living', resume: true });
-    await pause(300);
-    assert.deepEqual(r.links(), [ITEM('101'), 'zuno://play?ratingKey=100']);
-    assert.equal(r.sent('command').length, 1);
+    await pause(400);
+    assert.deepEqual(r.links(), ['zuno://movie/8195', 'zuno://play?ratingKey=100']);
+    assert.deepEqual(r.sent('command'), [], 'and the first panel’s OK is not pressed on what the second sent');
   });
 });
 

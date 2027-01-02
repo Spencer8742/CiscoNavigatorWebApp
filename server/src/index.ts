@@ -50,6 +50,7 @@ import type {
   Player,
   PlayerQueue,
   ServiceLink,
+  ZunoWay,
 } from '@shared/protocol.ts';
 
 const log = logger('server');
@@ -587,13 +588,14 @@ async function main(): Promise<void> {
   };
 
   /**
-   * How a panel has its links to Zuno sent: which of Zuno's two, and whether
-   * OK is pressed on the Apple TV after one. Read when the panel asks for
-   * something, so a switch changed on the Zuno page holds from the next key.
+   * How a panel starts a title in Zuno: from its page, with OK pressed on
+   * it, unless the panel has one of Zuno's own play links sent instead. Read
+   * when the panel asks for something, so a choice changed on the Zuno page
+   * holds from the next key.
    */
-  const zunoHow = (panelId: string | null): { item: boolean; answer: boolean; press: boolean } => {
-    const { zunoItemLink, zunoAnswer, zunoPress } = prefs.for(panelId);
-    return { item: zunoItemLink, answer: zunoAnswer, press: zunoPress };
+  const zunoHow = (panelId: string | null): ZunoWay => {
+    const { zunoLinkPlays, zunoItemLink } = prefs.for(panelId);
+    return zunoLinkPlays ? (zunoItemLink ? 'item' : 'ratingKey') : 'page';
   };
 
   hub = new Hub(server, {

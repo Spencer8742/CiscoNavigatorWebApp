@@ -9,6 +9,7 @@ import type {
   ZunoLive,
   ZunoRequest,
   ZunoResult,
+  ZunoWay,
 } from '@shared/protocol.ts';
 import type { MediaArt } from '~/http/media-art.ts';
 import { ID_RE, PlexServer } from '~/plex/server.ts';
@@ -16,7 +17,7 @@ import type { PlexEnv } from '~/plex/server.ts';
 import { ZunoChecks } from '~/zuno/check.ts';
 import { screeningLink, searchLink, tmdbLink } from '~/zuno/links.ts';
 import { ZunoWatcher } from '~/zuno/live.ts';
-import type { Pace, Seat, ZunoHow } from '~/zuno/live.ts';
+import type { Pace, Seat } from '~/zuno/live.ts';
 import { STREAM_ID_RE, ZunoPlays } from '~/zuno/play.ts';
 import { ZunoRemote } from '~/zuno/remote.ts';
 import { admits, appleTvOf, parseWebhook } from '~/zuno/webhook.ts';
@@ -31,17 +32,17 @@ const log = logger('zuno');
  * Plex page drives it. Zuno does not. What it has instead was each made for
  * something else, and this module is what comes of putting them together:
  *
- *  - LINKS. `zuno://play?ratingKey=…` and its kin, opened on the Apple TV the
- *    way an app shortcut is. They start things; they take no position, and
- *    nothing comes back.
+ *  - LINKS. `zuno://movie/…`, `zuno://play?ratingKey=…` and their kin, opened
+ *    on the Apple TV the way an app shortcut is. They bring a page up or
+ *    start a title; they take no position, and nothing comes back.
  *  - THE REMOTE. Whatever keys Zuno registers for with tvOS — pause, a seek,
  *    a skip — reach it as they would from the Siri Remote.
  *  - THREE WITNESSES to what it is doing: the Apple TV's now-playing, the
  *    Plex server's list of sessions, and a webhook Zuno calls for somebody's
  *    smart home.
  *
- * None of it is promised by Zuno to a remote like this one, and none of it
- * has been tried against an Apple TV from here. So the module is built to be
+ * None of it is promised by Zuno to a remote like this one, and little of it
+ * has been tried against an Apple TV. So the module is built to be
  * found out: everything it sends and everything it sees come of it is
  * written to a list the page shows, each control has a fallback for a Zuno
  * that does not take the first choice, and a Check and a Try say which of
@@ -96,6 +97,7 @@ export interface ZunoDeps {
 }
 
 const OFF = 'Zuno is not switched on. Set ZUNO_ENABLED=true beside PLEX_URL and PLEX_TOKEN.';
+const WAYS: readonly ZunoWay[] = ['page', 'ratingKey', 'item'];
 const OPS: readonly ZunoControlOp[] = [
   'play', 'pause', 'play_pause', 'stop', 'seek', 'back', 'forward',
   'next', 'previous', 'skip', 'up_next', 'audio', 'subtitles',
@@ -126,11 +128,12 @@ export class ZunoClient {
     // the artwork addresses the two hand out are the same.
     const server = new PlexServer(deps.plex, deps.art);
     // The watcher stops a player for a sleep timer with the remote's stop,
-    // and the remote reads the watcher: one is made first and told of the
-    // other afterwards.
+    // a title started from its page has what is playing stopped first, and
+    // the remote reads the watcher and starts things: so the remote is made
+    // last, and the other two are told of it afterwards.
     let remote: ZunoRemote | undefined;
     const watcher = new ZunoWatcher(server, env, deps, (target) => remote?.leave(target) ?? Promise.resolve());
-    const plays = new ZunoPlays(server, deps, watcher);
+    const plays = new ZunoPlays(server, deps, watcher, (seat) => remote?.halt(seat) ?? Promise.resolve());
     remote = new ZunoRemote(server, deps, watcher, plays);
     this.#parts = { watcher, plays, remote, checks: new ZunoChecks(server, env, deps, watcher) };
   }
@@ -176,20 +179,21 @@ export class ZunoClient {
    * what its type says: each field is looked at before it is used, and an id
    * before anything at all is asked of Plex — it goes into a request path.
    *
-   * `how` is the asking panel's way of sending a link: which of the two,
-   * and what is pressed on the Apple TV after it. It is kept with every
-   * Apple TV the request names, for whatever links come of it.
+   * `way` is how the asking panel starts a title (`ZunoWay`). It is kept
+   * with every Apple TV the request names, for whatever starts come of it.
+   * Left out, it is the link Zuno documents for playing one, and nothing
+   * pressed: what a panel does instead is its own setting, and is handed in.
    */
-  async handle(req: ZunoRequest, how?: Partial<ZunoHow>): Promise<ZunoResult> {
+  async handle(req: ZunoRequest, way?: ZunoWay): Promise<ZunoResult> {
     const parts = this.#parts;
     if (!parts) throw new Error(OFF);
-    const sending: ZunoHow = { item: how?.item === true, answer: how?.answer === true, press: how?.press === true };
-    const seatOf = (target: unknown): Seat => this.#seat(target, sending);
+    const starting: ZunoWay = way !== undefined && WAYS.includes(way) ? way : 'ratingKey';
+    const seatOf = (target: unknown): Seat => this.#seat(target, starting);
     switch (req?.kind) {
       case 'play': {
         const id = idOf(req.id);
         const seat = seatOf(req.target);
-        if (req.via !== undefined && req.via !== 'ratingKey' && req.via !== 'item') throw new Error('Unknown kind of Zuno link');
+        if (req.via !== undefined && !WAYS.includes(req.via)) throw new Error('Unknown way of starting something in Zuno');
         return parts.plays.play(seat, id, {
           resume: req.resume !== false,
           ...(req.via ? { via: req.via } : {}),
@@ -253,13 +257,13 @@ export class ZunoClient {
 
   /**
    * The Apple TV a request names: `atv:<id>` of one that is configured, and
-   * nothing else. It is told how the panel asking wants links sent to it.
+   * nothing else. It is told how the panel asking starts a title there.
    */
-  #seat(target: unknown, how: ZunoHow): Seat {
+  #seat(target: unknown, way: ZunoWay): Seat {
     if (typeof target !== 'string' || !target.startsWith('atv:')) throw new Error('Choose an Apple TV');
     const seat = this.#parts?.watcher.seat(target);
     if (!seat) throw new Error('That Apple TV is not configured');
-    seat.how = how;
+    seat.way = way;
     return seat;
   }
 

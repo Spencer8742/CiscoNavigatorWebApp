@@ -748,6 +748,9 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     panel = await home.panel();
     await waitFor(() => panel.player()?.ready, 'the Apple TV to be connected', 20_000);
     await waitFor(() => panel.player()?.playing?.next?.id === '212', 'Zuno to be seen playing, with the next episode known', 20_000);
+    // These are about what is joined to what, and a title is started with one
+    // link and nothing after it here: from its page is the describe below.
+    panel.ws.send(JSON.stringify({ t: 'pref', key: 'zunoLinkPlays', value: true }));
   });
   after(() => home.stop());
 
@@ -769,25 +772,20 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     assert.deepEqual(home.launches.slice(launched), ['zuno://search?q=the%20wire'], 'opened once, as it was written');
   });
 
-  test('a panel that has the Apple TV\'s question answered has OK pressed after its link, and the link it chose sent', async () => {
-    const oks = () => home.calls.filter((call) => call.event === 'command' && call.op === 'select').length;
+  test('a panel that has a play link sent has the one it chose sent, and nothing pressed after it', async () => {
+    const keys = () => home.calls.filter((call) => call.event === 'command').length;
     const set = (key, value) => panel.ws.send(JSON.stringify({ t: 'pref', key, value }));
-    const before = oks();
+    const before = keys();
     const launched = home.launches.length;
-    // As it is: nothing is pressed after a link, and the shorter link is the one that goes.
     await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
-    await sleep(2_500);
-    assert.equal(oks(), before, 'nothing is pressed for a panel that has not asked for it');
-    set('zunoAnswer', true);
     set('zunoItemLink', true);
     try {
-      // Sent on the same socket after the two settings, so it is answered under them.
+      // Sent on the same socket after the setting, so it is answered under it.
       await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
-      await waitFor(() => oks() === before + 1, 'OK to be pressed on the Apple TV');
-      await waitFor(() => panel.lines('key').includes('Pressed OK, for the Apple TV asking whether to open the link'), 'the page to say so');
       assert.deepEqual(home.launches.slice(launched), ['zuno://play?ratingKey=212', 'zuno://item?serverID=abc123machine&nativeID=212&play=1']);
+      await sleep(2_000);
+      assert.equal(keys(), before, 'no key: each of these links is one Zuno documents as playing by itself');
     } finally {
-      set('zunoAnswer', false);
       set('zunoItemLink', false);
     }
   });
@@ -837,6 +835,46 @@ describe('a panel, and Zuno playing on an Apple TV', () => {
     await sleep(150);
     assert.equal(home.launches.length, launched, 'nothing more was opened');
     assert.equal(panel.lines('key').length, keys, 'and Zuno was asked for nothing');
+  });
+});
+
+/* ── From its page ─────────────────────────────────────────────────────── */
+
+describe('a panel with nothing set, and a title to start', () => {
+  /*
+   * What a panel does by default, through everything real there is: its
+   * settings decide how, the page's link and the OK both go through the
+   * bridge to the (fake) Apple TV, and what the Plex server then lists is
+   * what it is judged by.
+   */
+  test('its page is opened, OK is pressed on the Apple TV, and what starts is checked', async () => {
+    const listed = [];
+    const home = await boot({
+      plex: listed,
+      appleTvs: [LIVING],
+      env: { ZUNO_ENABLED: 'true', ZUNO_WEBHOOK_TOKEN: HOOK },
+      control: { app: null, appId: null, apps: [ZUNO], state: {} },
+    });
+    const panel = await home.panel();
+    await waitFor(() => panel.player()?.ready, 'the Apple TV to be connected', 20_000);
+    const oks = () => home.calls.filter((call) => call.event === 'command' && call.op === 'select').length;
+    // Zuno is up there: it has just called. (One that is not is opened first, and waited for.)
+    assert.equal((await home.hook({ body: { event: 'test', device: 'Living Room Apple TV' } })).status, 204);
+
+    const answer = await panel.ask('zuno', { kind: 'play', id: '212', target: TARGET, resume: true });
+    const page = 'zuno://item?serverID=abc123machine&nativeID=212&play=0';
+    assert.deepEqual(answer.result, { kind: 'sent', target: TARGET, link: page, confirmed: true });
+    assert.equal(oks(), 0, 'not with the link: the page has to be up first');
+    await waitFor(() => oks() === 1, 'OK to be pressed on the Apple TV', 10_000);
+    // It plays, and the Plex server says which title it is.
+    listed.push({ ...ZUNO_SESSION, ratingKey: '212', sessionKey: '8', title: 'The Detail', index: 2, Session: { id: 'session-8' } });
+    await waitFor(() => panel.lines('seen').some((line) => /^Seen on the Plex server/.test(line)), 'the page to say what was seen', 10_000);
+    await sleep(2_500);
+    assert.equal(oks(), 1, 'and once: it was the episode that was asked for');
+    assert.deepEqual(home.launches, [page]);
+    assert.ok(panel.lines('key').includes('Pressed OK on its page'));
+    assert.deepEqual(panel.lines('problem'), []);
+    await home.stop();
   });
 });
 

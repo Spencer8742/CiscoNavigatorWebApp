@@ -18,7 +18,7 @@ import {
 } from '~/components/zunoPage.ts';
 import { plex, setPref } from '~/net/socket.ts';
 import { markActivity, prefs, showToast } from '~/state/ui.ts';
-import { ZUNO_QUERY_MAX, type PlexItem } from '@shared/protocol.ts';
+import { ZUNO_QUERY_MAX, type PlexItem, type ZunoWay } from '@shared/protocol.ts';
 
 /**
  * Play something: the library, as somewhere to start a title in Zuno from.
@@ -228,21 +228,31 @@ function Poster({ item, onPress }: { item: PlexItem; onPress: () => void }) {
   );
 }
 
+/** How a title is started, as this panel has it (shared/protocol.ts `zunoLinkPlays`, `zunoItemLink`). */
+function wayOf(): ZunoWay {
+  return prefs.value.zunoLinkPlays ? (prefs.value.zunoItemLink ? 'item' : 'ratingKey') : 'page';
+}
+
+const WAYS: { way: ZunoWay; label: string }[] = [
+  { way: 'page', label: 'Its page, then OK' },
+  { way: 'ratingKey', label: 'Play link' },
+  { way: 'item', label: 'Item link' },
+];
+
 /**
  * What to do with a title: play it, play it from the start, or bring its
  * page up on the television.
  *
  * Play says nothing of where it starts, because that is Zuno's to decide:
- * its link takes no position, and a title with a place saved may carry on
- * from it or ask. "From the beginning" is the one thing that can be asked
- * for — the backend sends Zuno back to the start once it is playing — so it
- * is only offered where there is a saved place to go back from.
+ * nothing it is sent takes a position, and a title with a place saved
+ * carries on from it. "From the beginning" is the one thing that can be
+ * asked for — the backend sends Zuno back to the start once it is playing —
+ * so it is only offered where there is a saved place to go back from.
  *
- * Under the keys is which of Zuno's two links is written. That is here
- * because this page is also where it is found out which one a given Zuno
- * takes. The choice is one of the panel's settings (`zunoItemLink`): the one
- * that plays is then the one everything else this panel sends goes by —
- * the Plex page's play keys, the next episode.
+ * Under the keys is how a title is started. That is here because this page
+ * is also where it is found out what a given Zuno does. The choice is the
+ * panel's own setting, so whichever plays is then how everything else this
+ * panel starts is started — the Plex page's play keys, the next episode.
  */
 function TitleSheet({ item, target, name, onClose, onSent }: {
   item: PlexItem;
@@ -252,16 +262,18 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
   /** One of its keys has been answered: the sheet has done what it was opened for. */
   onSent: () => void;
 }) {
-  const via = prefs.value.zunoItemLink ? 'item' : 'ratingKey';
+  const via = wayOf();
   const whole = item.kind === 'show' || item.kind === 'season';
   // Named for this title on this Apple TV, so that the next title's sheet
   // does not take a request of this one's for its own.
   const key = (what: 'play' | 'over' | 'show'): string => zunoKeyName(what, target, item.id);
   const play = (what: 'play' | 'over', resume: boolean): void =>
     zunoAsk(key(what), { kind: 'play', id: item.id, target, resume, via }, onSent);
-  const choose = (which: 'ratingKey' | 'item'): void => {
+  const choose = (which: ZunoWay): void => {
     markActivity();
-    setPref('zunoItemLink', which === 'item');
+    setPref('zunoLinkPlays', which !== 'page');
+    // Which of the two links is only a question when a link is what starts it.
+    if (which !== 'page') setPref('zunoItemLink', which === 'item');
   };
 
   return (
@@ -272,7 +284,7 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
           icon="play"
           primary
           label="Play in Zuno"
-          note={whole ? `The episode Plex would carry on with, on ${name}` : `On ${name}`}
+          note={whole ? `The episode to carry on with, on ${name}` : `On ${name}`}
           onPress={() => play('play', true)}
         />
         {item.resume !== null ? (
@@ -289,35 +301,34 @@ function TitleSheet({ item, target, name, onClose, onSent }: {
           icon="tv"
           label="Show it on the TV"
           note="Its page in Zuno, without playing it"
-          // By rating key, a page is opened the way Zuno documents one: by
-          // its TMDB id where Plex has it. The backend's choice, left to it.
+          // A page is opened the way Zuno documents one: by its TMDB id
+          // where Plex has it. The backend's choice, left to it — unless
+          // this panel names titles by server and item.
           onPress={() => zunoAsk(key('show'), { kind: 'show', id: item.id, target, ...(via === 'item' ? { via } : {}) }, onSent)}
         />
       </SheetSection>
-      <SheetSection label="Link">
-        <div class="segmented plex-resume" role="group" aria-label="Which link is sent">
-          <Pressable
-            class={via === 'ratingKey' ? 'seg-item is-active' : 'seg-item'}
-            onPress={() => choose('ratingKey')}
-            ariaPressed={via === 'ratingKey'}
-            ariaLabel="By rating key"
-          >
-            By rating key
-          </Pressable>
-          <Pressable
-            class={via === 'item' ? 'seg-item is-active' : 'seg-item'}
-            onPress={() => choose('item')}
-            ariaPressed={via === 'item'}
-            ariaLabel="By server and item"
-          >
-            By server and item
-          </Pressable>
+      <SheetSection label="Started by">
+        <div class="segmented plex-resume" role="group" aria-label="How it is started">
+          {WAYS.map(({ way, label }) => (
+            <Pressable
+              key={way}
+              class={via === way ? 'seg-item is-active' : 'seg-item'}
+              onPress={() => choose(way)}
+              ariaPressed={via === way}
+              ariaLabel={label}
+            >
+              {label}
+            </Pressable>
+          ))}
         </div>
         <p class="sheet-hint">
-          Zuno documents two links that start a title. One names it by its Plex rating key; the
-          other names the Plex server as well. If one does nothing on the television, or brings
-          up the title’s page without playing it, try the other. The choice is kept, and is the
-          link the Plex page’s play keys send too.
+          {via === 'page'
+            ? `Its page is opened on ${name} and OK is pressed there, on Play. What then starts is checked against `
+              + 'the Plex server: anything else is stopped and the page tried again. Something already playing is '
+              + 'stopped first. Each step is on the activity list.'
+            : 'One of the two links Zuno documents as playing by themselves, with nothing pressed after it. On the '
+              + 'Apple TV this was tried on, the play link opened Zuno at its front page and played nothing.'}
+          {' '}The choice is kept, and is how the Plex page’s play keys start a title too.
         </p>
       </SheetSection>
     </Sheet>
